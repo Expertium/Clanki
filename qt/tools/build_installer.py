@@ -81,6 +81,12 @@ def prune_webengine_locales(out_dir: Path) -> None:
             pak.unlink()
 
 
+def remove_visualstudio_debug_info(out_dir: Path) -> None:
+    src_dir = get_briefcase_sources_path(out_dir)
+    (src_dir / "Anki.pdb").unlink(missing_ok=True)
+    (src_dir / "Anki.exe.metagen").unlink(missing_ok=True)
+
+
 def get_briefcase_template_path() -> Path:
     if sys.platform == "win32":
         return installer_dir / "windows-template"
@@ -92,6 +98,8 @@ def get_briefcase_template_path() -> Path:
 def get_briefcase_output_format() -> list[str]:
     if sys.platform == "linux":
         return ["linux", "zip"]
+    elif sys.platform == "win32":
+        return ["windows", "visualstudio"]
     # Use default format for platform
     return []
 
@@ -115,7 +123,13 @@ def get_briefcase_sources_path(out_dir: Path, portable: bool = False) -> Path:
     """
     base = out_dir / "build" / "anki"
     if sys.platform == "win32":
-        return base / "windows" / "app" / "src"
+        return (
+            base
+            / "windows"
+            / "visualstudio"
+            / ("ARM64" if platform.machine() == "ARM64" else "x64")
+            / "Release"
+        )
     if sys.platform == "darwin":
         formal_name = PORTABLE_FORMAL_NAME if portable else app_formal_name()
         return base / "macos" / "app" / f"{formal_name}.app" / "Contents" / "Resources"
@@ -359,6 +373,7 @@ def build(args: argparse.Namespace) -> None:
         env=get_briefcase_environ(),
     )
     prune_webengine_locales(output_dir)
+    remove_visualstudio_debug_info(output_dir)
     repair_macos_anki_audio_layout(output_dir, portable=args.portable)
     if mpv_dir := getattr(args, "mpv_dir", None):
         install_mingw_mpv_into_bundle(output_dir, Path(mpv_dir), portable=args.portable)
