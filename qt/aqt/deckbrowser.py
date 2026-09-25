@@ -885,7 +885,7 @@ class DeckBrowser:
         return f'<span class="deck-buttons">{buf}</span>'
 
     def _onShared(self) -> None:
-        openLink(f"{aqt.appShared}decks/")
+        openLink(f"{aqt.appShared}decks")
 
     def _on_get_addons(self) -> None:
         """Advanced-mode-only button (spec ui.get-decks-and-get-addons): the
