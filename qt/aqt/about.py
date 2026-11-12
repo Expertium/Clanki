@@ -208,6 +208,7 @@ def _about_text() -> str:
             "Sagiv Marzini",
             "Zhanibek Rassululy",
             "Harvey Randall (hnvy)",
+            "Tuncay Kaptan",
         )
     )
 
