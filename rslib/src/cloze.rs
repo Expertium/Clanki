@@ -15,7 +15,6 @@ use itertools::Itertools;
 use nom::bytes::complete::tag;
 use nom::bytes::complete::take_while;
 use nom::IResult;
-use nom::Parser;
 use regex::Captures;
 use regex::Regex;
 
