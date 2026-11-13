@@ -5,7 +5,7 @@ import { createDummyDoc } from "@tslib/parsing";
 
 const parser = new DOMParser();
 
-const prohibitedTags = ["script", "link"];
+const prohibitedTags = ["script", "link", "base"];
 
 /**
  * The use cases for using those tags in the field html are slim to none.
