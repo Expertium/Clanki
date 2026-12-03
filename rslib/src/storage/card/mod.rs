@@ -1467,6 +1467,7 @@ mod test {
     use crate::decks::Deck;
     use crate::decks::DeckId;
     use crate::decks::NativeDeckName;
+    use crate::notes::NoteId;
     use crate::revlog::RevlogEntry;
     use crate::revlog::RevlogId;
     use crate::revlog::RevlogReviewKind;
@@ -1478,6 +1479,28 @@ mod test {
     fn create_test_storage() -> SqliteStorage {
         let tr: I18n = I18n::template_only();
         SqliteStorage::open_or_create(Path::new(":memory:"), &tr, false, false).unwrap()
+    }
+
+    #[test]
+    fn card_entries_include_template_and_notetype_ids() {
+        let storage = create_test_storage();
+        storage
+            .db
+            .execute(
+                "INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) VALUES (100, '', 42, 0, 0, '', '', '', 0, 0, '')",
+                [],
+            )
+            .unwrap();
+        let mut card = Card {
+            note_id: NoteId(100),
+            template_idx: 3,
+            ..Default::default()
+        };
+        storage.add_card(&mut card).unwrap();
+        let entries = storage.get_all_card_entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].template_idx, 3);
+        assert_eq!(entries[0].notetype_id, 42);
     }
 
     #[test]
