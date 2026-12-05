@@ -967,7 +967,11 @@ mod test {
         // value from fsrs
         let mut pos: Option<f64>;
         pos = col.storage.db_scalar(&sql).unwrap();
-        assert_eq!(pos, Some(0.0));
+        // The ratio is computed from whole seconds, so a card that is exactly
+        // on time reads a fraction of a percent late when the clock crosses a
+        // second boundary between the answer and this query. What matters is
+        // that it is on time, not the sub-second measurement error.
+        assert!(pos.unwrap().abs() < 1e-4);
         // erasing the memory state should not result in None output
         col.storage.db.execute("update cards set data=''", [])?;
         pos = col.storage.db_scalar(&sql).unwrap();
