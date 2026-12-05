@@ -1083,7 +1083,11 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
         self.db
             .prepare(include_str!("deck_due_counts.sql"))?
             .query_and_then([], |row| -> Result<_> {
-                Ok((DeckId(row.get(0)?), row.get(1)?, row.get(2)?))
+                Ok((
+                    DeckId(row.get(0)?),
+                    row.get(1)?,
+                    row.get::<_, i64>(2)? as usize,
+                ))
             })?
             .collect()
     }
@@ -1280,7 +1284,7 @@ WHERE ease IS NOT NULL;",
             .next()
             .unwrap()
             .unwrap()
-            .get(0)?)
+            .get::<_, i64>(0)? as u64)
     }
 
     #[cfg(test)]

@@ -526,7 +526,7 @@ impl Collection {
         while let Some(row) = rows.next()? {
             let deck_id = DeckId(row.get(0)?);
             let is_review: bool = row.get(1)?;
-            let count: u64 = row.get(2)?;
+            let count: u64 = row.get::<_, i64>(2)? as u64;
             let algorithm = deck_algorithms
                 .get(&deck_id)
                 .copied()
