@@ -170,6 +170,22 @@ impl Collection {
             .unwrap_or_default()
     }
 
+    /// The algorithm of the newest entry of the history, when there is one.
+    fn newest_algorithm_choice(&self) -> Option<SchedulingAlgorithm> {
+        self.scheduling_algorithm_history()
+            .last()
+            .map(|entry| entry.algorithm)
+    }
+
+    /// True when the newest entry of the history names a different algorithm
+    /// from the one the `schedulingAlgorithm` key holds: a config block from
+    /// another device replaced the key with an older value (spec
+    /// sync.global-algorithm-outlives-a-stale-config).
+    fn newest_choice_differs_from_key(&self) -> bool {
+        self.newest_algorithm_choice()
+            .is_some_and(|newest| self.scheduling_algorithm() != Some(newest))
+    }
+
     /// Makes `algorithm` the collection's algorithm and mirrors it into every
     /// preset; a new algorithm is added to the history. Returns the presets
     /// that changed, with the algorithm each ran before.
@@ -338,9 +354,21 @@ impl Collection {
             return Ok(true);
         }
         if let Some(algorithm) = self.scheduling_algorithm() {
+            // The newest entry of the history is the collection's algorithm;
+            // a config block from a device that synced an older copy of the
+            // key must not undo a choice made after that device's last sync
+            // (spec sync.global-algorithm-outlives-a-stale-config). The entry
+            // for the value is already there, so no entry is added.
+            let restored = match self.newest_algorithm_choice() {
+                Some(newest) if self.scheduling_algorithm() != Some(newest) => {
+                    self.set_config(ConfigKey::SchedulingAlgorithm, &newest)?;
+                    true
+                }
+                _ => false,
+            };
             let changed = self.mirror_scheduling_algorithm(algorithm)?;
             self.recompute_memory_states_left_by_rwkv_curve(algorithm, &changed)?;
-            return Ok(!changed.is_empty());
+            return Ok(restored || !changed.is_empty());
         }
         let Some(algorithm) = self.most_used_scheduling_algorithm()? else {
             return Ok(false);
@@ -448,11 +476,14 @@ impl Collection {
         let work_to_do = match self.scheduling_algorithm() {
             // SM-2 would schedule it (spec sched.no-sm2)
             Some(_) if !self.get_config_bool(BoolKey::Fsrs) => true,
-            Some(algorithm) => self
-                .storage
-                .all_deck_config()?
-                .iter()
-                .any(|config| !algorithm.is_applied_to(&config.inner)),
+            Some(algorithm) => {
+                self.newest_choice_differs_from_key()
+                    || self
+                        .storage
+                        .all_deck_config()?
+                        .iter()
+                        .any(|config| !algorithm.is_applied_to(&config.inner))
+            }
             None => self
                 .storage
                 .db
