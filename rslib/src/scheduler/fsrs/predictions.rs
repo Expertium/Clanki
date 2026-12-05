@@ -1039,10 +1039,10 @@ mod test {
             .query_row(
                 "select count() from search_stats_fsrs_review_retrievability",
                 [],
-                |row| row.get(0),
+                |row| row.get::<_, i64>(0),
             )
             // the table appears with its first write
-            .unwrap_or(0)
+            .unwrap_or(0) as usize
     }
 
     /// Writes a whole preset in batches of `batch_rows`, the way the backend
