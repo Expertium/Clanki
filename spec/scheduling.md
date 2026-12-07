@@ -1329,9 +1329,13 @@ old one and holds no history change (`sched.rwkv-history-change-keeps-state`).
 
 A deck delete that makes an existing review-log row orphaned fails a
 condition and throws the state away, because the orphaned row still takes
-part in replay. Deleting a deck that contains no reviewed cards preserves
-the state. An added deck that fails a condition keeps the state under the
-old key, as before.
+part in replay. The delete takes the deck's child decks with it, and the
+cards that home in a deleted deck are deleted even when they sit in a
+filtered deck; deleting a filtered deck returns its cards to their home
+decks and deletes none, so a reviewed card in it changes no replayed row.
+Deleting a deck that contains no reviewed cards preserves the state. An
+added deck that fails a condition keeps the state under the old key, as
+before.
 
 **Why:** the key moved while no replayed review did, so the next settings
 change threw the state away and the next card waited for a whole rebuild
@@ -1344,6 +1348,9 @@ state before the first card (163 s).
 `test_deleting_an_empty_deck_keeps_the_rwkv_state`,
 `test_deleting_a_deck_with_unreviewed_cards_keeps_the_rwkv_state`,
 `test_deleting_a_deck_with_reviewed_cards_still_discards_the_rwkv_state`,
+`test_deleting_a_deck_deletes_the_reviewed_cards_that_home_in_it`,
+`test_deleting_a_parent_deck_deletes_the_reviewed_cards_of_its_child`,
+`test_deleting_a_filtered_deck_keeps_the_rwkv_state`,
 `test_a_new_deck_that_holds_reviewed_cards_keeps_the_old_replay_key`,
 `test_a_deck_change_that_moves_another_part_of_the_key_keeps_the_old_key`,
 `test_a_stored_cache_with_a_history_change_keeps_its_replay_key`,
