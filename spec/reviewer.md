@@ -42,8 +42,10 @@ straight at it would carry the button across the cursor. It flies no route
 that brings the cursor closer to it than where it stands, and where every
 route it has would, it stays where it is, so it never moves towards the
 cursor; a cursor that comes right up to it makes it fly, since then every
-route is as clear as any other. The flight is paced by the distance it
-covers, so a route that bends is flown as evenly as a straight one. A press
+route is as clear as any other. A strip that narrows under the button puts it
+back inside itself first, so the button never sits outside its strip. The
+flight is paced by the distance it covers, so a route that bends is flown as
+evenly as a straight one. A press
 that does land on the button does nothing: no answer is changed, no setting is
 written and the notice stays open. The notice cannot be dismissed at all: the
 close button in its title bar is disabled and does nothing, and Esc and Alt+F4
@@ -85,6 +87,7 @@ the button flees never intercepts with the cursor".
 `test_the_button_never_moves_towards_the_cursor`,
 `test_the_button_will_not_slide_across_a_cursor_beside_it`,
 `test_the_button_only_flees_once_the_cursor_is_close`,
+`test_a_strip_that_shrinks_under_the_button_brings_it_back_in`,
 `test_the_button_keeps_a_steady_pace_along_the_whole_route`,
 `test_the_flight_follows_the_route_it_was_given`,
 `test_the_two_buttons_sit_in_the_middle_of_the_notice`,

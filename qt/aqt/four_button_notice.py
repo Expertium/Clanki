@@ -317,7 +317,13 @@ class _FleeArea(QWidget):
         if not self._placed:
             self.place_above_anchor()
         elif not self.rect().contains(QRect(self.button.pos(), self.button.size())):
-            # the strip shrank under the button: bring it back in
+            # the strip shrank under the button: bring it back in, then send
+            # it off if the cursor is near. The clamp comes first because a
+            # forced flight is not guaranteed to move: every route that would
+            # is dropped when it is not nearly as clear as standing still,
+            # and standing still is as clear as it gets when the button sits
+            # outside the strip, so the button would stay out of sight
+            self.button.move(self._kept_inside(self.button.x(), self.button.y()))
             self.flee_from_cursor(self._cursor_in_area(), force=True)
         super().resizeEvent(event)
 
@@ -395,8 +401,6 @@ def show(mw: aqt.AnkiQt) -> QDialog | None:
     """Show the notice, or return None when it was shown before."""
     if not should_show(mw):
         return None
-    if not _development_build():
-        mark_shown(mw)
 
     dialog = _NoticeDialog(mw, Qt.WindowType.Window)
     dialog.setWindowTitle(tr.preferences_four_button_notice_title())
@@ -435,4 +439,9 @@ def show(mw: aqt.AnkiQt) -> QDialog | None:
     dialog.show()
     layout.activate()
     area.start_above(understand)
+    # the flag goes on only once the notice is on screen: one that failed to
+    # build must not count as shown, or the user never gets it
+    # (spec review.four-button-notice)
+    if not _development_build():
+        mark_shown(mw)
     return dialog

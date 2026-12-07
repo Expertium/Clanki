@@ -469,6 +469,31 @@ def test_the_button_stays_put_while_the_cursor_is_far_away(
     assert area.button.pos() == before
 
 
+def test_a_strip_that_shrinks_under_the_button_brings_it_back_in(
+    mw: FakeMainWindow, qapp: Any
+) -> None:
+    """A narrowed strip must not leave the button outside itself: the forced
+    flight is dropped whenever every route is less clear than standing still,
+    and standing outside a strip the cursor is far from is as clear as it
+    gets, so the clamp has to come first."""
+    dialog = shown_notice(mw, qapp)
+    area = strip_of(dialog)
+    area._timer.stop()  # the test resizes the strip; the real cursor must not
+    dialog.resize(900, dialog.height())
+    qapp.processEvents()
+    area.start_above(accepting_button(dialog))
+    qapp.processEvents()
+
+    # the bottom-right corner of a wide strip
+    area.button.move(
+        area.width() - area.button.width(), area.height() - area.button.height()
+    )
+    area.resize(area.button.width() + 30, area.height())
+    qapp.processEvents()
+
+    assert area.rect().contains(QRect(area.button.pos(), area.button.size()))
+
+
 def test_the_button_only_flees_once_the_cursor_is_close(
     mw: FakeMainWindow, qapp: Any
 ) -> None:
