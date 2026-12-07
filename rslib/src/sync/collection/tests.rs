@@ -1008,6 +1008,54 @@ async fn a_users_choice_newer_than_another_devices_fsrs_off_stays_after_sync() -
     .await
 }
 
+// Pins spec/sync.md#sync.global-algorithm-outlives-a-stale-config: the other
+// device never learned of the user's choice here, and syncs last.
+#[tokio::test]
+async fn a_stale_config_block_does_not_undo_the_newest_algorithm_choice() -> Result<()> {
+    with_active_server(|client| async move {
+        for choice in [
+            SchedulingAlgorithm::RwkvCurve,
+            SchedulingAlgorithm::RwkvInstant,
+        ] {
+            let ctx = SyncTestContext::new(client.clone());
+            let (mut col1, mut col2) = two_devices_on_fsrs7(&ctx).await?;
+            let card = col1.get_first_card();
+
+            // the user chooses here, and the sync after a change does not
+            // happen (no connection, or it failed)
+            col1.transact_no_undo(|col| col.change_scheduling_algorithm(choice))?;
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+
+            // the other device reviews, then syncs with the key it downloaded
+            // before the choice
+            review_card_again(&mut col2, card.id, DeckId(1))?;
+            let out = ctx.normal_sync(&mut col2).await;
+            assert_eq!(out.required, SyncActionRequired::NoChanges);
+
+            let out = ctx.normal_sync(&mut col1).await;
+
+            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            assert_eq!(col1.scheduling_algorithm(), Some(choice));
+            assert!(col1
+                .storage
+                .all_deck_config()?
+                .iter()
+                .all(|config| SchedulingAlgorithm::of_preset(&config.inner) == choice));
+            // unchanged for the user: no notice
+            assert_eq!(out.algorithm_changed, None);
+
+            // the next uploads bring the choice to the other device
+            let out = ctx.normal_sync(&mut col1).await;
+            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            let out = ctx.normal_sync(&mut col2).await;
+            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            assert_eq!(col2.scheduling_algorithm(), Some(choice));
+        }
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn post_sync_reconcile_keeps_stale_schedule_when_reschedule_on_change_is_off() -> Result<()> {
     with_active_server(|client| async move {
