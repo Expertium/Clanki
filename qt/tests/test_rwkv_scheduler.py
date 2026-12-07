@@ -23266,6 +23266,65 @@ def test_a_start_after_a_moved_day_boundary_keeps_the_stored_state(
 
 
 # Pins spec/scheduling.md#sched.rwkv-replay-day-boundary
+def test_a_kept_boundary_path_that_fails_leaves_no_history_mark(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The mark of a history change goes on only once the kept state has
+    passed its checks. A mark left by a failed keep would block the idle-save
+    rollback and the exact checks of the next start, while no state was kept
+    to justify it."""
+    # 04:30 on day 40, 06:00 and 12:00 on day 41
+    rows: list[tuple[int, ...]] = [
+        ((40 * 86_400 + 4 * 3_600 + 1_800) * 1000, 1, 10, 100, 2, 1234, 1, 3, 2500),
+        ((41 * 86_400 + 6 * 3_600) * 1000, 2, 20, 100, 3, 1234, 1, 3, 2500),
+        ((41 * 86_400 + 12 * 3_600) * 1000, 1, 10, 100, 3, 2345, 2, 5, 2400),
+    ]
+    monkeypatch.setattr(rwkv_scheduler, "_rwkv_model_cache_key", lambda: {"m": "t"})
+    monkeypatch.setattr(rwkv_scheduler, "_rwkv_collection_modified", lambda _r: 12345)
+    reviewer = _rwkv_cache_reviewer(profile_folder=tmp_path, rows=rows)
+    reviewer.mw.col.sched._timing_today = lambda: _scheduler_day(day_starts_at=4)
+    set_reviewer_backend(RwkvStatefulReviewerBackend(_CacheRuntime()))
+    assert rwkv_scheduler._warm_up_reviewer_backend(reviewer) is True
+    saved = rwkv_scheduler._read_rwkv_state_cache_metadata(reviewer)
+    assert saved is not None
+    key = rwkv_scheduler._RWKV_STATE_CACHE_HISTORY_CHANGED_KEY
+
+    # the boundary moves only: the state is kept, and the mark goes on
+    reviewer.mw.col.sched._timing_today = lambda: _scheduler_day(day_starts_at=5)
+
+    def keep() -> object:
+        return rwkv_scheduler._read_rwkv_state_cache_saved_under_another_day_boundary(
+            reviewer,
+            backend=rwkv_scheduler._reviewer_backend,
+            cache_dir=rwkv_scheduler._rwkv_state_cache_dir(reviewer),
+            metadata=saved,
+            ignored_review_ids=(),
+            dynamic_preset_replay_enabled=(
+                rwkv_scheduler._rwkv_dynamic_preset_replay_enabled_for_collection(
+                    reviewer
+                )
+            ),
+            collection_marker=rwkv_scheduler._rwkv_collection_marker(reviewer.mw.col),
+        )
+
+    assert keep() is not None
+    marked = rwkv_scheduler._read_rwkv_state_cache_metadata(reviewer)
+    assert marked is not None and marked[key] is True
+    # put the stored cache back to what the failed attempt will see
+    assert rwkv_scheduler._write_rwkv_state_cache_metadata_if_unchanged(
+        reviewer, marked, saved
+    )
+
+    # and now a review before the saved state's last one is gone: the kept
+    # path's count check fails, and no mark is left behind
+    rows.pop(0)
+
+    assert keep() is None
+    metadata = rwkv_scheduler._read_rwkv_state_cache_metadata(reviewer)
+    assert metadata is not None and key not in metadata
+
+
+# Pins spec/scheduling.md#sched.rwkv-replay-day-boundary
 def test_a_moved_day_boundary_that_moves_no_review_restores_the_exact_state(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -24936,6 +24995,29 @@ def test_a_request_while_the_rebuild_thread_ends_starts_another(
     if thread is not None:
         thread.join(timeout=5)
     assert not rwkv_scheduler.rwkv_exact_rebuild_pending()
+
+
+def test_a_thread_that_gives_up_for_a_closed_collection_leaves_no_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pins spec/scheduling.md#sched.rwkv-history-change-keeps-state: a
+    thread that stops for the close gives up its claim when it decides to
+    stop, not when it has finished exiting, so a full sync's reopen — which
+    clears the closing mark and asks for the rebuild — starts a new one
+    instead of taking the ending thread for a working rebuild."""
+    col = SimpleNamespace()
+    mw = SimpleNamespace(col=col)
+    monkeypatch.setattr(rwkv_scheduler, "_collection_is_closing", lambda _col: True)
+    monkeypatch.setattr(
+        rwkv_scheduler, "_rwkv_exact_rebuild_thread", threading.current_thread()
+    )
+    monkeypatch.setattr(rwkv_scheduler, "_rwkv_exact_rebuild_thread_col", col)
+    monkeypatch.setattr(rwkv_scheduler, "_rwkv_exact_rebuild_forced", True)
+
+    rwkv_scheduler._run_exact_rwkv_rebuilds_until_done(mw)
+
+    assert rwkv_scheduler._rwkv_exact_rebuild_thread is None
+    assert rwkv_scheduler._rwkv_exact_rebuild_thread_col is None
 
 
 def test_the_close_stops_the_exact_rebuild(monkeypatch: pytest.MonkeyPatch) -> None:

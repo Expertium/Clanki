@@ -5984,6 +5984,18 @@ def _rwkv_exact_rebuild_thread_ends_locked() -> None:
         _rwkv_exact_rebuild_thread_col = None
 
 
+def _end_exact_rebuild_thread() -> None:
+    """Give up this thread's claim now, not when it finishes exiting.
+
+    A thread that returns because its collection is closed or replaced is
+    still alive for a moment after it decides to stop. A request that comes
+    in that moment — a full sync's reopen clears the closing mark and asks
+    for the rebuild — must start a new thread instead of taking the ending
+    one for a working rebuild (spec sched.rwkv-history-change-keeps-state)."""
+    with _rwkv_exact_rebuild_lock:
+        _rwkv_exact_rebuild_thread_ends_locked()
+
+
 def _rwkv_exact_rebuild_collection_gone(mw: object, col: object) -> bool:
     return getattr(mw, "col", None) is not col or _collection_is_closing(col)
 
@@ -5998,6 +6010,7 @@ def _run_exact_rwkv_rebuilds_until_done(mw: object) -> None:
                 _rwkv_exact_rebuild_thread_ends_locked()
                 return
         if col is None or _rwkv_exact_rebuild_collection_gone(mw, col):
+            _end_exact_rebuild_thread()
             return
         if rwkv_state_cache_loading(mw):
             # A start-up restore or build owns the stored cache. It publishes
@@ -6017,6 +6030,7 @@ def _run_exact_rwkv_rebuilds_until_done(mw: object) -> None:
                 # the close stopped it; the next session starts from a
                 # stored cache that is not current, and rebuilds
                 logger.info("the RWKV exact rebuild stopped for the close")
+                _end_exact_rebuild_thread()
                 return
             logger.exception("RWKV exact rebuild failed")
             done = False
@@ -6037,6 +6051,7 @@ def _run_exact_rwkv_rebuilds_until_done(mw: object) -> None:
         )
         while time.monotonic() < retry_at:
             if _rwkv_exact_rebuild_collection_gone(mw, col):
+                _end_exact_rebuild_thread()
                 return
             time.sleep(0.25)
 
@@ -18595,11 +18610,7 @@ def _read_rwkv_state_cache_saved_under_another_day_boundary(
         or current.days == stored_marker.days
     ):
         return None
-    _mark_rwkv_state_cache_history_changed(reviewer)
-    marked = _read_rwkv_state_cache_metadata(reviewer)
-    if marked != {**metadata, _RWKV_STATE_CACHE_HISTORY_CHANGED_KEY: True}:
-        # the mark could not be written, or another save came in between
-        return None
+    marked = {**metadata, _RWKV_STATE_CACHE_HISTORY_CHANGED_KEY: True}
     stored = _read_marked_rwkv_state_cache(
         reviewer,
         backend=backend,
@@ -18608,13 +18619,21 @@ def _read_rwkv_state_cache_saved_under_another_day_boundary(
         ignored_review_ids=ignored_review_ids,
         dynamic_preset_replay_enabled=dynamic_preset_replay_enabled,
     )
-    if stored is not None:
-        logger.info(
-            "the day boundary moved since the RWKV state cache was saved "
-            "(%s -> %s): kept until the exact rebuild",
-            stored_marker.days,
-            current.days,
-        )
+    if stored is None:
+        # The mark goes on only once the checks have passed: a mark left by a
+        # failed keep blocks the idle-save rollback and the exact checks of
+        # the next start, and no state was kept to justify it.
+        return None
+    _mark_rwkv_state_cache_history_changed(reviewer)
+    if _read_rwkv_state_cache_metadata(reviewer) != marked:
+        # the mark could not be written, or another save came in between
+        return None
+    logger.info(
+        "the day boundary moved since the RWKV state cache was saved "
+        "(%s -> %s): kept until the exact rebuild",
+        stored_marker.days,
+        current.days,
+    )
     return stored
 
 
