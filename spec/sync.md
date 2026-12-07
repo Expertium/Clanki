@@ -192,6 +192,7 @@ A collection that arrived without the `schedulingAlgorithm` key gets one
 FSRS-7, the cards of a preset that the step moves from RWKV-Curve get their
 FSRS-7 memory state computed again from their review logs (due dates stay),
 so the RWKV-Curve S90 another client wrote is not shown as FSRS-7's. A
+preset that the step does not move keeps its cards' memory states. A
 collection whose FSRS switch the sync turned off follows `sched.no-sm2`,
 which compares the user's last choice in Clanki with the sync before this
 one. The
@@ -208,7 +209,34 @@ change.
 
 **Pinned by:** `sync_reverts_a_preset_another_client_gave_another_algorithm`
 (`rslib/src/sync/collection/tests.rs`);
-`a_move_to_fsrs7_recomputes_the_cards_of_rwkv_curve_presets`
+`a_move_to_fsrs7_recomputes_the_cards_of_rwkv_curve_presets`,
+`a_restored_algorithm_decides_the_mirror_and_the_memory_states`
+(`rslib/src/deckconfig/algorithm.rs`).
+
+## sync.global-algorithm-outlives-a-stale-config
+
+Given a normal sync whose config block replaces this collection's config
+with another device's one (the side whose collection changed last sends its
+whole config), and whose arrived FSRS switch is on, the collection keeps
+the algorithm of the newest `schedulingAlgorithmHistory` entry: when the
+arrived `schedulingAlgorithm` value is another algorithm, Clanki writes the
+newest entry's algorithm in its place before the presets are mirrored, so
+deck options and the scheduler show it, and the next sync brings it to the
+other device. A device that syncs last, with the key as it was before the
+user's later choice, therefore cannot undo that choice. A block that turns
+the FSRS switch off is left to `sched.no-sm2`, which adds the change to the
+history itself. Nothing is written when the value agrees with the newest
+entry, and a collection without a history entry is left alone. The write
+adds no history entry: the entry for that value is already there
+(`sched.algorithm-history`).
+
+**Why:** Andrew, 2026-12-05: a phone that syncs last with an older copy of
+the algorithm in its config block must not change the algorithm Clanki
+uses.
+
+**Pinned by:** `a_stale_config_block_does_not_undo_the_newest_algorithm_choice`
+(`rslib/src/sync/collection/tests.rs`),
+`a_restored_algorithm_decides_the_mirror_and_the_memory_states`
 (`rslib/src/deckconfig/algorithm.rs`).
 
 ## sync.algorithm-change-syncs
