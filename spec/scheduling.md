@@ -2662,9 +2662,12 @@ config: `time` (seconds), `algorithm` (`fsrs7`, `rwkvCurve`,
 pass after a normal sync; `open`: the pass when the collection opens,
 including the first-open migration; `import`: the pass after an .apkg
 import) and, for a change another device or program caused, `remote`: what
-it sent (`fsrs off`). A value that does not change adds nothing. The
-history keeps the newest 20 entries, oldest first; an unreadable history
-counts as empty.
+it sent (`fsrs off`). A value that does not change adds nothing. A write
+that puts the newest entry's algorithm back, after a config block from
+another device replaced the key with an older value, adds no entry: the
+entry for that value is already there
+(`sync.global-algorithm-outlives-a-stale-config`). The history keeps the
+newest 20 entries, oldest first; an unreadable history counts as empty.
 
 A normal sync that replaces this collection's config with the server's
 (the side whose collection changed last sends its whole config) keeps the

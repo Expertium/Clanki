@@ -1,61 +1,51 @@
 <!--
-Title (for the Pull Request title field at the top):
-Use a short prefix so the change type is obvious. You do not need to repeat it in the body below.
-
-Examples:
-- fix: — bugfix
-- feat: — feature
-- refactor: — internal change without user-facing feature
-- docs: — documentation only
-- chore: — tooling, CI, deps, build housekeeping
-- test: — tests only
+Clanki's pull-request body. Keep it short: a reviewer must understand the
+change in under a minute. The title's prefix says which kind of change this is,
+and the comments below say what each kind needs. Delete a section that does
+not apply instead of writing "N/A". This file and PR_TEMPLATE.md hold the same
+text (GitHub only fills in this one; keep the two in step). A body written by
+an AI agent ends with "🤖 Written by an AI agent".
 -->
 
-## Linked issue (required)
+## Needs a decision from a human
 
-<!-- Fixes #123 / Closes #123 -->
+<!-- No. — or Yes, and what the decision is (a product choice, a behavior
+change, anything not obviously right). Dependency bump: Yes only when one of
+them crosses a major version, needs a migration or changes behavior. -->
 
-## Summary / motivation (required)
+No.
 
-<!-- What this PR does and why. For larger changes, add enough context for reviewers. -->
+## How to reproduce the bug or see the feature
 
-## Steps to reproduce (required, use N/A if not applicable)
-
-<!-- Steps to reproduce: how to trigger the bug in the broken state (the "before").
- - Mainly for bugfixes;
-    - For bugs: numbered steps before the fix. For non-bugs: write N/A.
- - use N/A for features, refactors, docs, chore, etc.
--->
+<!-- fix: numbered steps on the current main that show the bug.
+feat: numbered steps that show the new behavior; a screenshot covers a visual
+one. docs: the page and the sentence that was wrong. perf: the command, the
+machine and what the measurement covers, so that it can be repeated.
+refactor, test, dependency bump: delete this section. -->
 
 1.
 2.
-3.
 
-## How to test (required)
+## Cause
 
-<!--- How to test: how you verified the change (checks, unit tests, manual steps, edge cases — the "after" or general validation). --->
+<!-- fix: why it happens. feat: what was missing, and why this is the shape of
+the change. docs: why the sentence was wrong, and what is right. perf: what
+was slow, and why. refactor, dependency bump: delete this section. -->
 
-### Checklist (minimum)
+## Fix
 
-- [ ] I ran `./ninja check` or an equivalent relevant check locally.
-- [ ] I added or updated tests when the change is non-trivial or behavior changed.
+<!-- What this PR does, and what a reviewer must not miss: a spec entry, a
+migration, a wire-format change, a reserved proto or config field. Dependency
+bump: what a reviewer must look at, or "nothing".
 
-### Details
+perf: add the speed protocol's numbers (AGENTS.md) — median before, median
+after, the Wilcoxon p-value, and whether the output is bit-exact. A speedup
+without them is not reviewable. -->
 
-<!-- Commands, manual steps, edge cases, and what you observed -->
+<details><summary>Checks</summary>
 
-## Before / after behavior (optional)
+<!-- The commands you ran and their results. A docs-only change that touches
+nothing executable needs only the docs build; a dependency bump needs only the
+CI run. -->
 
-<!-- For bugfixes: behavior before vs after. For other types: N/A or a short note. -->
-
-## Risk / compatibility / migration (optional)
-
-<!-- Breaking changes, rollout notes, or N/A for small / low-risk PRs -->
-
-## UI evidence (required for visual changes; otherwise N/A)
-
-<!-- Screenshot or short video -->
-
-## Scope
-
-- [ ] This PR is focused on one change (no unrelated edits).
+</details>

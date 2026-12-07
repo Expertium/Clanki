@@ -170,6 +170,22 @@ impl Collection {
             .unwrap_or_default()
     }
 
+    /// The algorithm of the newest entry of the history, when there is one.
+    fn newest_algorithm_choice(&self) -> Option<SchedulingAlgorithm> {
+        self.scheduling_algorithm_history()
+            .last()
+            .map(|entry| entry.algorithm)
+    }
+
+    /// True when the newest entry of the history names a different algorithm
+    /// from the one the `schedulingAlgorithm` key holds: a config block from
+    /// another device replaced the key with an older value (spec
+    /// sync.global-algorithm-outlives-a-stale-config).
+    fn newest_choice_differs_from_key(&self) -> bool {
+        self.newest_algorithm_choice()
+            .is_some_and(|newest| self.scheduling_algorithm() != Some(newest))
+    }
+
     /// Makes `algorithm` the collection's algorithm and mirrors it into every
     /// preset; a new algorithm is added to the history. Returns the presets
     /// that changed, with the algorithm each ran before.
@@ -338,9 +354,28 @@ impl Collection {
             return Ok(true);
         }
         if let Some(algorithm) = self.scheduling_algorithm() {
+            // The newest entry of the history is the collection's algorithm;
+            // a config block from a device that synced an older copy of the
+            // key must not undo a choice made after that device's last sync
+            // (spec sync.global-algorithm-outlives-a-stale-config). The entry
+            // for the value is already there, so no entry is added. The
+            // restored algorithm is the one the presets are mirrored to and
+            // the one that decides whether RWKV-Curve memory states are
+            // computed again: the replaced one would mirror presets back to
+            // the algorithm the collection has just left, and would skip the
+            // move to the one it has just taken.
+            let mut algorithm = algorithm;
+            let restored = match self.newest_algorithm_choice() {
+                Some(newest) if self.scheduling_algorithm() != Some(newest) => {
+                    self.set_config(ConfigKey::SchedulingAlgorithm, &newest)?;
+                    algorithm = newest;
+                    true
+                }
+                _ => false,
+            };
             let changed = self.mirror_scheduling_algorithm(algorithm)?;
             self.recompute_memory_states_left_by_rwkv_curve(algorithm, &changed)?;
-            return Ok(!changed.is_empty());
+            return Ok(restored || !changed.is_empty());
         }
         let Some(algorithm) = self.most_used_scheduling_algorithm()? else {
             return Ok(false);
@@ -448,11 +483,14 @@ impl Collection {
         let work_to_do = match self.scheduling_algorithm() {
             // SM-2 would schedule it (spec sched.no-sm2)
             Some(_) if !self.get_config_bool(BoolKey::Fsrs) => true,
-            Some(algorithm) => self
-                .storage
-                .all_deck_config()?
-                .iter()
-                .any(|config| !algorithm.is_applied_to(&config.inner)),
+            Some(algorithm) => {
+                self.newest_choice_differs_from_key()
+                    || self
+                        .storage
+                        .all_deck_config()?
+                        .iter()
+                        .any(|config| !algorithm.is_applied_to(&config.inner))
+            }
             None => self
                 .storage
                 .db
@@ -1021,6 +1059,47 @@ mod test {
         col.set_config(ConfigKey::SchedulingAlgorithm, &RwkvCurve)?;
         assert!(col.enforce_scheduling_algorithm(Open)?);
         assert_eq!(stability(&col, card), 123.0);
+        Ok(())
+    }
+
+    // Pins spec/sync.md#sync.global-algorithm-outlives-a-stale-config and
+    // spec/sync.md#sync.global-algorithm-mirror: the restored algorithm, not
+    // the one the stale key carried, decides which presets are mirrored and
+    // whose memory states are computed again.
+    #[test]
+    fn a_restored_algorithm_decides_the_mirror_and_the_memory_states() -> Result<()> {
+        // the key says FSRS-7, the newest choice is RWKV-Curve: the presets
+        // stay and keep the S90 they hold
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::Fsrs, true, false)?;
+        col.change_scheduling_algorithm(RwkvCurve)?;
+        let (curve_card, _) = add_answered_card(&mut col, "curve", RwkvCurve);
+        assert_eq!(stability(&col, curve_card), 123.0);
+        col.set_config(ConfigKey::SchedulingAlgorithm, &Fsrs7)?;
+        assert!(col.enforce_scheduling_algorithm(AlgorithmChangeSource::Sync)?);
+        assert_eq!(col.scheduling_algorithm(), Some(RwkvCurve));
+        assert!(preset_algorithms(&col).iter().all(|a| *a == RwkvCurve));
+        assert_eq!(stability(&col, curve_card), 123.0);
+
+        // the key says RWKV-Curve, the newest choice is FSRS-7: the presets
+        // move, and their cards get FSRS-7's memory states
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let (curve_card, fsrs7) = add_answered_card(&mut col, "curve", RwkvCurve);
+        col.set_config(ConfigKey::SchedulingAlgorithm, &RwkvCurve)?;
+        col.set_config(
+            ConfigKey::SchedulingAlgorithmHistory,
+            &vec![AlgorithmHistoryEntry {
+                time: TimestampSecs::now(),
+                algorithm: Fsrs7,
+                source: AlgorithmChangeSource::Sync,
+                remote: None,
+            }],
+        )?;
+        assert!(col.enforce_scheduling_algorithm(AlgorithmChangeSource::Sync)?);
+        assert_eq!(col.scheduling_algorithm(), Some(Fsrs7));
+        assert!(preset_algorithms(&col).iter().all(|a| *a == Fsrs7));
+        assert!((stability(&col, curve_card) - fsrs7.stability).abs() < 1e-3);
         Ok(())
     }
 
