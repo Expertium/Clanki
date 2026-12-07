@@ -192,6 +192,7 @@ A collection that arrived without the `schedulingAlgorithm` key gets one
 FSRS-7, the cards of a preset that the step moves from RWKV-Curve get their
 FSRS-7 memory state computed again from their review logs (due dates stay),
 so the RWKV-Curve S90 another client wrote is not shown as FSRS-7's. A
+preset that the step does not move keeps its cards' memory states. A
 collection whose FSRS switch the sync turned off follows `sched.no-sm2`,
 which compares the user's last choice in Clanki with the sync before this
 one. The
@@ -208,7 +209,8 @@ change.
 
 **Pinned by:** `sync_reverts_a_preset_another_client_gave_another_algorithm`
 (`rslib/src/sync/collection/tests.rs`);
-`a_move_to_fsrs7_recomputes_the_cards_of_rwkv_curve_presets`
+`a_move_to_fsrs7_recomputes_the_cards_of_rwkv_curve_presets`,
+`a_restored_algorithm_decides_the_mirror_and_the_memory_states`
 (`rslib/src/deckconfig/algorithm.rs`).
 
 ## sync.global-algorithm-outlives-a-stale-config
@@ -233,7 +235,9 @@ the algorithm in its config block must not change the algorithm Clanki
 uses.
 
 **Pinned by:** `a_stale_config_block_does_not_undo_the_newest_algorithm_choice`
-(`rslib/src/sync/collection/tests.rs`).
+(`rslib/src/sync/collection/tests.rs`),
+`a_restored_algorithm_decides_the_mirror_and_the_memory_states`
+(`rslib/src/deckconfig/algorithm.rs`).
 
 ## sync.algorithm-change-syncs
 
