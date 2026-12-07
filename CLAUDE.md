@@ -381,6 +381,46 @@ intervals and queue) plus property tests are a genuinely strong behavior lock.
   the cheapest moment to write it down. **Never backfill `spec/` beyond that.**
 - Never write an entry for internals (speed, memory, structure).
 
+# Pull requests
+
+- The body follows `PR_TEMPLATE.md`; GitHub fills in
+  `.github/pull_request_template.md`, which holds the same text (keep the two
+  in step). Do not use the upstream Anki checklist ("Linked issue", "How to
+  test", "UI evidence", ...): it asks for things a Clanki pull request does
+  not need.
+- The body has four short sections:
+  1. **Needs a decision from a human** — `No.`, or `Yes` and the decision (a
+     product choice, a behavior change, anything not obviously right).
+  2. **How to reproduce the bug or see the feature** — a bug fix gives
+     numbered steps on the current `main` that show the bug; a feature gives
+     the steps that show the new behavior (a screenshot for a visual one); a
+     docs change gives the page and the sentence that was wrong; a
+     performance change gives the command, the machine and what the
+     measurement covers.
+  3. **Cause** — a bug fix says why it happens; a feature says what was
+     missing and why this is the shape of the change; a docs change says why
+     the sentence was wrong; a performance change says what was slow.
+  4. **Fix** — what the change does and what a reviewer must not miss: a spec
+     entry, a migration, a wire-format change. The checks go in a collapsed
+     `<details><summary>Checks</summary>` block at the end.
+- Delete a section that does not apply; never leave one that says `N/A`. A
+  refactor and a dependency bump delete sections 2 and 3. A test change
+  deletes section 2.
+- A performance change (`perf:`) states the speed protocol's numbers: median
+  before, median after, the Wilcoxon p-value, and whether the output is
+  bit-exact. A claimed speedup without them is not reviewable.
+- A dependency bump keeps Dependabot's body: it already lists every change
+  and links every changelog. The only thing to add is the decision line, and
+  only when a bump crosses a major version, needs a migration or changes
+  behavior. The CI run is the test.
+- A docs-only change that touches nothing executable has no reproduce steps
+  and needs only the docs build in the checks block.
+- The title starts with the change type: `fix:`, `feat:`, `refactor:`,
+  `behavior:`, `docs:`, `perf:`, `chore:` (`chore(deps):` for a dependency
+  bump) or `test:`.
+- A body written by an AI agent ends with "🤖 Written by an AI agent".
+- Never merge a pull request without Andrew's explicit authorization.
+
 # Local overrides for this machine
 
 - The "Testing with the user's collection" section below is inherited from the

@@ -150,9 +150,16 @@ jobs:
           key: coverage-baseline-linux-${{ github.sha }}
           restore-keys: coverage-baseline-linux-
 
+      # The build output cache carries out/ from this pull request's previous
+      # run, and that run may already have moved a baseline to
+      # out/coverage-baseline. Moving into an existing directory nests the new
+      # baseline inside it instead of replacing it, and the regression check
+      # then reads a stale or partial baseline. Remove the old one first.
       - name: Move restored baseline aside
         if: github.event_name == 'pull_request'
-        run: test -d out/coverage && mv out/coverage out/coverage-baseline || true
+        run: |
+          rm -rf out/coverage-baseline
+          test -d out/coverage && mv out/coverage out/coverage-baseline || true
 
       - name: Build
         run: just build
