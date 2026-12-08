@@ -420,7 +420,10 @@ _reviewer_backend_resident_ignored_review_ids: dict[
 _reviewer_backend_resident_replay_keys: dict[tuple[int, int], str] = {}
 # The day boundary each resident state was built under (`_rwkv_replay_days`),
 # set and kept as the replay semantics key above. None: not known, because
-# the scheduler's day could not be read when the state was published.
+# the scheduler's day could not be read when the state was published. For a
+# state kept through a moved boundary (spec sched.rwkv-replay-day-boundary) it
+# is the boundary the collection moved to, the one the forced exact rebuild
+# builds under: the move is dealt with once, not at every later change.
 _reviewer_backend_resident_replay_days: dict[
     tuple[int, int], tuple[int, int] | None
 ] = {}
@@ -5243,6 +5246,7 @@ def run_collection_mutation_preserving_rwkv_state(
     force_reconciliation: bool = False,
     changes_decks: bool = False,
     keep_only_when_replay_unchanged: bool = False,
+    deck_ids_that_may_be_deleted: Sequence[int] = (),
 ) -> _T:
     """Run a known non-review mutation and retain unchanged recurrent history.
 
@@ -5280,7 +5284,10 @@ def run_collection_mutation_preserving_rwkv_state(
         else None
     )
     routing_before = (
-        _rwkv_routing_snapshot(reviewer)
+        _rwkv_routing_snapshot(
+            reviewer,
+            deck_ids_that_may_be_deleted=deck_ids_that_may_be_deleted,
+        )
         if changes_decks and reconciliation is not None
         else None
     )
@@ -5292,6 +5299,8 @@ def run_collection_mutation_preserving_rwkv_state(
     )
     rekey = None
     if routing_before is not None:
+        # only the snapshot before the mutation asks about the deleted decks:
+        # after it, the decks are gone (`_rwkv_deck_ids_that_lose_their_cards`)
         routing_after = _rwkv_routing_snapshot(reviewer)
         if (
             routing_after is not None
@@ -5316,31 +5325,64 @@ def run_collection_mutation_preserving_rwkv_state(
 
 @dataclass(frozen=True)
 class _RwkvRoutingSnapshot:
-    """The replay key, what it is the hash of, and the number of cards."""
+    """The replay key, its payload, and whether a deck whose deletion deletes
+    cards holds a card with a review-log row (`_rwkv_routing_snapshot`)."""
 
     key: str
     payload: dict[str, object]
-    card_count: int
+    has_reviews_in_deleted_decks: bool
 
 
-def _rwkv_routing_snapshot(reviewer: object) -> _RwkvRoutingSnapshot | None:
+def _rwkv_deck_ids_that_lose_their_cards(
+    reviewer: object, deck_ids: Sequence[int]
+) -> list[int]:
+    """The decks whose deletion deletes cards: `deck_ids` and their child
+    decks, minus the filtered ones. Deleting a normal deck deletes the cards
+    in it and the cards that home in it (`rslib/src/decks/remove.rs`), and
+    the delete takes the child decks with it; deleting a filtered deck
+    returns its cards to their home decks and deletes none."""
+    decks = getattr(_collection(reviewer), "decks")
+    lost: list[int] = []
+    for deck_id in deck_ids:
+        for child_id in decks.deck_and_child_ids(deck_id):
+            if not decks.is_filtered(child_id):
+                lost.append(int(child_id))
+    return lost
+
+
+def _rwkv_routing_snapshot(
+    reviewer: object,
+    *,
+    deck_ids_that_may_be_deleted: Sequence[int] = (),
+) -> _RwkvRoutingSnapshot | None:
     try:
         payload = _rwkv_replay_semantics_payload(
             reviewer,
             first_review_elapsed_source=RwkvFirstReviewElapsedSource.DECK_CONFIG,
         )
-        card_count = getattr(_collection(reviewer), "db").scalar(
-            "select count() from cards"
+        lost_deck_ids = _rwkv_deck_ids_that_lose_their_cards(
+            reviewer, deck_ids_that_may_be_deleted
+        )
+        has_reviews_in_deleted_decks = bool(
+            lost_deck_ids
+            and getattr(_collection(reviewer), "db").scalar(
+                f"""
+select 1 from cards c
+where (case when c.odid != 0 then c.odid else c.did end) in {ids2str(lost_deck_ids)}
+  and exists (select 1 from revlog r where r.cid = c.id)
+limit 1
+"""
+            )
         )
     except Exception:
         logger.debug("failed to read the RWKV replay routing", exc_info=True)
         return None
-    if not isinstance(card_count, int):
+    if not isinstance(has_reviews_in_deleted_decks, bool):
         return None
     return _RwkvRoutingSnapshot(
         key=_rwkv_replay_key_of_payload(payload),
         payload=payload,
-        card_count=card_count,
+        has_reviews_in_deleted_decks=has_reviews_in_deleted_decks,
     )
 
 
@@ -5349,17 +5391,13 @@ def _rwkv_replay_unchanged_by_routing_change(
     before: _RwkvRoutingSnapshot,
     after: _RwkvRoutingSnapshot,
 ) -> bool:
-    """Whether a mutation that moved the replay key left every replayed row
-    as it was: only the preset routing changed, no card was deleted, and
-    no card whose home deck is a changed deck (added, removed, or given
-    another preset) has a review-log row. A row routes through its card's
-    home deck (the original deck of a card in a filtered deck), and a row
-    of a deleted card through no deck at all, so no row can route through
-    such a deck. The RWKV state gives an id the same code whatever other
-    ids exist, so the state stays the one a build under the new key gives.
-    Any review-log row counts, not only rated ones: a manual row takes part
-    in choosing where a card's replay starts."""
-    if before.card_count != after.card_count:
+    """Whether changing preset routing leaves the replayed rows unchanged.
+
+    `before` is the only snapshot that asks about the deleted decks: the
+    question is answered before the mutation
+    (`_rwkv_deck_ids_that_lose_their_cards`), and `after` never carries
+    one."""
+    if before.has_reviews_in_deleted_decks or after.has_reviews_in_deleted_decks:
         return False
     rest_before = {k: v for k, v in before.payload.items() if k != "presetRouting"}
     rest_after = {k: v for k, v in after.payload.items() if k != "presetRouting"}
@@ -6218,6 +6256,18 @@ def _rwkv_exact_rebuild_thread_ends_locked() -> None:
         _rwkv_exact_rebuild_thread_col = None
 
 
+def _end_exact_rebuild_thread() -> None:
+    """Give up this thread's claim now, not when it finishes exiting.
+
+    A thread that returns because its collection is closed or replaced is
+    still alive for a moment after it decides to stop. A request that comes
+    in that moment — a full sync's reopen clears the closing mark and asks
+    for the rebuild — must start a new thread instead of taking the ending
+    one for a working rebuild (spec sched.rwkv-history-change-keeps-state)."""
+    with _rwkv_exact_rebuild_lock:
+        _rwkv_exact_rebuild_thread_ends_locked()
+
+
 def _rwkv_exact_rebuild_collection_gone(mw: object, col: object) -> bool:
     return getattr(mw, "col", None) is not col or _collection_is_closing(col)
 
@@ -6232,6 +6282,7 @@ def _run_exact_rwkv_rebuilds_until_done(mw: object) -> None:
                 _rwkv_exact_rebuild_thread_ends_locked()
                 return
         if col is None or _rwkv_exact_rebuild_collection_gone(mw, col):
+            _end_exact_rebuild_thread()
             return
         if rwkv_state_cache_loading(mw):
             # A start-up restore or build owns the stored cache. It publishes
@@ -6251,6 +6302,7 @@ def _run_exact_rwkv_rebuilds_until_done(mw: object) -> None:
                 # the close stopped it; the next session starts from a
                 # stored cache that is not current, and rebuilds
                 logger.info("the RWKV exact rebuild stopped for the close")
+                _end_exact_rebuild_thread()
                 return
             logger.exception("RWKV exact rebuild failed")
             done = False
@@ -6271,6 +6323,7 @@ def _run_exact_rwkv_rebuilds_until_done(mw: object) -> None:
         )
         while time.monotonic() < retry_at:
             if _rwkv_exact_rebuild_collection_gone(mw, col):
+                _end_exact_rebuild_thread()
                 return
             time.sleep(0.25)
 
@@ -18720,6 +18773,20 @@ def _read_rwkv_state_cache_binary(
         )
         if stored is not None:
             return stored
+        if keep_after_history_change:
+            # the day boundary moved since the save, and the fingerprint says
+            # that reviews changed day: kept, as after a history change
+            stored = _read_rwkv_state_cache_saved_under_another_day_boundary(
+                reviewer,
+                backend=backend,
+                cache_dir=cache_dir,
+                metadata=metadata,
+                ignored_review_ids=existing_ignored_review_ids,
+                dynamic_preset_replay_enabled=dynamic_preset_replay_enabled,
+                collection_marker=collection_marker,
+            )
+            if stored is not None:
+                return stored
         # an undo took out a review an idle save appended: the stored cache
         # as it was before those saves is still the start of the history
         if rolled := _roll_back_rwkv_idle_saves(reviewer, cache_dir, metadata):
@@ -18775,6 +18842,70 @@ def _read_rwkv_state_cache_binary(
             metadata=metadata,
             current_history=current_history,
         )
+    return stored
+
+
+def _read_rwkv_state_cache_saved_under_another_day_boundary(
+    reviewer: object,
+    *,
+    backend: RwkvReviewerBackend | None,
+    cache_dir: Path,
+    metadata: dict[str, object],
+    ignored_review_ids: tuple[int, ...],
+    dynamic_preset_replay_enabled: bool | None,
+    collection_marker: _RwkvCollectionMarker | None,
+) -> RwkvStoredStateCache | None:
+    """The stored state, kept as an approximation, when the day boundary
+    moved since it was saved (a daylight-saving change, another timezone,
+    another "Next day starts at" while Clanki was closed) and the history
+    fingerprint has already said that the stored history is not the
+    collection's (spec sched.rwkv-replay-day-boundary). None when the
+    boundary did not move, when the stored cache does not say which boundary
+    it was saved under, or when a check of the kept path fails.
+
+    It puts the history-change mark on the stored cache and takes the path of
+    a marked cache (`_read_marked_rwkv_state_cache`): the same checks, and the
+    caller publishes the state as kept and ALWAYS asks for the forced exact
+    rebuild. A close before that rebuild's swap leaves the mark, so the next
+    start keeps the stored state again."""
+    stored_marker = _rwkv_metadata_collection_marker(metadata)
+    current = (
+        collection_marker
+        if collection_marker is not None
+        else _rwkv_collection_marker(_collection(reviewer))
+    )
+    if (
+        stored_marker is None
+        or stored_marker.days is None
+        or current is None
+        or current.days is None
+        or current.days == stored_marker.days
+    ):
+        return None
+    marked = {**metadata, _RWKV_STATE_CACHE_HISTORY_CHANGED_KEY: True}
+    stored = _read_marked_rwkv_state_cache(
+        reviewer,
+        backend=backend,
+        cache_dir=cache_dir,
+        metadata=marked,
+        ignored_review_ids=ignored_review_ids,
+        dynamic_preset_replay_enabled=dynamic_preset_replay_enabled,
+    )
+    if stored is None:
+        # The mark goes on only once the checks have passed: a mark left by a
+        # failed keep blocks the idle-save rollback and the exact checks of
+        # the next start, and no state was kept to justify it.
+        return None
+    _mark_rwkv_state_cache_history_changed(reviewer)
+    if _read_rwkv_state_cache_metadata(reviewer) != marked:
+        # the mark could not be written, or another save came in between
+        return None
+    logger.info(
+        "the day boundary moved since the RWKV state cache was saved "
+        "(%s -> %s): kept until the exact rebuild",
+        stored_marker.days,
+        current.days,
+    )
     return stored
 
 
@@ -23920,7 +24051,8 @@ where cid in {ids2str(card_ids)}
 
 def _replay_semantics_still_match_resident_state(reviewer: object) -> bool:
     """Whether the resident RWKV state was built under the replay semantics
-    and the day boundary the collection has now.
+    and the day boundary the collection has now, or is kept through a move
+    of that boundary.
 
     This is the rule the stored state cache already uses: its metadata carries
     the same `replayKey` and, with its collection marker, the same day
@@ -23932,7 +24064,9 @@ def _replay_semantics_still_match_resident_state(reviewer: object) -> bool:
     The day boundary (`_rwkv_replay_days`) is not in the key: "Next day
     starts at", the timezone and the collection's creation offset move
     reviews from one day to the next, so a state built before such a change
-    is not the state a build gives after it.
+    is not the state a build gives after it. It is a close one, and the state
+    stays in use as one while the exact rebuild builds the right one
+    (`_keep_resident_state_through_a_day_boundary_move`): True then too.
 
     A state that took live answers counts too: an answer leaves the state's
     identity unknown, not the key or the day boundary it was built under
@@ -23955,9 +24089,14 @@ def _replay_semantics_still_match_resident_state(reviewer: object) -> bool:
         return False
     if current != replay_key:
         return False
-    if _resident_day_boundary_moved(reviewer):
-        logger.debug("the day boundary moved; discarding the RWKV state")
+    if not _resident_day_boundary_moved(reviewer):
+        return True
+    moved_to = _rwkv_replay_days(reviewer)
+    if moved_to is None:
+        # the rebuild could not read the scheduler's day either
+        logger.debug("the day boundary cannot be read; discarding the RWKV state")
         return False
+    _keep_resident_state_through_a_day_boundary_move(reviewer, moved_to)
     return True
 
 
@@ -23973,6 +24112,49 @@ def _resident_day_boundary_moved(reviewer: object) -> bool:
     with _reviewer_backend_state_lock:
         built_under = _reviewer_backend_resident_replay_days.get(key)
     return built_under is not None and _rwkv_replay_days(reviewer) != built_under
+
+
+def _keep_resident_state_through_a_day_boundary_move(
+    reviewer: object, moved_to: tuple[int, int]
+) -> None:
+    """The day boundary moved (a daylight-saving change, another timezone,
+    another "Next day starts at") and nothing else the replay reads changed:
+    the resident RWKV state stays in use, and the exact rebuild builds the
+    state of the new boundary and takes its place (spec
+    sched.rwkv-replay-day-boundary). The kept state gave the reviews near the
+    old day start the day numbers of the old boundary; every other input is
+    the same. It is the policy of a delete or a move of cards with reviews
+    (`_keep_resident_state_after_history_change`), with the same three parts:
+
+    - the state's identity goes unknown, so nothing saves it, or marks the
+      stored cache as current, under the new boundary;
+    - the stored cache gets the history-change mark, so a close before the
+      swap makes the next start keep the stored state the same way;
+    - THE FORCED EXACT REBUILD IS ALWAYS ASKED FOR. A kept state must never
+      stay without it: only the rebuild makes it exact.
+
+    Throwing the state away instead made the next card wait for a build of
+    the whole history: 115 s in a session and 199 s at a start on 868,000
+    reviews, and a daylight-saving change does that to every user twice a
+    year (the RWKV session, 2026-09-30).
+
+    The request does not say the history moved: a rebuild that runs already
+    (after a delete) notices at its swap that it read under another boundary,
+    and starts again by itself."""
+    mw = getattr(reviewer, "mw", None)
+    key = _reviewer_backend_warmup_key(reviewer)
+    _mark_reviewer_backend_identity_unknown(
+        reviewer, reason="the day boundary moved; exact rebuild pending"
+    )
+    if key is not None:
+        with _reviewer_backend_state_lock:
+            # dealt with: a later change does not find the move again
+            _reviewer_backend_resident_replay_days[key] = moved_to
+    _mark_rwkv_state_cache_history_changed(reviewer)
+    logger.debug(
+        "RWKV resident state kept after a day boundary move: moved_to=%s", moved_to
+    )
+    request_exact_rwkv_rebuild(mw, forced=True, history_moved=False)
 
 
 def _resident_state_replay_key(reviewer: object) -> str | None:

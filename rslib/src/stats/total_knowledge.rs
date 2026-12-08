@@ -65,7 +65,8 @@ impl Collection {
         let storage = &guard.col.storage;
         let all_cards: usize = storage
             .db
-            .query_row("select count() from cards", [], |row| row.get(0))?;
+            .query_row("select count() from cards", [], |row| row.get::<_, i64>(0))?
+            as usize;
         let revlog = if decks.len() * SCAN_REVLOG_ABOVE_SHARE_OF_CARDS < all_cards {
             storage.get_revlog_entries_for_searched_cards_in_card_order()?
         } else {
