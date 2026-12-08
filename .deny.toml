@@ -18,6 +18,11 @@ ignore = [
   "RUSTSEC-2025-0080", # unic-common
   "RUSTSEC-2025-0094", # unic-ucd-category
   "RUSTSEC-2025-0098", # unic-ucd-version
+  # chrono is unmaintained, and no drop-in replacement exists yet. This is a
+  # maintenance advisory, not a known vulnerability, and chrono reaches every
+  # date the scheduler writes, so a migration is its own change: switch to
+  # time/jiff, or drop the dependency.
+  "RUSTSEC-2026-0543", # chrono
 ]
 
 [licenses]

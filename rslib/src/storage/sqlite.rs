@@ -71,13 +71,13 @@ fn open_or_create_collection_db(
     path: &Path,
     persistent_retrievability_cache: bool,
 ) -> Result<(Connection, SidecarRecovery)> {
-    let db = Connection::open(path)?;
+    let mut db = Connection::open(path)?;
 
     if std::env::var("TRACESQL").is_ok() {
         db.trace_v2(
             rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
             Some(trace),
-        );
+        )?;
     }
 
     db.busy_timeout(std::time::Duration::from_secs(0))?;
@@ -116,7 +116,7 @@ fn open_or_create_collection_db(
     add_extract_fsrs_variable(&db)?;
     add_extract_fsrs_retrievability(&db)?;
     add_extract_fsrs_relative_retrievability(&db)?;
-    add_card_and_review_changes_function(&db)?;
+    add_card_and_review_changes_function(&mut db)?;
 
     db.create_collation("unicase", unicase_compare)?;
 
@@ -215,14 +215,14 @@ impl SqliteStorage {
 /// tell that neither table changed without scanning them. One exception: a
 /// DELETE without a WHERE clause empties a table without calling the hook, so
 /// a reader that must see that too compares the tables' largest ids as well.
-fn add_card_and_review_changes_function(db: &Connection) -> rusqlite::Result<()> {
+fn add_card_and_review_changes_function(db: &mut Connection) -> rusqlite::Result<()> {
     let changes = Arc::new(AtomicU64::new(0));
     let counter = changes.clone();
     db.update_hook(Some(move |_action, db_name: &str, table: &str, _rowid| {
         if db_name == "main" && (table == "cards" || table == "revlog") {
             counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-    }));
+    }))?;
     db.create_scalar_function(
         "card_and_review_changes",
         0,
@@ -334,7 +334,7 @@ fn add_regexp_fields_function(db: &Connection) -> rusqlite::Result<()> {
 
             for (idx, field) in fields.split('\x1f').enumerate() {
                 for arg_idx in 2..ctx.len() {
-                    let selected_idx: usize = ctx.get(arg_idx)?;
+                    let selected_idx: usize = ctx.get::<i64>(arg_idx)? as usize;
                     if selected_idx == idx && re.is_match(field) {
                         return Ok(true);
                     }
