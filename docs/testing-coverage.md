@@ -61,6 +61,10 @@ jobs run `just test` (no coverage enforcement) for now.
   they have different `PYTHONPATH` setups and test folders.
 - **TypeScript** — coverage is measured only over code reachable through
   Vitest's module graph. Svelte component rendering behavior is not covered.
+  The line total counts blank lines (`coverage.ignoreEmptyLines=false`).
+  Skipping them instead would make the total depend on the source map of the
+  installed Svelte compiler, and a Svelte patch release moved the percentage by
+  0.28 points with no source change.
 
 ## SonarCloud
 

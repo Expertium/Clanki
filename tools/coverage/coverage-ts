@@ -9,9 +9,16 @@ YARN="out/extracted/node/bin/yarn"
 
 mkdir -p "$outdir"
 
+# Count every mapped line, blank ones included. When blank lines are skipped,
+# how many of them survive depends on the source map the current Svelte
+# compiler emits: svelte 5.57.1 maps 463 more lines than 5.57.0, all of them in
+# components no test executes, so line coverage read 18.04% against 17.77% with
+# the same 5333 covered lines in both runs. Counting blank lines makes both
+# compilers report 8321/46097.
 "$YARN" vitest:once \
     --coverage.enabled true \
     --coverage.provider=v8 \
+    --coverage.ignoreEmptyLines=false \
     --coverage.reporter=text-summary \
     --coverage.reporter=lcov \
     --coverage.reporter=json-summary \
