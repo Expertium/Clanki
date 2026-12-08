@@ -5246,6 +5246,7 @@ def run_collection_mutation_preserving_rwkv_state(
     force_reconciliation: bool = False,
     changes_decks: bool = False,
     keep_only_when_replay_unchanged: bool = False,
+    deck_ids_that_may_be_deleted: Sequence[int] = (),
 ) -> _T:
     """Run a known non-review mutation and retain unchanged recurrent history.
 
@@ -5283,7 +5284,10 @@ def run_collection_mutation_preserving_rwkv_state(
         else None
     )
     routing_before = (
-        _rwkv_routing_snapshot(reviewer)
+        _rwkv_routing_snapshot(
+            reviewer,
+            deck_ids_that_may_be_deleted=deck_ids_that_may_be_deleted,
+        )
         if changes_decks and reconciliation is not None
         else None
     )
@@ -5295,6 +5299,8 @@ def run_collection_mutation_preserving_rwkv_state(
     )
     rekey = None
     if routing_before is not None:
+        # only the snapshot before the mutation asks about the deleted decks:
+        # after it, the decks are gone (`_rwkv_deck_ids_that_lose_their_cards`)
         routing_after = _rwkv_routing_snapshot(reviewer)
         if (
             routing_after is not None
@@ -5319,31 +5325,64 @@ def run_collection_mutation_preserving_rwkv_state(
 
 @dataclass(frozen=True)
 class _RwkvRoutingSnapshot:
-    """The replay key, what it is the hash of, and the number of cards."""
+    """The replay key, its payload, and whether a deck whose deletion deletes
+    cards holds a card with a review-log row (`_rwkv_routing_snapshot`)."""
 
     key: str
     payload: dict[str, object]
-    card_count: int
+    has_reviews_in_deleted_decks: bool
 
 
-def _rwkv_routing_snapshot(reviewer: object) -> _RwkvRoutingSnapshot | None:
+def _rwkv_deck_ids_that_lose_their_cards(
+    reviewer: object, deck_ids: Sequence[int]
+) -> list[int]:
+    """The decks whose deletion deletes cards: `deck_ids` and their child
+    decks, minus the filtered ones. Deleting a normal deck deletes the cards
+    in it and the cards that home in it (`rslib/src/decks/remove.rs`), and
+    the delete takes the child decks with it; deleting a filtered deck
+    returns its cards to their home decks and deletes none."""
+    decks = getattr(_collection(reviewer), "decks")
+    lost: list[int] = []
+    for deck_id in deck_ids:
+        for child_id in decks.deck_and_child_ids(deck_id):
+            if not decks.is_filtered(child_id):
+                lost.append(int(child_id))
+    return lost
+
+
+def _rwkv_routing_snapshot(
+    reviewer: object,
+    *,
+    deck_ids_that_may_be_deleted: Sequence[int] = (),
+) -> _RwkvRoutingSnapshot | None:
     try:
         payload = _rwkv_replay_semantics_payload(
             reviewer,
             first_review_elapsed_source=RwkvFirstReviewElapsedSource.DECK_CONFIG,
         )
-        card_count = getattr(_collection(reviewer), "db").scalar(
-            "select count() from cards"
+        lost_deck_ids = _rwkv_deck_ids_that_lose_their_cards(
+            reviewer, deck_ids_that_may_be_deleted
+        )
+        has_reviews_in_deleted_decks = bool(
+            lost_deck_ids
+            and getattr(_collection(reviewer), "db").scalar(
+                f"""
+select 1 from cards c
+where (case when c.odid != 0 then c.odid else c.did end) in {ids2str(lost_deck_ids)}
+  and exists (select 1 from revlog r where r.cid = c.id)
+limit 1
+"""
+            )
         )
     except Exception:
         logger.debug("failed to read the RWKV replay routing", exc_info=True)
         return None
-    if not isinstance(card_count, int):
+    if not isinstance(has_reviews_in_deleted_decks, bool):
         return None
     return _RwkvRoutingSnapshot(
         key=_rwkv_replay_key_of_payload(payload),
         payload=payload,
-        card_count=card_count,
+        has_reviews_in_deleted_decks=has_reviews_in_deleted_decks,
     )
 
 
@@ -5352,17 +5391,13 @@ def _rwkv_replay_unchanged_by_routing_change(
     before: _RwkvRoutingSnapshot,
     after: _RwkvRoutingSnapshot,
 ) -> bool:
-    """Whether a mutation that moved the replay key left every replayed row
-    as it was: only the preset routing changed, no card was deleted, and
-    no card whose home deck is a changed deck (added, removed, or given
-    another preset) has a review-log row. A row routes through its card's
-    home deck (the original deck of a card in a filtered deck), and a row
-    of a deleted card through no deck at all, so no row can route through
-    such a deck. The RWKV state gives an id the same code whatever other
-    ids exist, so the state stays the one a build under the new key gives.
-    Any review-log row counts, not only rated ones: a manual row takes part
-    in choosing where a card's replay starts."""
-    if before.card_count != after.card_count:
+    """Whether changing preset routing leaves the replayed rows unchanged.
+
+    `before` is the only snapshot that asks about the deleted decks: the
+    question is answered before the mutation
+    (`_rwkv_deck_ids_that_lose_their_cards`), and `after` never carries
+    one."""
+    if before.has_reviews_in_deleted_decks or after.has_reviews_in_deleted_decks:
         return False
     rest_before = {k: v for k, v in before.payload.items() if k != "presetRouting"}
     rest_after = {k: v for k, v in after.payload.items() if k != "presetRouting"}

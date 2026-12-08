@@ -24399,8 +24399,10 @@ def test_the_move_and_preset_operations_keep_the_rwkv_state(
 class _DeckChangeCol:
     """A collection of `_deletion_reviewer` whose decks come and go: deck 100
     (preset 1) holds the reviewed cards, `routing` is every deck and its
-    preset, `cards` the number of cards, `reviewed_decks` the home decks of
-    the cards with a review-log row."""
+    preset, `cards` the number of cards, `cards_by_deck` the cards whose
+    `did` is a deck, `reviewed_decks` the home decks of the cards with a
+    review-log row, `children` each deck's child decks, and `filtered` the
+    filtered decks, which return their cards instead of deleting them."""
 
     def __init__(
         self,
@@ -24412,7 +24414,13 @@ class _DeckChangeCol:
         self.counter = counter
         self.routing: dict[int, int] = {100: 1}
         self.cards = 2
+        self.cards_by_deck = {100: 2}
         self.reviewed_decks = {100}
+        # the decks the reviewed cards sit in, which differ from their home
+        # decks for a card in a filtered deck
+        self.reviewed_dids = {100}
+        self.children: dict[int, list[int]] = {}
+        self.filtered: set[int] = set()
         col = reviewer.mw.col
         col.decks.all_names_and_ids = lambda: [
             SimpleNamespace(id=deck_id) for deck_id in self.routing
@@ -24422,6 +24430,8 @@ class _DeckChangeCol:
         }
         col.decks.add_normal_deck_with_name = lambda _name: self.add(200)
         col.decks.remove = self.remove
+        col.decks.deck_and_child_ids = self.deck_and_child_ids
+        col.decks.is_filtered = lambda deck_id: deck_id in self.filtered
         col.db.scalar = self.scalar
         self.configs: list[dict[str, object]] = []
         col.decks.all_config = lambda: list(self.configs)
@@ -24435,9 +24445,27 @@ class _DeckChangeCol:
         if sql == "select count() from cards":
             return self.cards
         if "exists (select 1 from revlog" in sql:
-            asked = {int(value) for value in re.findall(r"\d+", sql.split(" in ")[1])}
-            return 1 if asked & self.reviewed_decks else None
+            asked = {
+                int(value)
+                for value in re.findall(
+                    r"\d+", sql.split(" in ", maxsplit=1)[1].split(" and ", 1)[0]
+                )
+            }
+            # the home-deck query, and the raw `did` one it replaced
+            row_decks = (
+                self.reviewed_decks if "case when c.odid" in sql else self.reviewed_dids
+            )
+            return 1 if asked & row_decks else None
         return 123
+
+    def deck_and_child_ids(self, deck_id: int) -> list[int]:
+        ids = [deck_id]
+        pending = [deck_id]
+        while pending:
+            for child in self.children.get(pending.pop(), ()):
+                ids.append(child)
+                pending.append(child)
+        return ids
 
     def key(self) -> str:
         return rwkv_scheduler._rwkv_replay_semantics_key(
@@ -24456,13 +24484,20 @@ class _DeckChangeCol:
         return collection_pb2.OpChangesWithId(id=deck_id, changes=self.changes())
 
     def remove(self, deck_ids: Sequence[int]) -> collection_pb2.OpChangesWithCount:
+        """`rslib/src/decks/remove.rs`: the child decks go with the deck, a
+        normal deck's cards (and the cards that home in it) are deleted, and
+        a filtered deck's cards go home instead."""
         for deck_id in deck_ids:
-            del self.routing[deck_id]
-            if deck_id in self.reviewed_decks:
-                # the delete takes the deck's cards with it; their reviews
-                # stay, but no card has the deck as its home deck any more
-                self.cards -= 2
-                self.reviewed_decks.discard(deck_id)
+            for gone in self.deck_and_child_ids(deck_id):
+                del self.routing[gone]
+                gone_cards = self.cards_by_deck.pop(gone, 0)
+                if gone in self.filtered:
+                    # the cards go home: nothing is deleted and no review-log
+                    # row is orphaned
+                    continue
+                self.cards -= gone_cards
+                self.reviewed_decks.discard(gone)
+                self.reviewed_dids.discard(gone)
         self.counter.set(self.counter.value + 1)
         return collection_pb2.OpChangesWithCount(count=0, changes=self.changes())
 
@@ -24574,13 +24609,14 @@ def test_deleting_an_empty_deck_keeps_the_rwkv_state(
     no_exact_rebuild_thread: list[object],
 ) -> None:
     """Pins spec/scheduling.md#sched.rwkv-replay-key-follows-empty-decks:
-    deleting a deck that no reviewed card is in keeps the state, under the
-    new key. Before, the state was thrown away and the next card waited for
-    a whole rebuild (108 s)."""
+    deleting a deck that has no cards keeps the state under the new key.
+    Before, the state was thrown away and the next card waited for a whole
+    rebuild (108 s)."""
     from aqt.operations import deck as deck_ops
 
     col, warmup_key = _deck_change_col(monkeypatch, tmp_path)
     col.routing[300] = 2
+    col.cards_by_deck[300] = 0
     key_with_deck = col.key()
     rwkv_scheduler._reviewer_backend_warmup_states[warmup_key] = (
         _rwkv_resident_identity(replay_key=key_with_deck)
@@ -24590,6 +24626,39 @@ def test_deleting_an_empty_deck_keeps_the_rwkv_state(
     _run_deck_op(
         deck_ops.remove_decks(
             parent=cast(Any, None), deck_ids=[DeckId(300)], deck_name="empty"
+        ),
+        col,
+    )
+
+    assert rwkv_scheduler._reviewer_backend_warmup_states[
+        warmup_key
+    ] == _rwkv_resident_identity(replay_key=col.key())
+    assert col.metadata()["replayKey"] == col.key()
+    assert no_exact_rebuild_thread == []
+
+
+def test_deleting_a_deck_with_unreviewed_cards_keeps_the_rwkv_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_exact_rebuild_thread: list[object],
+) -> None:
+    """Pins spec/scheduling.md#sched.rwkv-replay-key-follows-empty-decks:
+    deleting a deck with unreviewed cards adds no replay rows, so the state
+    follows the replay key instead of waiting for a full rebuild."""
+    from aqt.operations import deck as deck_ops
+
+    col, warmup_key = _deck_change_col(monkeypatch, tmp_path)
+    col.routing[300] = 2
+    col.cards_by_deck[300] = 2
+    key_with_deck = col.key()
+    rwkv_scheduler._reviewer_backend_warmup_states[warmup_key] = (
+        _rwkv_resident_identity(replay_key=key_with_deck)
+    )
+    col.store_metadata(key_with_deck)
+
+    _run_deck_op(
+        deck_ops.remove_decks(
+            parent=cast(Any, None), deck_ids=[DeckId(300)], deck_name="unreviewed"
         ),
         col,
     )
@@ -24612,6 +24681,7 @@ def test_deleting_a_deck_with_reviewed_cards_still_discards_the_rwkv_state(
     from aqt.operations import deck as deck_ops
 
     col, warmup_key = _deck_change_col(monkeypatch, tmp_path)
+    col.cards_by_deck[100] = 2
     old_key = col.key()
 
     _run_deck_op(
@@ -24623,6 +24693,116 @@ def test_deleting_a_deck_with_reviewed_cards_still_discards_the_rwkv_state(
 
     assert warmup_key not in rwkv_scheduler._reviewer_backend_warmup_states
     assert col.metadata()["replayKey"] == old_key
+    assert no_exact_rebuild_thread == []
+
+
+def test_deleting_a_deck_deletes_the_reviewed_cards_that_home_in_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_exact_rebuild_thread: list[object],
+) -> None:
+    """Pins spec/scheduling.md#sched.rwkv-replay-key-follows-empty-decks:
+    deleting a deck deletes the cards that home in it, wherever they sit, so
+    a reviewed card in a filtered deck still throws the state away. Before,
+    the delete looked only at the cards in the deck itself, missed that one,
+    and kept a state whose replay had lost a row."""
+    from aqt.operations import deck as deck_ops
+
+    col, warmup_key = _deck_change_col(monkeypatch, tmp_path)
+    col.routing[400] = 1
+    col.filtered.add(400)
+    col.cards_by_deck[400] = 1
+    # deck 100's reviewed card sits in the filtered deck 400
+    col.reviewed_dids = {400}
+    key_with_deck = col.key()
+    rwkv_scheduler._reviewer_backend_warmup_states[warmup_key] = (
+        _rwkv_resident_identity(replay_key=key_with_deck)
+    )
+    col.store_metadata(key_with_deck)
+
+    _run_deck_op(
+        deck_ops.remove_decks(
+            parent=cast(Any, None), deck_ids=[DeckId(100)], deck_name="reviewed"
+        ),
+        col,
+    )
+
+    assert warmup_key not in rwkv_scheduler._reviewer_backend_warmup_states
+    assert col.metadata()["replayKey"] == key_with_deck
+    assert no_exact_rebuild_thread == []
+
+
+def test_deleting_a_parent_deck_deletes_the_reviewed_cards_of_its_child(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_exact_rebuild_thread: list[object],
+) -> None:
+    """Pins spec/scheduling.md#sched.rwkv-replay-key-follows-empty-decks:
+    the delete takes the child decks with it, so a reviewed card in a child
+    throws the state away. Before, only the selected deck ids were looked
+    at, the child's card was missed, and the state stayed."""
+    from aqt.operations import deck as deck_ops
+
+    col, warmup_key = _deck_change_col(monkeypatch, tmp_path)
+    col.routing[500] = 1
+    col.routing[501] = 2
+    col.children[500] = [501]
+    col.cards_by_deck[501] = 2
+    col.reviewed_decks = {501}
+    col.reviewed_dids = {501}
+    key_with_decks = col.key()
+    rwkv_scheduler._reviewer_backend_warmup_states[warmup_key] = (
+        _rwkv_resident_identity(replay_key=key_with_decks)
+    )
+    col.store_metadata(key_with_decks)
+
+    _run_deck_op(
+        deck_ops.remove_decks(
+            parent=cast(Any, None), deck_ids=[DeckId(500)], deck_name="parent"
+        ),
+        col,
+    )
+
+    assert warmup_key not in rwkv_scheduler._reviewer_backend_warmup_states
+    assert col.metadata()["replayKey"] == key_with_decks
+    assert no_exact_rebuild_thread == []
+
+
+def test_deleting_a_filtered_deck_keeps_the_rwkv_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_exact_rebuild_thread: list[object],
+) -> None:
+    """Pins spec/scheduling.md#sched.rwkv-replay-key-follows-empty-decks:
+    deleting a filtered deck returns its cards home and deletes none, so the
+    state stays under the new key. Before, its reviewed cards counted as
+    deleted and the state was thrown away for nothing, against the empty
+    delete this change is meant to keep."""
+    from aqt.operations import deck as deck_ops
+
+    col, warmup_key = _deck_change_col(monkeypatch, tmp_path)
+    col.routing[400] = 1
+    col.filtered.add(400)
+    col.cards_by_deck[400] = 3
+    # its reviewed card homes in deck 100
+    col.reviewed_dids = {400}
+    key_with_deck = col.key()
+    rwkv_scheduler._reviewer_backend_warmup_states[warmup_key] = (
+        _rwkv_resident_identity(replay_key=key_with_deck)
+    )
+    col.store_metadata(key_with_deck)
+
+    _run_deck_op(
+        deck_ops.remove_decks(
+            parent=cast(Any, None), deck_ids=[DeckId(400)], deck_name="filtered"
+        ),
+        col,
+    )
+
+    assert rwkv_scheduler._reviewer_backend_warmup_states[
+        warmup_key
+    ] == _rwkv_resident_identity(replay_key=col.key())
+    assert col.metadata()["replayKey"] == col.key()
     assert no_exact_rebuild_thread == []
 
 
