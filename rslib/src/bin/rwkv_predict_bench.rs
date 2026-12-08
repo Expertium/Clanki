@@ -610,13 +610,13 @@ fn warm_up_with_checkpoints(
             let state_bytes = connection.query_row(
                 "select coalesce(sum(length(state_delta)), 0) from segment_state_chunks",
                 [],
-                |row| row.get::<_, u64>(0),
-            )?;
+                |row| row.get::<_, i64>(0),
+            )? as u64;
             let runtime_bytes = connection.query_row(
                 "select coalesce(sum(length(runtime_state)), 0) from segments",
                 [],
-                |row| row.get::<_, u64>(0),
-            )?;
+                |row| row.get::<_, i64>(0),
+            )? as u64;
             drop(connection);
             let restore_ms = if restore_checkpoint {
                 let restore_started = Instant::now();

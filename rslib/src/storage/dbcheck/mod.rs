@@ -9,7 +9,7 @@ impl super::SqliteStorage {
         Ok(self
             .db
             .query_row_and_then(include_str!("invalid_ids_count.sql"), [cutoff], |r| {
-                r.get(0)
+                r.get::<_, i64>(0).map(|count| count as usize)
             })?)
     }
 

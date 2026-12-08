@@ -248,7 +248,7 @@ fn set_card_data_in_legacy_apkg(apkg: &std::path::Path, data: &str) {
         let mut file = archive.by_index(index).unwrap();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
-        entries.push((file.name().to_string(), bytes));
+        entries.push((file.name().unwrap().to_string(), bytes));
     }
     drop(archive);
     let dir = tempfile::tempdir().unwrap();
@@ -268,7 +268,7 @@ fn set_card_data_in_legacy_apkg(apkg: &std::path::Path, data: &str) {
     let mut writer = zip::ZipWriter::new(File::create(apkg).unwrap());
     for (name, bytes) in entries {
         writer
-            .start_file(name, zip::write::FileOptions::<'static, ()>::default())
+            .start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
         writer.write_all(&bytes).unwrap();
     }

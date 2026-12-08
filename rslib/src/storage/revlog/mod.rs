@@ -2055,7 +2055,7 @@ impl SqliteStorage {
         self.db
             .prepare_cached(include_str!("studied_today_by_deck.sql"))?
             .query_and_then([start.0], |row| -> Result<_> {
-                Ok((DeckId(row.get(0)?), row.get(1)?))
+                Ok((DeckId(row.get(0)?), row.get::<_, i64>(1)? as usize))
             })?
             .collect()
     }
@@ -2349,8 +2349,9 @@ mod tests {
             .query_row(
                 &format!("SELECT count() FROM {FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE}"),
                 [],
-                |row| row.get::<_, usize>(0),
+                |row| row.get::<_, i64>(0),
             )
+            .map(|count| count as usize)
             .map_err(Into::into)
     }
 
@@ -2418,7 +2419,7 @@ mod tests {
         assert!(super::super::sqlite::retrievability_cache_path(&col_path).exists());
         assert_eq!(count_fsrs_cache_rows(&col.storage)?, 1);
 
-        let rwkv_count: usize = col.storage.db.query_row(
+        let rwkv_count: i64 = col.storage.db.query_row(
             &format!("SELECT count() FROM {RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE}"),
             [],
             |row| row.get(0),
@@ -2631,7 +2632,7 @@ mod tests {
             .set_rwkv_review_retrievability_predictions(&rows, "test")?;
         col.storage.commit_trx()?;
 
-        let count: usize = col.storage.db.query_row(
+        let count: i64 = col.storage.db.query_row(
             &format!("SELECT count() FROM {RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE}"),
             [],
             |row| row.get(0),
@@ -2808,7 +2809,7 @@ mod tests {
                     "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, \
                          factor, reps, lapses, left, odue, odid, flags, data) \
                          VALUES (?1, 1, 1, 0, 0, 0, 2, 2, 0, 30, 2500, ?2, 0, 0, 0, 0, 0, '')",
-                    params![card_id, reviews_per_card],
+                    params![card_id, reviews_per_card as i64],
                 )?;
                 for rev_idx in 0..reviews_per_card {
                     let revlog_id = base_ts + (card_idx * reviews_per_card + rev_idx) as i64;
