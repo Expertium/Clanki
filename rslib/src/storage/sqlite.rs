@@ -598,7 +598,7 @@ fn add_extract_fsrs_relative_retrievability(db: &Connection) -> rusqlite::Result
 /// Return (must_create, version)
 fn schema_version(db: &Connection) -> Result<(bool, u8)> {
     if !db
-        .prepare("select null from sqlite_master where type = 'table' and name = 'col'")?
+        .prepare_cached("select null from sqlite_master where type = 'table' and name = 'col'")?
         .exists([])?
     {
         return Ok((true, SCHEMA_STARTING_VERSION));

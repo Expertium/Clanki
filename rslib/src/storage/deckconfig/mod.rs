@@ -153,7 +153,7 @@ impl SqliteStorage {
 
     pub(crate) fn clear_deck_conf_usns(&self) -> Result<()> {
         self.db
-            .prepare("update deck_config set usn = 0 where usn != 0")?
+            .prepare_cached("update deck_config set usn = 0 where usn != 0")?
             .execute([])?;
         Ok(())
     }
