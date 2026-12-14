@@ -862,11 +862,10 @@ class Reviewer:
         if c.autoplay():
             self.web.setPlaybackRequiresGesture(False)
             sounds = c.question_av_tags()
-            gui_hooks.reviewer_will_play_question_sounds(c, sounds)
         else:
             self.web.setPlaybackRequiresGesture(True)
             sounds = []
-            gui_hooks.reviewer_will_play_question_sounds(c, sounds)
+        gui_hooks.reviewer_will_play_question_sounds(c, sounds)
         gui_hooks.av_player_will_play_tags(sounds, self.state, self)
         av_player.play_tags(sounds)
         # render & update bottom
@@ -1001,10 +1000,9 @@ class Reviewer:
         # play audio?
         if c.autoplay():
             sounds = c.answer_av_tags()
-            gui_hooks.reviewer_will_play_answer_sounds(c, sounds)
         else:
             sounds = []
-            gui_hooks.reviewer_will_play_answer_sounds(c, sounds)
+        gui_hooks.reviewer_will_play_answer_sounds(c, sounds)
         gui_hooks.av_player_will_play_tags(sounds, self.state, self)
         av_player.play_tags(sounds)
         a = self._mungeQA(a)
