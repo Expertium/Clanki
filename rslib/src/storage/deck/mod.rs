@@ -82,7 +82,7 @@ impl SqliteStorage {
 
     pub(crate) fn get_decks_map(&self) -> Result<HashMap<DeckId, Deck>> {
         self.db
-            .prepare(include_str!("get_deck.sql"))?
+            .prepare_cached(include_str!("get_deck.sql"))?
             .query_and_then([], row_to_deck)?
             .map(|res| res.map(|d| (d.id, d)))
             .collect()

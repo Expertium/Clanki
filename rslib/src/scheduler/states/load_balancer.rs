@@ -128,10 +128,10 @@ impl LoadBalancer {
         did_to_dcid: HashMap<DeckId, DeckConfigId>,
         review_fuzz_config: ReviewFuzzConfig,
         next_day_at: TimestampSecs,
+        configs: &HashMap<DeckConfigId, DeckConfig>,
         storage: &SqliteStorage,
     ) -> Result<LoadBalancer> {
-        let configs = storage.get_deck_config_map()?;
-        let cache_days = required_load_balance_days(&configs, review_fuzz_config);
+        let cache_days = required_load_balance_days(configs, review_fuzz_config);
         let cards_on_each_day =
             storage.get_all_cards_due_in_range(today, today + cache_days as u32)?;
         let days_by_preset = cards_on_each_day
@@ -169,7 +169,7 @@ impl LoadBalancer {
                     deckconfig_group
                 },
             );
-        let easy_days_percentages_by_preset = build_easy_days_percentages(&configs)?;
+        let easy_days_percentages_by_preset = build_easy_days_percentages(configs)?;
 
         Ok(LoadBalancer {
             days_by_preset,

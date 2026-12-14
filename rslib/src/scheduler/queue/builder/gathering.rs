@@ -750,9 +750,6 @@ impl QueueBuilder {
 
     /// True if limit should be decremented.
     pub(super) fn add_due_card(&mut self, card: DueCard) -> bool {
-        if self.card_is_pinned(card.id) {
-            return false;
-        }
         let added = self.add_due_card_for_retrievability_sort(card);
         if added {
             match card.kind {
