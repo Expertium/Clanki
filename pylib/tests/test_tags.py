@@ -129,6 +129,10 @@ def test_join(col):
 def test_rem_from_str(col):
     assert col.tags.rem_from_str("bar", "foo bar baz BAR") == " foo baz "
     assert col.tags.rem_from_str("ba*", "foo") == " foo "
+    assert col.tags.rem_from_str("ba*", "foo bar baz BAR") == " foo "
+    assert col.tags.rem_from_str("a* b*", "aa bb ab cc") == " cc "
+    assert col.tags.rem_from_str("dup", "dup DUP dup x") == " x "
+    assert col.tags.rem_from_str("f?o", "foo f?o") == " foo "
 
 
 def test_legacy_register_notes(col, monkeypatch):

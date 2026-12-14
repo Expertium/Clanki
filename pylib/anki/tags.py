@@ -14,7 +14,6 @@ from __future__ import annotations
 import pprint
 import re
 from collections.abc import Collection, Sequence
-from typing import Match
 
 import anki
 import anki.collection
@@ -121,20 +120,18 @@ class TagManager(DeprecatedNamesMixin):
     def rem_from_str(self, deltags: str, tags: str) -> str:
         "Delete tags if they exist."
 
-        def wildcard(pat: str, repl: str) -> Match:
-            pat = re.escape(pat).replace("\\*", ".*")
-            return re.match(f"^{pat}$", repl, re.IGNORECASE)
-
         current_tags = self.split(tags)
         for del_tag in self.split(deltags):
-            # find tags, ignoring case
-            remove = []
-            for cur_tag in current_tags:
-                if (del_tag.lower() == cur_tag.lower()) or wildcard(del_tag, cur_tag):
-                    remove.append(cur_tag)
-            # remove them
-            for rem in remove:
-                current_tags.remove(rem)
+            pattern = re.compile(
+                "^" + re.escape(del_tag).replace("\\*", ".*") + "$",
+                re.IGNORECASE,
+            )
+            del_lower = del_tag.lower()
+            current_tags = [
+                tag
+                for tag in current_tags
+                if tag.lower() != del_lower and not pattern.match(tag)
+            ]
         return self.join(current_tags)
 
     # List-based utilities
