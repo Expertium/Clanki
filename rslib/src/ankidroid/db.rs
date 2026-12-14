@@ -209,18 +209,11 @@ fn get_next_result(
     let result_map = map.get(&col.id_for_db_cache())?;
     let current_result = result_map.get(sequence_number)?;
 
-    // TODO: This shouldn't need to exist
-    let tmp: Vec<Row> = Vec::new();
-    let next_rows = current_result
+    let filtered_rows = current_result
         .result
         .as_ref()
-        .map(|x| x.rows.iter())
-        .unwrap_or_else(|| tmp.iter());
-
-    let skipped_rows = next_rows.clone().skip(start_index as usize).collect_vec();
-    println!("{}", skipped_rows.len());
-
-    let filtered_rows = select_next_slice(next_rows.skip(start_index as usize));
+        .map(|result| select_next_slice(result.rows.iter().skip(start_index as usize)))
+        .unwrap_or_default();
 
     let result = DbResult {
         rows: filtered_rows,
