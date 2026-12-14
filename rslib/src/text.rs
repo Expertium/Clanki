@@ -229,6 +229,9 @@ pub fn strip_html(html: &str) -> Cow<'_, str> {
 }
 
 pub fn strip_html_preserving_entities(html: &str) -> Cow<'_, str> {
+    if !html.contains('<') {
+        return html.into();
+    }
     HTML.replace_all(html, "")
 }
 
@@ -253,6 +256,9 @@ pub(crate) fn newlines_to_spaces(text: &str) -> Cow<'_, str> {
 }
 
 pub fn strip_html_for_tts(html: &str) -> Cow<'_, str> {
+    if !html.contains('<') {
+        return html.into();
+    }
     HTML_LINEBREAK_TAGS
         .replace_all(html, " ")
         .map_cow(strip_html)
@@ -278,6 +284,9 @@ pub(crate) struct MediaRef<'a> {
 }
 
 pub(crate) fn extract_media_refs(text: &str) -> Vec<MediaRef<'_>> {
+    if !text.contains('<') && !text.contains("[sound:") {
+        return Vec::new();
+    }
     let mut out = vec![];
 
     for caps in HTML_MEDIA_TAGS.captures_iter(text) {
@@ -316,6 +325,9 @@ pub fn replace_media_refs(
     text: &str,
     mut replacer: impl FnMut(&str) -> Option<String>,
 ) -> Option<String> {
+    if !text.contains('<') && !text.contains("[sound:") {
+        return None;
+    }
     let mut rep = |caps: &Captures| {
         let whole_match = caps.get(0).unwrap().as_str();
         let old_name = caps.iter().skip(1).find_map(|g| g).unwrap().as_str();
@@ -359,6 +371,9 @@ fn extract_match(caps: Captures<'_>) -> &str {
 }
 
 pub fn strip_html_preserving_media_filenames(html: &str) -> Cow<'_, str> {
+    if !html.contains('<') {
+        return html.into();
+    }
     HTML_MEDIA_TAGS
         .replace_all(html, r" ${1}${2}${3} ")
         .map_cow(strip_html)
@@ -576,6 +591,9 @@ fn transform_html_paths<F>(html: &str, transform: F) -> Cow<'_, str>
 where
     F: Fn(&str) -> Cow<'_, str>,
 {
+    if !html.contains('<') {
+        return html.into();
+    }
     HTML_MEDIA_TAGS.replace_all(html, |caps: &Captures| {
         let fname = caps
             .get(1)
@@ -597,6 +615,18 @@ mod test {
     use std::borrow::Cow;
 
     use super::*;
+
+    #[test]
+    fn plain_text_without_html_markers_passes_through() {
+        let plain = "plain text without tags or entities or sound cues";
+        assert_eq!(strip_html_preserving_entities(plain), plain);
+        assert_eq!(strip_html(plain), plain);
+        assert_eq!(strip_html_for_tts(plain), plain);
+        assert_eq!(strip_html_preserving_media_filenames(plain), plain);
+        assert!(extract_media_refs(plain).is_empty());
+        assert_eq!(replace_media_refs(plain, |_| Some("x".into())), None);
+        assert_eq!(transform_html_paths(plain, |_| unreachable!()), plain);
+    }
 
     #[test]
     fn stripping() {
