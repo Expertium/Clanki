@@ -352,7 +352,7 @@ impl SqliteStorage {
 
     pub(crate) fn highest_card_ordinal_for_notetype(&self, ntid: NotetypeId) -> Result<u16> {
         self.db
-            .prepare(include_str!("highest_card_ord.sql"))?
+            .prepare_cached(include_str!("highest_card_ord.sql"))?
             .query_row([ntid], |row| row.get(0))
             .map_err(Into::into)
     }

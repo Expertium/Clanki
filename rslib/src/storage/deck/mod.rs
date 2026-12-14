@@ -75,7 +75,7 @@ impl SqliteStorage {
 
     pub(crate) fn get_all_decks(&self) -> Result<Vec<Deck>> {
         self.db
-            .prepare(include_str!("get_deck.sql"))?
+            .prepare_cached(include_str!("get_deck.sql"))?
             .query_and_then([], row_to_deck)?
             .collect()
     }
@@ -146,7 +146,7 @@ impl SqliteStorage {
         assert_eq!(deck.id.0, 0);
         deck.id.0 = self
             .db
-            .prepare(include_str!("alloc_id.sql"))?
+            .prepare_cached(include_str!("alloc_id.sql"))?
             .query_row([TimestampMillis::now()], |r| r.get(0))?;
         self.add_or_update_deck_with_existing_id(deck)
             .inspect_err(|_err| {
@@ -403,7 +403,7 @@ impl SqliteStorage {
     /// Decks referenced by cards but missing.
     pub(crate) fn missing_decks(&self) -> Result<Vec<DeckId>> {
         self.db
-            .prepare(include_str!("missing-decks.sql"))?
+            .prepare_cached(include_str!("missing-decks.sql"))?
             .query_and_then([], |r| r.get(0).map_err(Into::into))?
             .collect()
     }

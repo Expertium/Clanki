@@ -531,27 +531,27 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     ) -> Result<CardFixStats> {
         let new_cnt = self
             .db
-            .prepare(include_str!("fix_due_new.sql"))?
+            .prepare_cached(include_str!("fix_due_new.sql"))?
             .execute(params![mtime, usn])?;
         let mut other_cnt = self
             .db
-            .prepare(include_str!("fix_due_other.sql"))?
+            .prepare_cached(include_str!("fix_due_other.sql"))?
             .execute(params![today, mtime, usn])?;
         other_cnt += self
             .db
-            .prepare(include_str!("fix_odue.sql"))?
+            .prepare_cached(include_str!("fix_odue.sql"))?
             .execute(params![mtime, usn, v1_sched])?;
         other_cnt += self
             .db
-            .prepare(include_str!("fix_ivl.sql"))?
+            .prepare_cached(include_str!("fix_ivl.sql"))?
             .execute(params![mtime, usn])?;
         other_cnt += self
             .db
-            .prepare(include_str!("fix_mod.sql"))?
+            .prepare_cached(include_str!("fix_mod.sql"))?
             .execute(params![])?;
         other_cnt += self
             .db
-            .prepare(include_str!("fix_ordinal.sql"))?
+            .prepare_cached(include_str!("fix_ordinal.sql"))?
             .execute(params![mtime, usn])?;
         let fsrs_stability_cnt = self.fix_zero_fsrs_stability(mtime, usn)?;
         let mut last_review_time_cnt = 0;
@@ -768,7 +768,7 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     /// Returns number of added cards.
     pub(crate) fn search_cards_of_notes_into_table(&self) -> Result<usize> {
         self.db
-            .prepare(include_str!("search_cards_of_notes_into_table.sql"))?
+            .prepare_cached(include_str!("search_cards_of_notes_into_table.sql"))?
             .execute([])
             .map_err(Into::into)
     }
@@ -1081,7 +1081,7 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
 
     pub(crate) fn get_deck_due_counts(&self) -> Result<Vec<(DeckId, i32, usize)>> {
         self.db
-            .prepare(include_str!("deck_due_counts.sql"))?
+            .prepare_cached(include_str!("deck_due_counts.sql"))?
             .query_and_then([], |row| -> Result<_> {
                 Ok((
                     DeckId(row.get(0)?),
@@ -1113,7 +1113,7 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
         // prevent errors for v1/v2 users before they upgrade
         self.update_active_decks(current)?;
         self.db
-            .prepare(include_str!("congrats.sql"))?
+            .prepare_cached(include_str!("congrats.sql"))?
             .query_and_then(
                 named_params! {
                     ":review_queue": CardQueue::Review as i8,
@@ -1142,7 +1142,7 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     pub(crate) fn all_cards_at_or_above_position(&self, start: u32) -> Result<Vec<Card>> {
         self.with_searched_cards_table(false, || {
             self.db
-                .prepare(include_str!("at_or_above_position.sql"))?
+                .prepare_cached(include_str!("at_or_above_position.sql"))?
                 .execute([start, CardType::New as u32])?;
             self.all_searched_cards()
         })
@@ -1279,7 +1279,7 @@ WHERE ease IS NOT NULL;",
     ) -> Result<u64> {
         Ok(self
             .db
-            .prepare(include_str!("get_ignored_before_count.sql"))?
+            .prepare_cached(include_str!("get_ignored_before_count.sql"))?
             .query(params![ignore_before.0])?
             .next()
             .unwrap()

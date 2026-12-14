@@ -1476,7 +1476,7 @@ impl SqliteStorage {
 
     pub(crate) fn fix_revlog_properties(&self) -> Result<usize> {
         self.db
-            .prepare(include_str!("fix_props.sql"))?
+            .prepare_cached(include_str!("fix_props.sql"))?
             .execute([])
             .map_err(Into::into)
     }
