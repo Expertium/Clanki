@@ -180,32 +180,54 @@ pub fn copy_if_newer(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<boo
     }
 }
 
-/// Like [read_file], but skips the section that is potentially locked by
-/// SQLite.
-pub fn read_locked_db_file(path: impl AsRef<Path>) -> Result<Vec<u8>> {
-    read_locked_db_file_inner(&path).context(FileIoSnafu {
-        path: path.as_ref(),
-        op: FileOp::Read,
+/// Copy a file, zeroing the section that is potentially locked by SQLite
+/// instead of reading it, so the copy has the same bytes that
+/// `read_locked_db_file` used to return.
+pub fn copy_locked_db_file(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<()> {
+    copy_locked_db_file_inner(
+        src.as_ref(),
+        dst.as_ref(),
+        LOCKED_SECTION_START_BYTE,
+        LOCKED_SECTION_LEN_BYTES,
+    )
+    .context(FileIoSnafu {
+        path: dst.as_ref(),
+        op: FileOp::CopyFrom(src.as_ref().to_owned()),
     })
 }
 
-const LOCKED_SECTION_START_BYTE: usize = 1024 * 1024 * 1024;
+const LOCKED_SECTION_START_BYTE: u64 = 1024 * 1024 * 1024;
 const LOCKED_SECTION_LEN_BYTES: usize = 512;
-const LOCKED_SECTION_END_BYTE: usize = LOCKED_SECTION_START_BYTE + LOCKED_SECTION_LEN_BYTES;
 
-fn read_locked_db_file_inner(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
-    let size = std::fs::metadata(&path)?.len() as usize;
-    if size < LOCKED_SECTION_END_BYTE {
-        return std::fs::read(path);
+fn copy_locked_db_file_inner(
+    src: &Path,
+    dst: &Path,
+    gap_start: u64,
+    gap_len: usize,
+) -> std::io::Result<()> {
+    let mut input = File::open(src)?;
+    let mut output = File::create(dst)?;
+    let size = input.metadata()?.len();
+    if size < gap_start + gap_len as u64 {
+        std::io::copy(&mut input, &mut output)?;
+        return Ok(());
     }
 
-    let mut file = File::open(&path)?;
-    let mut buf = vec![0; size];
-    file.read_exact(&mut buf[..LOCKED_SECTION_START_BYTE])?;
-    file.seek(std::io::SeekFrom::Current(LOCKED_SECTION_LEN_BYTES as i64))?;
-    file.read_exact(&mut buf[LOCKED_SECTION_END_BYTE..])?;
+    let copied = std::io::copy(
+        &mut std::io::Read::by_ref(&mut input).take(gap_start),
+        &mut output,
+    )?;
+    if copied != gap_start {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "collection file shrank while copying",
+        ));
+    }
+    output.write_all(&vec![0; gap_len])?;
+    input.seek(std::io::SeekFrom::Start(gap_start + gap_len as u64))?;
+    std::io::copy(&mut input, &mut output)?;
 
-    Ok(buf)
+    Ok(())
 }
 
 /// See [std::fs::metadata].
@@ -457,6 +479,34 @@ mod test {
         fn drop(&mut self) {
             env::set_current_dir(&self.old_cwd).unwrap()
         }
+    }
+
+    #[test]
+    fn copy_locked_db_file_copies_the_file_with_a_zeroed_locked_section() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        let contents: Vec<u8> = (0..32).collect();
+        std::fs::write(&src, &contents).unwrap();
+
+        copy_locked_db_file_inner(&src, &dst, 8, 4).unwrap();
+
+        let mut expected = contents;
+        expected[8..12].fill(0);
+        assert_eq!(std::fs::read(&dst).unwrap(), expected);
+    }
+
+    #[test]
+    fn copy_locked_db_file_copies_small_files_unchanged() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        let contents = b"small collection".to_vec();
+        std::fs::write(&src, &contents).unwrap();
+
+        copy_locked_db_file(&src, &dst).unwrap();
+
+        assert_eq!(std::fs::read(&dst).unwrap(), contents);
     }
 
     #[test]

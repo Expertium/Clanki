@@ -1,7 +1,6 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-use std::ffi::OsStr;
 use std::fs::read_dir;
 use std::fs::remove_file;
 use std::fs::DirEntry;
@@ -11,13 +10,15 @@ use std::thread;
 use std::thread::JoinHandle;
 use std::time::SystemTime;
 
-use anki_io::read_locked_db_file;
+use anki_io::copy_locked_db_file;
+use anki_io::new_tempfile_in;
 use anki_proto::config::preferences::BackupLimits;
 use chrono::prelude::*;
 use itertools::Itertools;
+use tempfile::NamedTempFile;
 use tracing::error;
 
-use crate::import_export::package::export_colpkg_from_data;
+use crate::import_export::package::export_colpkg_from_file;
 use crate::prelude::*;
 
 const BACKUP_FORMAT_STRING: &str = "backup-%Y-%m-%d-%H.%M.%S.colpkg";
@@ -39,10 +40,11 @@ impl Collection {
         } else {
             let tr = self.tr.clone();
             self.storage.checkpoint()?;
-            let col_data = read_locked_db_file(&self.col_path)?;
+            let snapshot = new_tempfile_in(&backup_folder)?;
+            copy_locked_db_file(&self.col_path, snapshot.path())?;
             self.update_last_backup_timestamp()?;
             Ok(Some(thread::spawn(move || {
-                backup_inner(&col_data, &backup_folder, limits, &tr)
+                backup_inner(snapshot, &backup_folder, limits, &tr)
             })))
         }
     }
@@ -82,19 +84,18 @@ fn has_recent_backup(backup_folder: &Path, recent_mins: u32) -> Result<bool> {
 }
 
 fn backup_inner<P: AsRef<Path>>(
-    col_data: &[u8],
+    snapshot: NamedTempFile,
     backup_folder: P,
     limits: BackupLimits,
     tr: &I18n,
 ) -> Result<()> {
-    write_backup(col_data, backup_folder.as_ref(), tr)?;
+    write_backup(snapshot.path(), backup_folder.as_ref(), tr)?;
     thin_backups(backup_folder, limits)
 }
 
-fn write_backup<S: AsRef<OsStr>>(col_data: &[u8], backup_folder: S, tr: &I18n) -> Result<()> {
-    let out_path =
-        Path::new(&backup_folder).join(format!("{}", Local::now().format(BACKUP_FORMAT_STRING)));
-    export_colpkg_from_data(out_path, col_data, tr)
+fn write_backup(col_path: &Path, backup_folder: &Path, tr: &I18n) -> Result<()> {
+    let out_path = backup_folder.join(format!("{}", Local::now().format(BACKUP_FORMAT_STRING)));
+    export_colpkg_from_file(out_path, col_path, tr)
 }
 
 fn thin_backups<P: AsRef<Path>>(backup_folder: P, limits: BackupLimits) -> Result<()> {
@@ -251,7 +252,13 @@ impl BackupFilter {
 
 #[cfg(test)]
 mod test {
+    use std::fs::File;
+
+    use tempfile::tempdir;
+    use zip::ZipArchive;
+
     use super::*;
+    use crate::collection::CollectionBuilder;
 
     macro_rules! backup {
         ($num_days_from_ce:expr) => {
@@ -286,6 +293,32 @@ mod test {
                 path: PathBuf::new(),
             }
         };
+    }
+
+    #[test]
+    fn backup_writes_a_collection_snapshot_and_removes_the_temp_file() -> Result<()> {
+        let dir = tempdir()?;
+        let col_path = dir.path().join("collection.anki2");
+        let backup_folder = dir.path().join("backups");
+        std::fs::create_dir_all(&backup_folder)?;
+        let mut col = CollectionBuilder::new(&col_path).build()?;
+
+        let task = col.maybe_backup(backup_folder.clone(), true)?.unwrap();
+        task.join().unwrap()?;
+
+        let entries: Vec<_> = read_dir(&backup_folder)?
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries.len(), 1, "only the backup should remain");
+        let backup_name = entries[0].to_string_lossy();
+        assert!(backup_name.starts_with("backup-"));
+        assert!(backup_name.ends_with(".colpkg"));
+        let archive = ZipArchive::new(File::open(backup_folder.join(backup_name.as_ref()))?)?;
+        assert!(archive
+            .file_names()
+            .filter_map(|name| name.ok())
+            .any(|name| name == "collection.anki21b"));
+        Ok(())
     }
 
     #[test]
