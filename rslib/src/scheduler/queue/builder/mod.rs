@@ -168,7 +168,7 @@ impl QueueBuilder {
                 decks.insert(0, parent);
             }
         }
-        let mut limits = LimitTreeMap::build(&decks, &config_map, timing.days_elapsed, false);
+        let mut limits = LimitTreeMap::build(&decks, &config_map, timing.days_elapsed);
         // the reservation only lowers RWKV review minimums: without any, skip
         // its scan of every card
         if limits.any_rwkv_review_minimum_remaining() {

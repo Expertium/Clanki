@@ -58,40 +58,18 @@ pub(crate) struct RemainingLimits {
 }
 
 impl RemainingLimits {
-    pub(crate) fn new(
-        deck: &Deck,
-        config: Option<&DeckConfig>,
-        today: u32,
-        new_cards_ignore_review_limit: bool,
-    ) -> Self {
+    pub(crate) fn new(deck: &Deck, config: Option<&DeckConfig>, today: u32) -> Self {
         if let Ok(normal) = deck.normal() {
             if let Some(config) = config {
-                return Self::new_for_normal_deck(
-                    deck,
-                    today,
-                    new_cards_ignore_review_limit,
-                    normal,
-                    config,
-                );
+                return Self::new_for_normal_deck_v3(deck, today, normal, config);
             }
         }
         Self::default()
     }
 
-    fn new_for_normal_deck(
-        deck: &Deck,
-        today: u32,
-        new_cards_ignore_review_limit: bool,
-        normal: &NormalDeck,
-        config: &DeckConfig,
-    ) -> RemainingLimits {
-        Self::new_for_normal_deck_v3(deck, today, new_cards_ignore_review_limit, normal, config)
-    }
-
     fn new_for_normal_deck_v3(
         deck: &Deck,
         today: u32,
-        new_cards_ignore_review_limit: bool,
         normal: &NormalDeck,
         config: &DeckConfig,
     ) -> RemainingLimits {
@@ -103,15 +81,13 @@ impl RemainingLimits {
 
         review_limit -= review_today_count;
         new_limit -= new_today_count;
-        if !new_cards_ignore_review_limit {
-            review_limit -= new_today_count;
-            new_limit = new_limit.min(review_limit);
-        }
+        review_limit -= new_today_count;
+        new_limit = new_limit.min(review_limit);
 
         Self {
             review: review_limit.max(0) as u32,
             new: new_limit.max(0) as u32,
-            cap_new_to_review: !new_cards_ignore_review_limit,
+            cap_new_to_review: true,
         }
     }
 
@@ -170,18 +146,12 @@ pub(crate) fn remaining_limits_map<'a>(
     decks: impl Iterator<Item = &'a Deck>,
     config: &'a HashMap<DeckConfigId, DeckConfig>,
     today: u32,
-    new_cards_ignore_review_limit: bool,
 ) -> HashMap<DeckId, RemainingLimits> {
     decks
         .map(|deck| {
             (
                 deck.id,
-                RemainingLimits::new(
-                    deck,
-                    deck.config_id().and_then(|id| config.get(&id)),
-                    today,
-                    new_cards_ignore_review_limit,
-                ),
+                RemainingLimits::new(deck, deck.config_id().and_then(|id| config.get(&id)), today),
             )
         })
         .collect()
@@ -196,18 +166,12 @@ struct NodeLimits {
 }
 
 impl NodeLimits {
-    fn new(
-        deck: &Deck,
-        config: &HashMap<DeckConfigId, DeckConfig>,
-        today: u32,
-        new_cards_ignore_review_limit: bool,
-    ) -> Self {
+    fn new(deck: &Deck, config: &HashMap<DeckConfigId, DeckConfig>, today: u32) -> Self {
         Self {
             limits: RemainingLimits::new(
                 deck,
                 deck.config_id().and_then(|id| config.get(&id)),
                 today,
-                new_cards_ignore_review_limit,
             ),
             rwkv_review_minimum: remaining_rwkv_review_minimum(
                 deck,
@@ -245,9 +209,8 @@ impl LimitTreeMap {
         decks: &[Deck],
         config: &HashMap<DeckConfigId, DeckConfig>,
         today: u32,
-        new_cards_ignore_review_limit: bool,
     ) -> Self {
-        let root_limits = NodeLimits::new(&decks[0], config, today, new_cards_ignore_review_limit);
+        let root_limits = NodeLimits::new(&decks[0], config, today);
         let mut tree = Tree::new();
         let root_id = tree
             .insert(Node::new(root_limits), InsertBehavior::AsRoot)
@@ -270,13 +233,7 @@ impl LimitTreeMap {
                 }
                 parent_name = immediate_parent_name(name);
             };
-            let child_node_id = limits.insert_child_node(
-                deck,
-                parent_node_id,
-                config,
-                today,
-                new_cards_ignore_review_limit,
-            );
+            let child_node_id = limits.insert_child_node(deck, parent_node_id, config, today);
             node_ids_by_name.insert(deck.name.as_native_str(), child_node_id);
         }
 
@@ -289,10 +246,8 @@ impl LimitTreeMap {
         parent_node_id: NodeId,
         config: &HashMap<DeckConfigId, DeckConfig>,
         today: u32,
-        new_cards_ignore_review_limit: bool,
     ) -> NodeId {
-        let mut child_limits =
-            NodeLimits::new(child_deck, config, today, new_cards_ignore_review_limit);
+        let mut child_limits = NodeLimits::new(child_deck, config, today);
         child_limits
             .limits
             .cap_to(self.get_node_limits(&parent_node_id));
