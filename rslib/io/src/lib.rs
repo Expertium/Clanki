@@ -224,8 +224,19 @@ fn copy_locked_db_file_inner(
         ));
     }
     output.write_all(&vec![0; gap_len])?;
-    input.seek(std::io::SeekFrom::Start(gap_start + gap_len as u64))?;
-    std::io::copy(&mut input, &mut output)?;
+    let tail_start = gap_start + gap_len as u64;
+    let expected_tail = size - tail_start;
+    input.seek(std::io::SeekFrom::Start(tail_start))?;
+    let copied_tail = std::io::copy(
+        &mut std::io::Read::by_ref(&mut input).take(expected_tail),
+        &mut output,
+    )?;
+    if copied_tail != expected_tail {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "collection file shrank while copying",
+        ));
+    }
 
     Ok(())
 }
