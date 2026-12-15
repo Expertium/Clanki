@@ -77,6 +77,8 @@ class MediaManager(DeprecatedNamesMixin):
 
     def _extract_filenames(self, text: str) -> list[str]:
         "This only exists to support a legacy function; do not use."
+        if "[" not in text:
+            return []
         out = self.col._backend.extract_av_tags(text=text, question_side=True)
         return [
             x.filename
