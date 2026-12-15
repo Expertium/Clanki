@@ -66,11 +66,7 @@ fn locate_git_head() -> Option<BuildInput> {
                 .unwrap()
                 .filter_map(|p| {
                     let head = p.unwrap().path().join("HEAD");
-                    if head.exists() {
-                        Some(head.as_str().replace(':', "$:"))
-                    } else {
-                        None
-                    }
+                    head.exists().then(|| head.as_str().replace(':', "$:"))
                 })
                 .collect_vec();
             return Some(inputs![heads]);

@@ -104,14 +104,12 @@ fn extract_archive(archive_path: &str, output_folder: &str) -> Result<()> {
         CompressionKind::Zstd => zstd::decode_all(&reader)?,
         CompressionKind::Gzip => {
             let mut buf = Vec::new();
-            let mut decoder = flate2::read::GzDecoder::new(&reader);
-            decoder.read_to_end(&mut buf)?;
+            flate2::read::GzDecoder::new(&reader).read_to_end(&mut buf)?;
             buf
         }
         CompressionKind::Lzma => {
             let mut buf = Vec::new();
-            let mut decoder = xz2::read::XzDecoder::new(&reader);
-            decoder.read_to_end(&mut buf)?;
+            xz2::read::XzDecoder::new(&reader).read_to_end(&mut buf)?;
             buf
         }
         CompressionKind::Internal => {
