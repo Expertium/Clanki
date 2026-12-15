@@ -12,8 +12,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     const { register, deregister } = getCustomStylesContext();
 
     function onLoad(event: Event): void {
-        const style = event.target! as HTMLStyleElement;
-        register(id, { element: style });
+        register(id, { element: event.target as HTMLStyleElement });
     }
 
     onDestroy(() => deregister(id));

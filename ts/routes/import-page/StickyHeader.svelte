@@ -16,9 +16,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const keyCombination = "Control+Enter";
 
-    function basename(path: String): String {
-        return path.split(/[\\/]/).pop()!;
-    }
+    const basename = (path: string): string => path.split(/[\\/]/).pop()!;
 </script>
 
 <StickyContainer

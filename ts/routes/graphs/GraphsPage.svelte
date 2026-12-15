@@ -63,7 +63,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     const hasSimpleView = graphItems !== null;
     /** The graphs Simple mode shows, once the split is read. */
     let simpleGraphs: Component<any>[] | null = null;
-    let simpleData: GraphsRequest_Graph[] = [];
     const wanted = writable<GraphsRequest_Graph[] | null>(hasSimpleView ? null : []);
     if (graphItems !== null) {
         const items = graphItems;
@@ -75,8 +74,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             loadSimpleItems().then((loaded) => (split = loaded)),
         ]).finally(() => {
             simpleGraphs = simpleGraphsOf(graphs, items, split);
-            simpleData = simpleDataOf(items, split);
-            wanted.set($advancedUi ? [] : simpleData);
+            wanted.set($advancedUi ? [] : simpleDataOf(items, split));
         });
     }
     // Advanced mode draws every graph; Simple mode keeps the data it has

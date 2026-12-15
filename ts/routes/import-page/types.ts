@@ -24,15 +24,6 @@ export type NoteRow = {
     note: ImportResponse_Note;
 };
 
-type PathParams = {
-    type: "json_file";
-    path: string;
-};
-
-type JsonParams = {
-    type: "json_string";
-    path: string;
-    json: string;
-};
-
-export type LogParams = PathParams | JsonParams;
+export type LogParams =
+    | { type: "json_file"; path: string }
+    | { type: "json_string"; path: string; json: string };

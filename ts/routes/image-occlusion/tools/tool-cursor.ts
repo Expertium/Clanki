@@ -10,15 +10,5 @@ export const drawCursor = (canvas: fabric.Canvas): void => {
     canvas.selectionColor = "rgba(100, 100, 255, 0.3)";
     stopDraw(canvas);
 
-    canvas.on("mouse:down", function(o) {
-        if (o.target) {
-            return;
-        }
-    });
-
-    canvas.on("mouse:move", function(o) {
-        if (onPinchZoom(o)) {
-            return;
-        }
-    });
+    canvas.on("mouse:move", (o) => onPinchZoom(o));
 };
