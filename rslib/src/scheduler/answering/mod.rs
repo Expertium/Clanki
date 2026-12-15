@@ -121,16 +121,13 @@ impl CardStateUpdater {
         &'a self,
         load_balancer_ctx: Option<LoadBalancerContext<'a>>,
     ) -> Result<StateContext<'a>> {
-        let fsrs_next_s90 = self
-            .fsrs_next_states
-            .as_ref()
-            .map(|states| -> Result<_> {
-                Ok(fsrs_next_states_s90(
-                    &FSRS::new(&self.fsrs_preset.params)?,
-                    states,
-                ))
-            })
-            .transpose()?;
+        let fsrs_next_s90 = match &self.fsrs_next_states {
+            Some(states) => Some(fsrs_next_states_s90(
+                &FSRS::new(&self.fsrs_preset.params)?,
+                states,
+            )),
+            None => None,
+        };
 
         Ok(StateContext {
             fuzz_factor: get_fuzz_factor(self.fuzz_seed),
@@ -398,36 +395,17 @@ impl Collection {
         let secs_until_rollover = timing.next_day_at.elapsed_secs_since(now).max(0) as u32;
         let show_fuzz_delta = self.get_config_bool(BoolKey::ShowFuzzDeltaAboveAnswerButtons);
 
-        Ok(vec![
-            describe_next_state(
-                choices.again,
-                secs_until_rollover,
-                collapse_time,
-                show_fuzz_delta,
-                &self.tr,
-            ),
-            describe_next_state(
-                choices.hard,
-                secs_until_rollover,
-                collapse_time,
-                show_fuzz_delta,
-                &self.tr,
-            ),
-            describe_next_state(
-                choices.good,
-                secs_until_rollover,
-                collapse_time,
-                show_fuzz_delta,
-                &self.tr,
-            ),
-            describe_next_state(
-                choices.easy,
-                secs_until_rollover,
-                collapse_time,
-                show_fuzz_delta,
-                &self.tr,
-            ),
-        ])
+        Ok([choices.again, choices.hard, choices.good, choices.easy]
+            .map(|state| {
+                describe_next_state(
+                    state,
+                    secs_until_rollover,
+                    collapse_time,
+                    show_fuzz_delta,
+                    &self.tr,
+                )
+            })
+            .into())
     }
 
     /// Answer card, writing its new state to the database.
@@ -528,11 +506,7 @@ impl Collection {
         let deckconfig_id = updater.original_deck.config_id();
         // a preview answer changes no memory state, so RWKV's S90 is not
         // stored either (spec sched.rwkv-curve-s90)
-        let preview = matches!(
-            answer.new_state,
-            CardState::Filtered(FilteredState::Preview(_))
-        );
-        if let Some(rwkv_s90) = answer.rwkv_s90.filter(|_| !preview) {
+        if let Some(rwkv_s90) = answer.rwkv_s90.filter(|_| !is_preview(&answer.new_state)) {
             require!(rwkv_s90.is_finite() && rwkv_s90 > 0.0, "invalid RWKV S90");
             match &mut updater.card.memory_state {
                 Some(memory_state) => memory_state.stability = rwkv_s90,
@@ -547,10 +521,7 @@ impl Collection {
             }
         }
         let mut card = updater.into_card();
-        if !matches!(
-            answer.current_state,
-            CardState::Filtered(FilteredState::Preview(_))
-        ) {
+        if !is_preview(&answer.current_state) {
             card.last_review_time = Some(answer.answered_at.as_secs());
         }
         if let Some(data) = answer.custom_data.take() {
@@ -691,16 +662,16 @@ impl Collection {
             .storage
             .get_deck(card.deck_id)?
             .or_not_found(card.deck_id)?;
-        let home_deck = if card.original_deck_id.0 == 0 {
-            &deck
+        let original_deck = if card.original_deck_id.0 == 0 {
+            deck.clone()
         } else {
-            &self
-                .storage
+            self.storage
                 .get_deck(card.original_deck_id)?
                 .or_not_found(card.original_deck_id)?
         };
-        let home_deck_id = home_deck.id;
-        let home_deck_config_id = home_deck.config_id().or_invalid("home deck is filtered")?;
+        let home_deck_config_id = original_deck
+            .config_id()
+            .or_invalid("home deck is filtered")?;
         let config = self
             .storage
             .get_deck_config(home_deck_config_id)?
@@ -804,10 +775,6 @@ impl Collection {
                 .storage
                 .last_review_rating(card.id)?
                 .is_some_and(|rating| rating > 1);
-        let original_deck = self
-            .storage
-            .get_deck(home_deck_id)?
-            .or_not_found(home_deck_id)?;
         Ok(CardStateUpdater {
             fuzz_seed: get_fuzz_seed(&card, false),
             review_fuzz_config: self.review_fuzz_config(),
@@ -864,31 +831,25 @@ impl Collection {
     /// for elapsed_secs, but we set the two values equal to easily compare
     /// the other values of the two states.
     fn set_elapsed_secs_equal(&self, current_state: &CardState, answer_state: &mut CardState) {
-        if let (Some(current_state), Some(answer_state)) = (
-            match current_state {
-                CardState::Normal(normal_state) => Some(normal_state),
-                CardState::Filtered(FilteredState::Rescheduling(resched_filter_state)) => {
-                    Some(&resched_filter_state.original_state)
-                }
-                _ => None,
-            },
-            match answer_state {
-                CardState::Normal(normal_state) => Some(normal_state),
-                CardState::Filtered(FilteredState::Rescheduling(resched_filter_state)) => {
-                    Some(&mut resched_filter_state.original_state)
-                }
-                _ => None,
-            },
-        ) {
-            match (current_state, answer_state) {
-                (NormalState::Learning(answer), NormalState::Learning(current)) => {
-                    current.elapsed_secs = answer.elapsed_secs;
-                }
-                (NormalState::Relearning(answer), NormalState::Relearning(current)) => {
-                    current.learning.elapsed_secs = answer.learning.elapsed_secs;
-                }
-                _ => {} // Other states don't use elapsed_secs.
+        let current = match current_state {
+            CardState::Normal(state) => state,
+            CardState::Filtered(FilteredState::Rescheduling(state)) => &state.original_state,
+            _ => return,
+        };
+        let answer = match answer_state {
+            CardState::Normal(state) => state,
+            CardState::Filtered(FilteredState::Rescheduling(state)) => &mut state.original_state,
+            _ => return,
+        };
+        match (current, answer) {
+            (NormalState::Learning(current), NormalState::Learning(answer)) => {
+                answer.elapsed_secs = current.elapsed_secs;
             }
+            (NormalState::Relearning(current), NormalState::Relearning(answer)) => {
+                answer.learning.elapsed_secs = current.learning.elapsed_secs;
+            }
+            // Other states don't use elapsed_secs.
+            _ => {}
         }
     }
 }
@@ -913,13 +874,15 @@ fn describe_next_state(
         .as_seconds();
     let mut label = answer_button_time_collapsible(seconds, collapse_time, tr);
     if show_fuzz_delta {
-        if let Some(fuzz_delta_days) = displayed_fuzz_delta_days(state) {
-            if fuzz_delta_days != 0 {
-                label.push_str(&format!(" ({fuzz_delta_days:+}d)"));
-            }
+        if let Some(delta) = displayed_fuzz_delta_days(state).filter(|delta| *delta != 0) {
+            label.push_str(&format!(" ({delta:+}d)"));
         }
     }
     label
+}
+
+fn is_preview(state: &CardState) -> bool {
+    matches!(state, CardState::Filtered(FilteredState::Preview(_)))
 }
 
 fn displayed_fuzz_delta_days(state: CardState) -> Option<i32> {
@@ -942,63 +905,73 @@ pub mod test_helpers {
         pub new_state: CardState,
     }
 
+    pub(crate) fn card_answer(
+        card_id: CardId,
+        current_state: CardState,
+        new_state: CardState,
+        rating: Rating,
+    ) -> CardAnswer {
+        CardAnswer {
+            card_id,
+            current_state,
+            new_state,
+            rating,
+            answered_at: TimestampMillis::now(),
+            milliseconds_taken: 0,
+            custom_data: None,
+            desired_retention_override: None,
+            rwkv_s90: None,
+            rwkv_retrievability: None,
+            rwkv_review_kind: None,
+            from_queue: true,
+        }
+    }
+
+    impl Rating {
+        pub(crate) fn state(self, states: &SchedulingStates) -> CardState {
+            match self {
+                Rating::Again => states.again,
+                Rating::Hard => states.hard,
+                Rating::Good => states.good,
+                Rating::Easy => states.easy,
+            }
+        }
+    }
+
     impl Collection {
         pub(crate) fn answer_again(&mut self) -> PostAnswerState {
-            self.answer(|states| states.again, Rating::Again).unwrap()
-        }
-
-        #[allow(dead_code)]
-        pub(crate) fn answer_hard(&mut self) -> PostAnswerState {
-            self.answer(|states| states.hard, Rating::Hard).unwrap()
+            self.answer(Rating::Again).unwrap()
         }
 
         pub(crate) fn answer_good(&mut self) -> PostAnswerState {
-            self.answer(|states| states.good, Rating::Good).unwrap()
+            self.answer(Rating::Good).unwrap()
         }
 
         pub(crate) fn answer_easy(&mut self) -> PostAnswerState {
-            self.answer(|states| states.easy, Rating::Easy).unwrap()
+            self.answer(Rating::Easy).unwrap()
         }
 
         /// Answers Good as if at `answered_at`, which also names the
         /// review-log id the answer asks for.
         pub(crate) fn answer_good_at(&mut self, answered_at: TimestampMillis) -> PostAnswerState {
-            self.answer_at(|states| states.good, Rating::Good, answered_at)
-                .unwrap()
+            self.answer_at(Rating::Good, answered_at).unwrap()
         }
 
-        fn answer<F>(&mut self, get_state: F, rating: Rating) -> Result<PostAnswerState>
-        where
-            F: FnOnce(&SchedulingStates) -> CardState,
-        {
-            self.answer_at(get_state, rating, TimestampMillis::now())
+        fn answer(&mut self, rating: Rating) -> Result<PostAnswerState> {
+            self.answer_at(rating, TimestampMillis::now())
         }
 
-        fn answer_at<F>(
+        fn answer_at(
             &mut self,
-            get_state: F,
             rating: Rating,
             answered_at: TimestampMillis,
-        ) -> Result<PostAnswerState>
-        where
-            F: FnOnce(&SchedulingStates) -> CardState,
-        {
+        ) -> Result<PostAnswerState> {
             let queued = self.get_next_card()?.unwrap();
             let states = queued.states.expect("queued card has scheduling states");
-            let new_state = get_state(&states);
+            let new_state = rating.state(&states);
             self.answer_card(&mut CardAnswer {
-                card_id: queued.card.id,
-                current_state: states.current,
-                new_state,
-                rating,
                 answered_at,
-                milliseconds_taken: 0,
-                custom_data: None,
-                desired_retention_override: None,
-                rwkv_s90: None,
-                rwkv_retrievability: None,
-                rwkv_review_kind: None,
-                from_queue: true,
+                ..card_answer(queued.card.id, states.current, new_state, rating)
             })?;
             Ok(PostAnswerState {
                 card_id: queued.card.id,
@@ -1045,6 +1018,7 @@ pub(crate) fn get_fuzz_factor(seed: Option<u64>) -> Option<f32> {
 
 #[cfg(test)]
 pub(crate) mod test {
+    use super::test_helpers::card_answer;
     use super::*;
     use crate::card::CardQueue;
     use crate::card::CardType;
@@ -1254,18 +1228,9 @@ pub(crate) mod test {
         });
 
         col.answer_card(&mut CardAnswer {
-            card_id: cid,
-            current_state: states.current,
-            new_state,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
             rwkv_s90: Some(20.0),
             rwkv_retrievability: Some(0.62),
-            rwkv_review_kind: None,
-            from_queue: true,
+            ..card_answer(cid, states.current, new_state, Rating::Good)
         })?;
 
         let card = col.storage.get_card(cid)?.unwrap();
@@ -1299,18 +1264,8 @@ pub(crate) mod test {
         let states = col.get_scheduling_states(cid)?;
 
         col.answer_card(&mut CardAnswer {
-            card_id: cid,
-            current_state: states.current,
-            new_state: states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
             rwkv_s90: Some(20.0),
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
+            ..card_answer(cid, states.current, states.good, Rating::Good)
         })?;
 
         let memory_state = col.storage.get_card(cid)?.unwrap().memory_state.unwrap();
@@ -1370,20 +1325,12 @@ pub(crate) mod test {
         col.store_raw_ignore_before_date(DeckConfigId(1), "not a date");
         let cid = add_due_review_card(&mut col, 10, 0, None)?;
         let states = col.get_scheduling_states(cid)?;
-        col.answer_card(&mut CardAnswer {
-            card_id: cid,
-            current_state: states.current,
-            new_state: states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
-        })?;
+        col.answer_card(&mut card_answer(
+            cid,
+            states.current,
+            states.good,
+            Rating::Good,
+        ))?;
         assert!(col.storage.get_card(cid)?.unwrap().memory_state.is_some());
         Ok(())
     }
@@ -1395,18 +1342,8 @@ pub(crate) mod test {
         let states = col.get_scheduling_states(cid)?;
 
         col.answer_card(&mut CardAnswer {
-            card_id: cid,
-            current_state: states.current,
-            new_state: states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
             rwkv_review_kind: Some(RevlogReviewKind::Relearning as u32),
-            from_queue: true,
+            ..card_answer(cid, states.current, states.good, Rating::Good)
         })?;
 
         let revlogs = col.storage.get_revlog_entries_for_card(cid)?;
@@ -1613,25 +1550,9 @@ pub(crate) mod test {
         states: &SchedulingStates,
         rating: Rating,
     ) -> Result<(Card, RevlogReviewKind)> {
-        let new_state = match rating {
-            Rating::Again => states.again,
-            Rating::Hard => states.hard,
-            Rating::Good => states.good,
-            Rating::Easy => states.easy,
-        };
         col.answer_card(&mut CardAnswer {
-            card_id: cid,
-            current_state: states.current,
-            new_state,
-            rating,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
             from_queue: false,
+            ..card_answer(cid, states.current, rating.state(states), rating)
         })?;
         let card = col.storage.get_card(cid)?.unwrap();
         let kind = col
@@ -1995,18 +1916,13 @@ pub(crate) mod test {
         );
 
         col.answer_card(&mut CardAnswer {
-            card_id: card.id,
-            current_state: override_states.current,
-            new_state: override_states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
             desired_retention_override: Some(0.95),
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
+            ..card_answer(
+                card.id,
+                override_states.current,
+                override_states.good,
+                Rating::Good,
+            )
         })?;
 
         let card = col.storage.get_card(card.id)?.unwrap();
@@ -2067,18 +1983,13 @@ pub(crate) mod test {
         let override_states =
             col.get_scheduling_states_with_desired_retention_override(card.id, Some(0.95))?;
         col.answer_card(&mut CardAnswer {
-            card_id: card.id,
-            current_state: override_states.current,
-            new_state: override_states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
             desired_retention_override: Some(0.95),
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
+            ..card_answer(
+                card.id,
+                override_states.current,
+                override_states.good,
+                Rating::Good,
+            )
         })?;
 
         let card = col.storage.get_card(card.id)?.unwrap();
@@ -2223,20 +2134,12 @@ pub(crate) mod test {
 
         // answering writes the fixed desired retention onto the card
         let states = legacy_col.get_scheduling_states(legacy_card.id)?;
-        legacy_col.answer_card(&mut CardAnswer {
-            card_id: legacy_card.id,
-            current_state: states.current,
-            new_state: states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
-        })?;
+        legacy_col.answer_card(&mut card_answer(
+            legacy_card.id,
+            states.current,
+            states.good,
+            Rating::Good,
+        ))?;
         let answered = legacy_col.storage.get_card(legacy_card.id)?.unwrap();
         assert_eq!(answered.desired_retention, Some(0.85));
 
@@ -2335,20 +2238,12 @@ pub(crate) mod test {
 
         let revlogs_before = col.storage.get_revlog_entries_for_card(card.id)?.len();
         let states = col.get_scheduling_states(card.id)?;
-        col.answer_card(&mut CardAnswer {
-            card_id: card.id,
-            current_state: states.current,
-            new_state: states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
-        })?;
+        col.answer_card(&mut card_answer(
+            card.id,
+            states.current,
+            states.good,
+            Rating::Good,
+        ))?;
 
         let revlogs_after = col.storage.get_revlog_entries_for_card(card.id)?.len();
         assert_eq!(revlogs_after, revlogs_before + 1);
@@ -2487,18 +2382,8 @@ pub(crate) mod test {
         ));
 
         col.answer_card(&mut CardAnswer {
-            card_id: relearn_card.id,
-            current_state: states.current,
-            new_state: states.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
             rwkv_review_kind: Some(RevlogReviewKind::Relearning as u32),
-            from_queue: true,
+            ..card_answer(relearn_card.id, states.current, states.good, Rating::Good)
         })?;
 
         let card = col.storage.get_card(relearn_card.id)?.unwrap();
@@ -3016,18 +2901,8 @@ pub(crate) mod test {
         let states = col.get_scheduling_states(card.id)?;
         let answered_at = TimestampSecs(last_review.0 + 660);
         col.answer_card(&mut CardAnswer {
-            card_id: card.id,
-            current_state: states.current,
-            new_state: states.good,
-            rating: Rating::Good,
             answered_at: TimestampMillis(answered_at.0 * 1000),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
+            ..card_answer(card.id, states.current, states.good, Rating::Good)
         })?;
 
         let fsrs = FSRS::new(&low_retention_fsrs7_params())?;
