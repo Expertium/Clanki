@@ -13,6 +13,7 @@ use crate::revlog::RevlogEntry;
 use crate::scheduler::fsrs::memory_state::fsrs_current_retrievability_for_state;
 use crate::scheduler::fsrs::memory_state::fsrs_item_for_memory_state;
 use crate::scheduler::fsrs::memory_state::fsrs_memory_state_for_params;
+use crate::scheduler::fsrs::preset::FsrsPreset;
 use crate::scheduler::timing::is_unix_epoch_timestamp;
 
 impl Collection {
@@ -66,17 +67,21 @@ impl Collection {
 
         let algorithm = self.effective_scheduling_algorithm()?;
         let advanced_ui = self.get_config_bool(BoolKey::AdvancedUi);
+        let historical =
+            Self::stats_revlog_entries_with_historical_memory_states(&fsrs_preset, revlog.clone())?;
         // FSRS-7's curve of an RWKV-Curve card, for the toggle in Advanced
         // mode: FSRS-7's own states from the history, not the stored one,
         // which holds RWKV-Curve's S90
         let fsrs7_revlog = if advanced_ui && algorithm == SchedulingAlgorithm::RwkvCurve {
-            self.stats_revlog_entries_with_historical_memory_states(&card, revlog.clone())?
+            historical.clone()
         } else {
             Vec::new()
         };
-
-        let revlog_entries =
-            self.stats_revlog_entries_with_memory_state(&card, last_review_time, revlog.clone())?;
+        let revlog_entries = with_current_memory_state_on_latest_review(
+            card.memory_state,
+            last_review_time,
+            historical,
+        );
         // the chart's curves, in Advanced mode only (spec
         // ui.card-info-one-algorithm): FSRS-7's own reviews of an RWKV-Curve
         // card for the toggle, else an FSRS-7 card's reviews
@@ -179,27 +184,12 @@ impl Collection {
         }
     }
 
-    fn stats_revlog_entries_with_memory_state(
-        self: &mut Collection,
-        card: &Card,
-        last_review_time: TimestampSecs,
-        revlog: Vec<RevlogEntry>,
-    ) -> Result<Vec<anki_proto::stats::card_stats_response::StatsRevlogEntry>> {
-        Ok(with_current_memory_state_on_latest_review(
-            card.memory_state,
-            last_review_time,
-            self.stats_revlog_entries_with_historical_memory_states(card, revlog)?,
-        ))
-    }
-
     /// The reviews, newest first, each with the memory state the card's
     /// preset's FSRS parameters give it from the history before and at it.
     fn stats_revlog_entries_with_historical_memory_states(
-        self: &mut Collection,
-        card: &Card,
+        fsrs_preset: &FsrsPreset,
         revlog: Vec<RevlogEntry>,
     ) -> Result<Vec<anki_proto::stats::card_stats_response::StatsRevlogEntry>> {
-        let fsrs_preset = self.fsrs_preset_for_card(card)?;
         let historical_retention = fsrs_preset.historical_retention;
         let params = &fsrs_preset.params;
         let fsrs = fsrs_preset.fsrs()?;
