@@ -155,11 +155,9 @@ def lang_to_disk_lang(lang: str) -> str:
     ):
         return lang.replace("_", "-")
     # other languages have the region portion stripped
-    match = re.match("(.*)_", lang)
-    if match:
+    if match := re.match("(.*)_", lang):
         return match.group(1)
-    else:
-        return lang
+    return lang
 
 
 # the currently set interface language
@@ -194,7 +192,7 @@ def get_def_lang(user_lang: str | None = None) -> tuple[int, str]:
     """Return user_lang converted to name used on disk and its index, defaulting to system language
     or English if not available."""
 
-    def get_index_of_language(wanted_locale: str) -> int | None:
+    def get_index_of_language(wanted_locale: str | None) -> int | None:
         for i, (_, locale_) in enumerate(langs):
             if locale_ == wanted_locale:
                 return i
@@ -204,36 +202,28 @@ def get_def_lang(user_lang: str | None = None) -> tuple[int, str]:
         # getdefaultlocale() is deprecated since Python 3.11, but we need to keep using it as getlocale() behaves differently: https://bugs.python.org/issue38805
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            (sys_lang, enc) = locale.getdefaultlocale()
+            sys_lang = locale.getdefaultlocale()[0]
     except AttributeError:
         # this will return a different format on Windows (e.g. Italian_Italy), resulting in us falling back to en_US
         # further below
-        (sys_lang, enc) = locale.getlocale()
+        sys_lang = locale.getlocale()[0]
     except Exception:
         # fails on osx
         sys_lang = "en_US"
     if user_lang in compatMap:
         user_lang = compatMap[user_lang]
 
-    idx = None
-    lang = None
     for preferred_lang in (user_lang, sys_lang):
         idx = get_index_of_language(preferred_lang)
-        is_language_supported = idx is not None
-        if is_language_supported:
+        if idx is not None:
             assert preferred_lang is not None
-            lang = preferred_lang
-            break
+            return (idx, preferred_lang)
+
     # if the specified language and the system language aren't available, revert to english
-    is_preferred_language_supported = idx is not None
-    if not is_preferred_language_supported:
-        lang = "en_US"
-        idx = get_index_of_language(lang)
-        is_english_supported = idx is not None
-        if not is_english_supported:
-            raise AssertionError("English is supposed to be a supported language.")
-    assert idx is not None and lang is not None
-    return (idx, lang)
+    idx = get_index_of_language("en_US")
+    if idx is None:
+        raise AssertionError("English is supposed to be a supported language.")
+    return (idx, "en_US")
 
 
 def is_rtl(lang: str) -> bool:

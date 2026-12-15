@@ -2,7 +2,7 @@
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 from __future__ import annotations
 
-from abc import ABC, abstractmethod, abstractproperty
+from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import cast
 
@@ -75,11 +75,16 @@ class ItemState(ABC):
 
     # Columns and sorting
 
-    # abstractproperty is deprecated but used due to mypy limitations
-    # (https://github.com/python/mypy/issues/1362)
-    @abstractproperty
+    @property
     def active_columns(self) -> list[str]:
         """Return the saved or default columns for the state."""
+        return self._active_columns
+
+    def _toggle_column(self, column: str) -> None:
+        if column in self._active_columns:
+            self._active_columns.remove(column)
+        else:
+            self._active_columns.append(column)
 
     @abstractmethod
     def toggle_active_column(self, column: str) -> None:
@@ -161,17 +166,10 @@ class CardState(ItemState):
         else:
             self._active_columns = self.col.load_browser_card_columns()
 
-    @property
-    def active_columns(self) -> list[str]:
-        return self._active_columns
-
     def toggle_active_column(self, column: str) -> None:
         if self.simple:
             return
-        if column in self._active_columns:
-            self._active_columns.remove(column)
-        else:
-            self._active_columns.append(column)
+        self._toggle_column(column)
         self.col.set_browser_card_columns(self._active_columns)
 
     def get_card(self, item: ItemId) -> Card:
@@ -210,15 +208,8 @@ class NoteState(ItemState):
         super().__init__(col)
         self._active_columns = self.col.load_browser_note_columns()
 
-    @property
-    def active_columns(self) -> list[str]:
-        return self._active_columns
-
     def toggle_active_column(self, column: str) -> None:
-        if column in self._active_columns:
-            self._active_columns.remove(column)
-        else:
-            self._active_columns.append(column)
+        self._toggle_column(column)
         self.col.set_browser_note_columns(self._active_columns)
 
     def get_card(self, item: ItemId) -> Card:
