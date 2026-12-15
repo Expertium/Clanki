@@ -5,22 +5,13 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import pytest
 
 
-@pytest.fixture(scope="module")
-def app() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_the_click_path_operations_open_no_waiting_window(
-    app: Any, monkeypatch: pytest.MonkeyPatch
+    qapp: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Expanding a deck, clicking a deck and answering a card run without
     the "Processing..." window, however long they wait."""

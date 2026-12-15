@@ -32,6 +32,19 @@ from aqt.review_heatmap import (
 DAY = 86400
 
 
+def _query_op(record: Any) -> Any:
+    """A QueryOp stand-in that records its callbacks instead of running."""
+
+    class FakeQueryOp:
+        def __init__(self, *, parent: Any, op: Any, success: Any) -> None:
+            record(op, success)
+
+        def run_in_background(self) -> None:
+            pass
+
+    return FakeQueryOp
+
+
 def test_compute_activity_streaks_average_and_active_share() -> None:
     today = 100 * DAY
     # 4 days in a row, a gap, then yesterday and today
@@ -616,13 +629,7 @@ def test_the_deck_list_and_overview_read_the_heatmap_sums_before_drawing(
     heatmap = MagicMock()
     mw = MagicMock()
     ops: list[Any] = []
-
-    class FakeQueryOp:
-        def __init__(self, *, parent: Any, op: Any, success: Any) -> None:
-            ops.append(op)
-
-        def run_in_background(self) -> None:
-            pass
+    FakeQueryOp = _query_op(lambda op, _success: ops.append(op))
 
     with (
         patch.object(review_heatmap, "instance", return_value=heatmap),
@@ -648,13 +655,7 @@ def test_the_deck_list_and_overview_read_the_heatmap_sums_before_drawing(
 def test_the_background_step_fills_the_cache_and_reports_an_error() -> None:
     heatmap, _drawn = _fill_in_heatmap()
     ops: list[tuple[Any, Any]] = []
-
-    class FakeQueryOp:
-        def __init__(self, *, parent: Any, op: Any, success: Any) -> None:
-            ops.append((op, success))
-
-        def run_in_background(self) -> None:
-            pass
+    FakeQueryOp = _query_op(lambda op, success: ops.append((op, success)))
 
     with (
         patch("aqt.operations.QueryOp", FakeQueryOp),
@@ -688,13 +689,7 @@ def test_the_deck_list_and_overview_draw_without_waiting_for_the_heatmap(
     mw = MagicMock()
     mw.col.sched._is_finished.return_value = False
     ops: list[Any] = []
-
-    class FakeQueryOp:
-        def __init__(self, *, parent: Any, op: Any, success: Any) -> None:
-            ops.append(op)
-
-        def run_in_background(self) -> None:
-            pass
+    FakeQueryOp = _query_op(lambda op, _success: ops.append(op))
 
     with (
         patch.object(review_heatmap, "instance", return_value=heatmap),
@@ -741,13 +736,7 @@ def _fill_in_heatmap() -> tuple[ReviewHeatmap, list[Any]]:
 def test_a_screen_without_its_heatmap_draws_it_in_the_background_and_again() -> None:
     heatmap, drawn = _fill_in_heatmap()
     ops: list[tuple[Any, Any]] = []
-
-    class FakeQueryOp:
-        def __init__(self, *, parent: Any, op: Any, success: Any) -> None:
-            ops.append((op, success))
-
-        def run_in_background(self) -> None:
-            pass
+    FakeQueryOp = _query_op(lambda op, success: ops.append((op, success)))
 
     with patch("aqt.operations.QueryOp", FakeQueryOp):
         content = SimpleNamespace(stats="", table="<table></table>")
@@ -770,13 +759,7 @@ def test_a_screen_without_its_heatmap_draws_it_in_the_background_and_again() -> 
 def test_a_heatmap_that_cannot_be_computed_is_not_drawn_again() -> None:
     heatmap, drawn = _fill_in_heatmap()
     ops: list[tuple[Any, Any]] = []
-
-    class FakeQueryOp:
-        def __init__(self, *, parent: Any, op: Any, success: Any) -> None:
-            ops.append((op, success))
-
-        def run_in_background(self) -> None:
-            pass
+    FakeQueryOp = _query_op(lambda op, success: ops.append((op, success)))
 
     with patch("aqt.operations.QueryOp", FakeQueryOp):
         content = SimpleNamespace(stats="", table="")
@@ -793,13 +776,7 @@ def test_a_heatmap_that_cannot_be_computed_is_not_drawn_again() -> None:
 def test_a_deck_opened_while_the_report_ran_gets_its_own_heatmap() -> None:
     heatmap, drawn = _fill_in_heatmap()
     ops: list[tuple[Any, Any]] = []
-
-    class FakeQueryOp:
-        def __init__(self, *, parent: Any, op: Any, success: Any) -> None:
-            ops.append((op, success))
-
-        def run_in_background(self) -> None:
-            pass
+    FakeQueryOp = _query_op(lambda op, success: ops.append((op, success)))
 
     with patch("aqt.operations.QueryOp", FakeQueryOp):
         content = SimpleNamespace(stats="", table="")

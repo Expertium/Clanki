@@ -2,27 +2,11 @@
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 
-import pytest
 from mock import MagicMock
 
-from anki.collection import AddNoteRequest, Collection
+from anki.collection import AddNoteRequest
 from anki.decks import DEFAULT_DECK_ID
 from anki.notes import Note
-from tests.shared import getEmptyCol
-
-
-@pytest.fixture
-def col() -> Collection:
-    return getEmptyCol()
-
-
-@pytest.fixture
-def basic_note(col: Collection) -> Note:
-    model = col.models.by_name("Basic")
-    note = col.new_note(model)
-    note["Front"] = "f"
-    note["Back"] = "b"
-    return note
 
 
 def test_all_tags_returned(col, basic_note):

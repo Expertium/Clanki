@@ -5,12 +5,9 @@
 
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
-
-import pytest
 
 import anki.lang
 from anki.config import Config
@@ -301,14 +298,6 @@ TOOLS_SHARED = [
     "action_check_for_updates",
     "actionPreferences",
 ]
-
-
-@pytest.fixture(scope="module")
-def qapp() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 def _tools_window(
