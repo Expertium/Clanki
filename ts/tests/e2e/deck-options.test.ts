@@ -41,6 +41,11 @@ async function chooseAlgorithm(page: Page, label: string): Promise<void> {
     await expect(algorithm).toHaveText(label);
 }
 
+async function openDeckOptions(page: Page, advanced: boolean): Promise<void> {
+    await setAdvancedUi(page, advanced);
+    await page.goto("/deck-options/1");
+}
+
 // Pins spec/deck-options.md#deck-options.scheduler-choice,
 // #deck-options.simple-view and #deck-options.fsrs-only-controls: there is
 // no FSRS switch any more, the Algorithm (global) dropdown (the algorithm is
@@ -50,8 +55,7 @@ async function chooseAlgorithm(page: Page, label: string): Promise<void> {
 // "Optimize All Presets" is the one optimize action and shows in Simple
 // mode too.
 test("Simple mode shows desired retention but no Algorithm dropdown", async ({ page }) => {
-    await setAdvancedUi(page, false);
-    await page.goto("/deck-options/1");
+    await openDeckOptions(page, false);
     await expect.poll(() => visibleCount(page, "Desired retention")).toBeGreaterThan(0);
 
     await expect(page.getByRole("checkbox", { name: /^FSRS\b/ })).toHaveCount(0);
@@ -88,8 +92,7 @@ test("Simple mode shows desired retention but no Algorithm dropdown", async ({ p
 // Pins spec/deck-options.md#deck-options.desired-retention-note: the note is
 // there before anything is focused or changed.
 test("the desired-retention note shows when the page opens", async ({ page }) => {
-    await setAdvancedUi(page, false);
-    await page.goto("/deck-options/1");
+    await openDeckOptions(page, false);
 
     await expect(
         page.getByText("The higher your desired retention, the more frequently cards will be shown to you."),
@@ -105,9 +108,8 @@ test("collection-wide settings are not on the deck-options page", async ({ page 
         "Reschedule cards when desired retention changes",
         "Custom scheduling",
     ];
-    await setAdvancedUi(page, true);
     try {
-        await page.goto("/deck-options/1");
+        await openDeckOptions(page, true);
         await expect(page.getByText("Algorithm", { exact: true }).first()).toBeVisible();
         // Pins spec/ui.md#ui.global-marker
         await expect(page.getByText("Algorithm (global)", { exact: true })).toBeVisible();
@@ -177,9 +179,8 @@ test("FSRS parameter unlock timing is per page (Advanced mode)", async ({ page }
 // Pins spec/ui.md#ui.mode-switch: deck options have their own Simple |
 // Advanced switch; it changes the page at once and stores the mode.
 test("the deck-options switch changes the view at once", async ({ page }) => {
-    await setAdvancedUi(page, false);
     try {
-        await page.goto("/deck-options/1");
+        await openDeckOptions(page, false);
         expect(await visibleCount(page, "Maximum reviews/day")).toBe(0);
 
         await page.getByRole("button", { name: "Advanced", exact: true }).click();
@@ -196,14 +197,12 @@ test("the deck-options switch changes the view at once", async ({ page }) => {
 // Pins spec/deck-options.md#deck-options.simple-view: Easy Days is collapsed
 // behind its expander only in Simple mode; Advanced mode shows the sliders.
 test("Easy Days is collapsed in Simple mode and open in Advanced mode", async ({ page }) => {
-    await setAdvancedUi(page, false);
-    await page.goto("/deck-options/1");
+    await openDeckOptions(page, false);
     await expect(page.locator("details.easy-days")).toHaveCount(1);
     expect(await visibleCount(page, "Mon")).toBe(0);
 
-    await setAdvancedUi(page, true);
     try {
-        await page.goto("/deck-options/1");
+        await openDeckOptions(page, true);
         await expect(page.locator("details.easy-days")).toHaveCount(0);
         expect(await visibleCount(page, "Mon")).toBeGreaterThan(0);
     } finally {
@@ -240,8 +239,7 @@ test("a kept page switched to a deck shows the collection's current settings", a
 // #deck-options.glossary-term (the underlined words).
 test("burying is one switch with the same name in both modes", async ({ page }) => {
     for (const advanced of [false, true]) {
-        await setAdvancedUi(page, advanced);
-        await page.goto("/deck-options/1");
+        await openDeckOptions(page, advanced);
         await expect
             .poll(() => visibleCount(page, "Hide related cards until tomorrow"))
             .toBe(1);
@@ -259,8 +257,7 @@ test("burying is one switch with the same name in both modes", async ({ page }) 
 });
 
 test("the words \"related cards\" explain themselves on hover", async ({ page }) => {
-    await setAdvancedUi(page, false);
-    await page.goto("/deck-options/1");
+    await openDeckOptions(page, false);
     const term = page.locator(".glossary-term", { hasText: "related cards" }).first();
     await expect(term).toBeVisible();
 
@@ -273,8 +270,7 @@ test("the words \"related cards\" explain themselves on hover", async ({ page })
 // Pins spec/deck-options.md#deck-options.glossary-term: only the term is
 // underlined, not the whole label.
 test("only \"related cards\" is underlined, not the whole label", async ({ page }) => {
-    await setAdvancedUi(page, false);
-    await page.goto("/deck-options/1");
+    await openDeckOptions(page, false);
 
     const term = page.locator(".glossary-term", { hasText: "related cards" }).first();
     await expect(term).toBeVisible();
@@ -310,8 +306,7 @@ test("RWKV-Instant hides the settings that shape an interval", async ({ page }) 
         "Maximum number of same-day reviews",
     ];
 
-    await setAdvancedUi(page, true);
-    await page.goto("/deck-options/1");
+    await openDeckOptions(page, true);
 
     // RWKV-Curve, the default for a new collection: the rows are there
     await chooseAlgorithm(page, "RWKV-Curve");

@@ -34,14 +34,32 @@
  */
 
 import { AddNoteRequest } from "@generated/anki/notes_pb";
+import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { decodeRequestBody, editableField, isRpc, pasteData } from "./helpers";
 
-test("<p> tags in pasted HTML are converted to <div> by the TS filter", async ({ editor: page }) => {
+async function focusedField(page: Page): Promise<Locator> {
     const field = editableField(page, 0);
     await expect(field).toBeAttached({ timeout: 10_000 });
     await field.click();
+    return field;
+}
+
+async function addNote(page: Page): Promise<AddNoteRequest> {
+    const addNoteReqPromise = page.waitForRequest(isRpc("addNote"), {
+        timeout: 10_000,
+    });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.waitForResponse(
+        (resp) => isRpc("addNote")(resp.request()) && resp.status() < 400,
+        { timeout: 10_000 },
+    );
+    return decodeRequestBody(await addNoteReqPromise, AddNoteRequest);
+}
+
+test("<p> tags in pasted HTML are converted to <div> by the TS filter", async ({ editor: page }) => {
+    const field = await focusedField(page);
 
     await pasteData(field, {
         "text/html": "<p>Paragraph One</p><p>Paragraph Two</p>",
@@ -54,29 +72,18 @@ test("<p> tags in pasted HTML are converted to <div> by the TS filter", async ({
     expect(innerHTML).not.toMatch(/<p/i);
 
     // The saved payload must also contain <div> and not <p>.
-    const addNoteReqPromise = page.waitForRequest(isRpc("addNote"), {
-        timeout: 10_000,
-    });
-    await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.waitForResponse(
-        (resp) => isRpc("addNote")(resp.request()) && resp.status() < 400,
-        { timeout: 10_000 },
-    );
-    const decoded = decodeRequestBody(await addNoteReqPromise, AddNoteRequest);
+    const decoded = await addNote(page);
     expect(decoded.note?.fields[0]).toContain("<div>Paragraph One</div>");
     expect(decoded.note?.fields[0]).not.toMatch(/<p/i);
 });
 
 test("pasted <script> tags are stripped and do not execute", async ({ editor: page }) => {
-    const field = editableField(page, 0);
-    await expect(field).toBeAttached({ timeout: 10_000 });
-
     // Arm the XSS sentinel before paste so we can assert it never fires.
     await page.evaluate(() => {
         (window as unknown as { __xssRan?: boolean }).__xssRan = false;
     });
 
-    await field.click();
+    const field = await focusedField(page);
     await pasteData(field, {
         "text/html": "<p>Safe Content</p><script>window.__xssRan = true;</script>",
     });
@@ -97,23 +104,12 @@ test("pasted <script> tags are stripped and do not execute", async ({ editor: pa
     ).toBe(false);
 
     // The saved note payload must also be free of <script> tags.
-    const addNoteReqPromise = page.waitForRequest(isRpc("addNote"), {
-        timeout: 10_000,
-    });
-    await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.waitForResponse(
-        (resp) => isRpc("addNote")(resp.request()) && resp.status() < 400,
-        { timeout: 10_000 },
-    );
-    const decoded = decodeRequestBody(await addNoteReqPromise, AddNoteRequest);
+    const decoded = await addNote(page);
     expect(decoded.note?.fields[0]).not.toMatch(/<script/i);
 });
 
 test("pasted <script> contents are discarded instead of becoming visible text", async ({ editor: page }) => {
-    const field = editableField(page, 0);
-    await expect(field).toBeAttached({ timeout: 10_000 });
-
-    await field.click();
+    const field = await focusedField(page);
     await pasteData(field, {
         "text/html": "<p>Safe Content</p><script>window.__xssRan = true;</script>",
     });
@@ -124,29 +120,17 @@ test("pasted <script> contents are discarded instead of becoming visible text", 
     await expect(field).toContainText("Safe Content", { timeout: 5_000 });
     await expect(field).not.toContainText("window.__xssRan", { timeout: 5_000 });
 
-    const addNoteReqPromise = page.waitForRequest(isRpc("addNote"), {
-        timeout: 10_000,
-    });
-    await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.waitForResponse(
-        (resp) => isRpc("addNote")(resp.request()) && resp.status() < 400,
-        { timeout: 10_000 },
-    );
-
-    const decoded = decodeRequestBody(await addNoteReqPromise, AddNoteRequest);
+    const decoded = await addNote(page);
     expect(decoded.note?.fields[0]).not.toContain("window.__xssRan");
 });
 
 test("event handler attributes in pasted HTML are stripped and never execute", async ({ editor: page }) => {
-    const field = editableField(page, 0);
-    await expect(field).toBeAttached({ timeout: 10_000 });
-
     // Arm XSS sentinel before paste.
     await page.evaluate(() => {
         (window as unknown as { __xssRan?: boolean }).__xssRan = false;
     });
 
-    await field.click();
+    const field = await focusedField(page);
     await pasteData(field, {
         // onclick on a div and onerror on an img — both are on* event handlers
         // that the allowlist-based filter (element.ts:14-25) must strip.

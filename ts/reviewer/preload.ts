@@ -43,13 +43,12 @@ function extractExternalStyleSheets(fragment: DocumentFragment): CSSElement[] {
 
 /** Prevent FOUC */
 function preloadStyleSheets(fragment: DocumentFragment): Promise<void>[] {
-    const promises = extractExternalStyleSheets(fragment).map((css) => {
+    return extractExternalStyleSheets(fragment).map((css) => {
         // prevent the CSS from affecting the page rendering
         css.media = "print";
 
         return loadResource(css);
     });
-    return promises;
 }
 
 function extractFontFaceRules(style: HTMLStyleElement): CSSFontFaceRule[] {
@@ -57,38 +56,27 @@ function extractFontFaceRules(style: HTMLStyleElement): CSSFontFaceRule[] {
     // must be attached to an HTMLDocument to access 'sheet' property
     htmlDoc.head.appendChild(style);
 
-    const fontFaceRules: CSSFontFaceRule[] = [];
-    if (style.sheet) {
-        for (const rule of style.sheet.cssRules) {
-            if (rule instanceof CSSFontFaceRule) {
-                fontFaceRules.push(rule);
-            }
-        }
+    if (!style.sheet) {
+        return [];
     }
-    return fontFaceRules;
+    return Array.from(style.sheet.cssRules).filter(
+        (rule): rule is CSSFontFaceRule => rule instanceof CSSFontFaceRule,
+    );
 }
 
 function extractFontURLs(rule: CSSFontFaceRule): string[] {
     const src = rule.style.getPropertyValue("src");
     const matches = src.matchAll(fontURLPattern);
-    return [...matches].map((m) => (m.groups?.url ? m.groups.url : "")).filter(Boolean);
+    return [...matches].map((m) => m.groups?.url ?? "").filter(Boolean);
 }
 
 function preloadFonts(fragment: DocumentFragment): Promise<void>[] {
-    const styles = fragment.querySelectorAll("style");
-    const fonts: string[] = [];
-    for (const style of styles) {
-        for (const rule of extractFontFaceRules(style)) {
-            fonts.push(...extractFontURLs(rule));
-        }
-    }
+    const fonts = [...fragment.querySelectorAll("style")].flatMap((style) =>
+        extractFontFaceRules(style).flatMap((rule) => extractFontURLs(rule))
+    );
     const newFonts = fonts.filter((font) => !cachedFonts.has(font));
     newFonts.forEach((font) => cachedFonts.add(font));
-    const promises = newFonts.map((font) => {
-        const link = createPreloadLink(font, "font");
-        return loadResource(link);
-    });
-    return promises;
+    return newFonts.map((font) => loadResource(createPreloadLink(font, "font")));
 }
 
 export async function preloadResources(html: string): Promise<void> {

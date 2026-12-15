@@ -4,29 +4,20 @@
 import * as fs from "fs";
 import * as path from "path";
 
-function allFilesInDir(directory): string[] {
-    let results: string[] = [];
-    const list = fs.readdirSync(directory);
-
-    list.forEach(function(file) {
-        file = path.join(directory, file);
-        const stat = fs.statSync(file);
-
-        if (stat && stat.isDirectory()) {
-            results = results.concat(allFilesInDir(file));
-        } else {
-            results.push(file);
-        }
+function allFilesInDir(directory: string): string[] {
+    return fs.readdirSync(directory).flatMap((file) => {
+        const fullPath = path.join(directory, file);
+        return fs.statSync(fullPath).isDirectory()
+            ? allFilesInDir(fullPath)
+            : [fullPath];
     });
-
-    return results;
 }
 
-function adjustFiles() {
+function adjustFiles(): void {
     const root = process.argv[2];
     const typeRe = /(make(Enum|MessageType))\(\n\s+".*",/g;
 
-    const jsFiles = allFilesInDir(root).filter(f => f.endsWith(".js"));
+    const jsFiles = allFilesInDir(root).filter((file) => file.endsWith(".js"));
     for (const file of jsFiles) {
         const contents = fs.readFileSync(file, "utf8");
 
@@ -35,7 +26,7 @@ function adjustFiles() {
         // bytes)
         const newContents = contents.replace(typeRe, "$1(\"\",");
 
-        if (contents != newContents) {
+        if (contents !== newContents) {
             fs.writeFileSync(file, newContents, "utf8");
         }
     }

@@ -7,18 +7,12 @@ import { readFileSync, writeFileSync } from "fs";
 import { argv } from "process";
 
 function formatText(text: string): string {
-    let newText: string = sqlFormatter.format(text, {
+    const newText: string = sqlFormatter.format(text, {
         indent: "  ",
         reservedWordCase: "upper",
     });
     // downcase some keywords that Anki uses in tables/columns
-    for (const keyword of ["type", "fields"]) {
-        newText = newText.replace(
-            new RegExp(`\\b${keyword.toUpperCase()}\\b`, "g"),
-            keyword,
-        );
-    }
-    return newText;
+    return newText.replace(/\b(TYPE|FIELDS)\b/g, (keyword) => keyword.toLowerCase());
 }
 
 const [_tsx, _script, mode, ...files] = argv;

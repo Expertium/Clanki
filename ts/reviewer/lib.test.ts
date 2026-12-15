@@ -128,9 +128,7 @@ test("no-op transform preserves FSRS internal stability", async () => {
         difficulty: 9.7,
     });
 
-    const output = await applyStateTransform(input, async (_states: any) => {
-        void _states;
-    });
+    const output = await applyStateTransform(input, async () => undefined);
     const outputReview = output.current!.kind.value.kind.value;
 
     expect(outputReview.memoryState?.stability).toBeCloseTo(0.0002);
@@ -138,7 +136,7 @@ test("no-op transform preserves FSRS internal stability", async () => {
 });
 
 test("custom data change", async () => {
-    const output = await applyStateTransform(exampleInput(), async (_states: any, customData, _ctx) => {
+    const output = await applyStateTransform(exampleInput(), async (_states: any, customData) => {
         customData.easy = { foo: "hello world" };
     });
     expect(output!.hard!.customData).not.toMatch(/hello world/);
@@ -146,7 +144,7 @@ test("custom data change", async () => {
 });
 
 test("adjust interval", async () => {
-    const output = await applyStateTransform(exampleInput(), async (states: any, _customData, _ctx) => {
+    const output = await applyStateTransform(exampleInput(), async (states: any) => {
         states.good.normal.review.scheduledDays = 10;
     });
     const kind = output.good?.kind?.value?.kind;

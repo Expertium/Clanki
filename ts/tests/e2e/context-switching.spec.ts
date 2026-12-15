@@ -54,12 +54,7 @@ async function ensureContextFixtures(page): Promise<void> {
         return;
     }
 
-    const notetypeNames = await decodedRpc(
-        page,
-        "getNotetypeNames",
-        new Empty(),
-        NotetypeNames,
-    );
+    const notetypeNames = await decodedRpc(page, "getNotetypeNames", new Empty(), NotetypeNames);
     basicNotetypeId = notetypeNames.entries.find((entry) => entry.name === "Basic")?.id ?? null;
     clozeNotetypeId = notetypeNames.entries.find((entry) => entry.name === "Cloze")?.id ?? null;
 
@@ -70,21 +65,11 @@ async function ensureContextFixtures(page): Promise<void> {
     await callRpc(
         page,
         "importJsonString",
-        new GenericString({
-            val: JSON.stringify({
-                default_deck: TEST_DECK_NAME,
-                notes: [],
-            }),
-        }),
+        new GenericString({ val: JSON.stringify({ default_deck: TEST_DECK_NAME, notes: [] }) }),
         2,
     );
 
-    const deckNames = await decodedRpc(
-        page,
-        "getDeckNames",
-        new GetDeckNamesRequest(),
-        DeckNames,
-    );
+    const deckNames = await decodedRpc(page, "getDeckNames", new GetDeckNamesRequest(), DeckNames);
     testDeckId = deckNames.entries.find((entry) => entry.name === TEST_DECK_NAME)?.id ?? null;
     if (testDeckId === null) {
         throw new Error(`Expected imported test deck "${TEST_DECK_NAME}"`);
@@ -144,16 +129,38 @@ async function restoreBasicDefault(page): Promise<void> {
     await fillAndAdd(page, "Restore default context");
 }
 
+async function selectClozeAndTestDeck(page): Promise<void> {
+    await openChooserAndSelect(page, "notetype", "Cloze");
+    await openChooserAndSelect(page, "deck", TEST_DECK_NAME);
+}
+
+async function addAndWaitForReload(page, fieldText: string): Promise<AddNoteRequest> {
+    const newNotePromise = page.waitForRequest(isRpc("newNote"), { timeout: 10_000 });
+    const decoded = await fillAndAdd(page, fieldText);
+    await newNotePromise;
+    return decoded;
+}
+
+async function reopenEditor(page): Promise<void> {
+    const defaultsReqPromise = page.waitForRequest(isRpc("defaultsForAdding"), {
+        timeout: 10_000,
+    });
+    await page.evaluate(() => (window as any).loadNote({ initial: true }));
+    await defaultsReqPromise;
+}
+
 /** Write an arbitrary value to a collection config key using the setConfigJson RPC. */
 async function setConfigJson(page, key: string, value: unknown): Promise<void> {
-    await callRpc(
-        page,
-        "setConfigJson",
-        new SetConfigJsonRequest({
-            key,
-            valueJson: new TextEncoder().encode(JSON.stringify(value)),
-        }),
-    );
+    const valueJson = new TextEncoder().encode(JSON.stringify(value));
+    await callRpc(page, "setConfigJson", new SetConfigJsonRequest({ key, valueJson }));
+}
+
+async function expectStaleLastDeckFallback(page): Promise<void> {
+    await setConfigJson(page, `_nt_${basicNotetypeId}_lastDeck`, 999_999_999);
+    await setConfigJson(page, "curDeck", Number(testDeckId));
+    await reopenEditor(page);
+    await expect(chooserButton(page, "notetype")).toHaveText("Basic");
+    await expect(chooserButton(page, "deck")).toHaveText(TEST_DECK_NAME);
 }
 
 test.beforeEach(async ({ editor: page }) => {
@@ -214,20 +221,13 @@ test.describe("addNote payload", () => {
         // "Same session" means the choosers still reflect the selection immediately
         // after the add — before any explicit reopen.
         try {
-            await openChooserAndSelect(page, "notetype", "Cloze");
-            await openChooserAndSelect(page, "deck", TEST_DECK_NAME);
+            await selectClozeAndTestDeck(page);
 
-            const newNotePromise = page.waitForRequest(isRpc("newNote"), {
-                timeout: 10_000,
-            });
-            const decoded = await fillAndAdd(page, "{{c1::context answer}}");
+            const decoded = await addAndWaitForReload(page, "{{c1::context answer}}");
 
             // Payload must carry both selected ids.
             expect(decoded.deckId).toBe(testDeckId);
             expect(decoded.note?.notetypeId).toBe(clozeNotetypeId);
-
-            // Wait for the post-add reload to settle before checking chooser state.
-            await newNotePromise;
 
             // Within-session context: both choosers must still reflect the selection
             // immediately after the add (before any reopen).
@@ -249,11 +249,8 @@ test.describe("mode B: context behaviour (default)", () => {
         // deckChooser.select — without the user touching the deck chooser at all.
         try {
             // Step 1: Establish _nt_{cloze}_lastDeck = testDeckId.
-            await openChooserAndSelect(page, "notetype", "Cloze");
-            await openChooserAndSelect(page, "deck", TEST_DECK_NAME);
-            const newNote1 = page.waitForRequest(isRpc("newNote"), { timeout: 10_000 });
-            await fillAndAdd(page, "{{c1::deck mapping}}");
-            await newNote1;
+            await selectClozeAndTestDeck(page);
+            await addAndWaitForReload(page, "{{c1::deck mapping}}");
 
             // Step 2: Reset to Basic + Default so the starting state is deterministic.
             await restoreBasicDefault(page);
@@ -278,20 +275,10 @@ test.describe("mode B: context behaviour (default)", () => {
         // Using a non-default deck exercises the real _nt_{ntid}_lastDeck persistence
         // path rather than the Default fallback that would pass even with broken logic.
         try {
-            await openChooserAndSelect(page, "notetype", "Cloze");
-            await openChooserAndSelect(page, "deck", TEST_DECK_NAME);
+            await selectClozeAndTestDeck(page);
+            await addAndWaitForReload(page, "{{c1::notetype persist}}");
 
-            const newNotePromise = page.waitForRequest(isRpc("newNote"), {
-                timeout: 10_000,
-            });
-            await fillAndAdd(page, "{{c1::notetype persist}}");
-            await newNotePromise;
-
-            const defaultsReqPromise = page.waitForRequest(isRpc("defaultsForAdding"), {
-                timeout: 10_000,
-            });
-            await page.evaluate(() => (window as any).loadNote({ initial: true }));
-            await defaultsReqPromise;
+            await reopenEditor(page);
 
             // currentNotetypeId = Cloze; _nt_{cloze}_lastDeck = testDeckId.
             // Both must be restored through real persistence, not the Default fallback.
@@ -304,14 +291,8 @@ test.describe("mode B: context behaviour (default)", () => {
 
     test("notetype and deck remain selected within session and after explicit reopen", async ({ editor: page }) => {
         try {
-            await openChooserAndSelect(page, "notetype", "Cloze");
-            await openChooserAndSelect(page, "deck", TEST_DECK_NAME);
-
-            const newNotePromise = page.waitForRequest(isRpc("newNote"), {
-                timeout: 10_000,
-            });
-            await fillAndAdd(page, "{{c1::remembered context}}");
-            await newNotePromise;
+            await selectClozeAndTestDeck(page);
+            await addAndWaitForReload(page, "{{c1::remembered context}}");
 
             // Within-session check: context must be intact immediately after the add,
             // before any explicit reopen.
@@ -320,11 +301,7 @@ test.describe("mode B: context behaviour (default)", () => {
 
             // Reopen check: simulate re-entering Add mode (e.g. closing and
             // reopening the Add Cards window).
-            const defaultsReqPromise = page.waitForRequest(isRpc("defaultsForAdding"), {
-                timeout: 10_000,
-            });
-            await page.evaluate(() => (window as any).loadNote({ initial: true }));
-            await defaultsReqPromise;
+            await reopenEditor(page);
 
             // Using soft assertions so both chooser states are reported even if one
             // fails — the combined notetype+deck reopen scenario is the primary
@@ -343,18 +320,7 @@ test.describe("mode B: context behaviour (default)", () => {
         try {
             // Point _nt_{basicNotetypeId}_lastDeck at a non-existent deck — same effect
             // as the key being absent: get_deck() returns None, triggering the curDeck fallback.
-            await setConfigJson(page, `_nt_${basicNotetypeId}_lastDeck`, 999_999_999);
-            await setConfigJson(page, "curDeck", Number(testDeckId));
-
-            const defaultsReqPromise = page.waitForRequest(isRpc("defaultsForAdding"), {
-                timeout: 10_000,
-            });
-            await page.evaluate(() => (window as any).loadNote({ initial: true }));
-            await defaultsReqPromise;
-
-            // Deck must be testDeck (the current deck), not Default.
-            await expect(chooserButton(page, "notetype")).toHaveText("Basic");
-            await expect(chooserButton(page, "deck")).toHaveText(TEST_DECK_NAME);
+            await expectStaleLastDeckFallback(page);
         } finally {
             await setConfigJson(page, "curDeck", 1);
             await restoreBasicDefault(page);
@@ -365,17 +331,7 @@ test.describe("mode B: context behaviour (default)", () => {
         // adding.rs: default_deck_for_notetype calls get_deck(last_deck_id) and returns
         // None when the deck no longer exists. The fallback must produce curDeck, not Default.
         try {
-            await setConfigJson(page, `_nt_${basicNotetypeId}_lastDeck`, 999_999_999);
-            await setConfigJson(page, "curDeck", Number(testDeckId));
-
-            const defaultsReqPromise = page.waitForRequest(isRpc("defaultsForAdding"), {
-                timeout: 10_000,
-            });
-            await page.evaluate(() => (window as any).loadNote({ initial: true }));
-            await defaultsReqPromise;
-
-            await expect(chooserButton(page, "notetype")).toHaveText("Basic");
-            await expect(chooserButton(page, "deck")).toHaveText(TEST_DECK_NAME);
+            await expectStaleLastDeckFallback(page);
         } finally {
             await setConfigJson(page, "curDeck", 1);
             await restoreBasicDefault(page);
@@ -400,17 +356,9 @@ test.describe("mode A: reopen context (deck-centric)", () => {
             await expect(chooserButton(page, "deck")).toHaveText("Default");
 
             // Add Cloze + Default → writes _deck_{Default}_lastNotetype = Cloze.
-            const newNotePromise = page.waitForRequest(isRpc("newNote"), {
-                timeout: 10_000,
-            });
-            await fillAndAdd(page, "{{c1::mode A test}}");
-            await newNotePromise;
+            await addAndWaitForReload(page, "{{c1::mode A test}}");
 
-            const defaultsReqPromise = page.waitForRequest(isRpc("defaultsForAdding"), {
-                timeout: 10_000,
-            });
-            await page.evaluate(() => (window as any).loadNote({ initial: true }));
-            await defaultsReqPromise;
+            await reopenEditor(page);
 
             // Mode A: deck = current deck (Default), notetype = _deck_{Default}_lastNotetype = Cloze.
             await expect(chooserButton(page, "deck")).toHaveText("Default");
@@ -432,11 +380,7 @@ test.describe("mode A: reopen context (deck-centric)", () => {
             await setConfigJson(page, `_deck_${testDeckId}_lastNotetype`, 0);
             await setConfigJson(page, "curDeck", Number(testDeckId));
 
-            const defaultsReqPromise = page.waitForRequest(isRpc("defaultsForAdding"), {
-                timeout: 10_000,
-            });
-            await page.evaluate(() => (window as any).loadNote({ initial: true }));
-            await defaultsReqPromise;
+            await reopenEditor(page);
 
             // Mode A: deck = testDeck (curDeck), notetype = Basic (global fallback).
             await expect(chooserButton(page, "deck")).toHaveText(TEST_DECK_NAME);
