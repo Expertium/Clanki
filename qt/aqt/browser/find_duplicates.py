@@ -93,12 +93,10 @@ class FindDuplicatesDialog(QDialog):
             assert b is not None
 
             qconnect(b.clicked, self._tag_duplicates)
-        text = ""
-        groups = len(dupes)
-        notes = sum(len(r[1]) for r in dupes)
-        part1 = tr.browsing_group(count=groups)
-        part2 = tr.browsing_note_count(count=notes)
-        text += tr.browsing_found_as_across_bs(part=part1, whole=part2)
+        text = tr.browsing_found_as_across_bs(
+            part=tr.browsing_group(count=len(dupes)),
+            whole=tr.browsing_note_count(count=sum(len(r[1]) for r in dupes)),
+        )
         text += "<p><ol>"
         for val, nids in dupes:
             text += (

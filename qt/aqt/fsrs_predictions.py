@@ -65,7 +65,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -219,19 +219,15 @@ def _finished_today(mw: Any, col: Any) -> bool:
     except Exception:
         return False
     profile = getattr(getattr(mw, "pm", None), "profile", None)
-    if not isinstance(profile, dict):
-        return False
-    return profile.get(LAST_PASS_DAY_KEY) == today
+    return isinstance(profile, dict) and profile.get(LAST_PASS_DAY_KEY) == today
 
 
 def _record_finished(mw: Any, col: Any) -> None:
     profile = getattr(getattr(mw, "pm", None), "profile", None)
     if not isinstance(profile, dict):
         return
-    try:
+    with suppress(Exception):
         profile[LAST_PASS_DAY_KEY] = int(col.sched.today)
-    except Exception:
-        pass
 
 
 def seconds_since_input(mw: Any) -> float | None:
@@ -313,7 +309,7 @@ def _holding() -> Iterator[None]:
 
 
 def _run(mw: Any, col: Any, only_if_due: bool = False) -> None:
-    global _running, _pass_full_syncs
+    global _running, _pass_full_syncs, _full_pass_requested
     _pass_full_syncs = _full_syncs_begun()
     try:
         # the pass does not begin until the user has paused: asking which
@@ -378,7 +374,6 @@ def _run(mw: Any, col: Any, only_if_due: bool = False) -> None:
             report_failure(mw)
     finally:
         with _lock:
-            global _full_pass_requested
             _running = False
             full_pass_requested, _full_pass_requested = _full_pass_requested, False
         # here, not after the try: a pass that returns early (a close during

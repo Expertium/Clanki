@@ -47,8 +47,7 @@ def _about_text() -> str:
     # branding.about-window-disclaimer): a reader must walk away knowing
     # this is not official Anki, not merely be able to work it out.
     abouttext += _fork_disclaimer_html()
-    lede = tr.about_anki_is_a_friendly_intelligent_spaced()
-    abouttext += f"<p>{lede}"
+    abouttext += f"<p>{tr.about_anki_is_a_friendly_intelligent_spaced()}"
     abouttext += f"<p>{tr.about_anki_is_licensed_under_the_agpl3()}"
     abouttext += f"<p>{tr.about_version(val=version_with_build())}<br>"
     abouttext += ("Python %s Qt %s Chromium %s<br>") % (

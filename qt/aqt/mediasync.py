@@ -12,7 +12,6 @@ from typing import Any
 import aqt
 import aqt.forms
 import aqt.main
-from anki.collection import Collection
 from anki.errors import Interrupted
 from anki.utils import int_time
 from aqt import gui_hooks
@@ -36,7 +35,7 @@ class MediaSyncer:
         ):
             return
 
-        def run(col: Collection) -> None:
+        def run(col: Any) -> None:
             col.sync_media(auth)
 
         # this will exit after the thread is spawned, but may block if there's an existing
@@ -130,10 +129,7 @@ class MediaSyncer:
         timer = self.mw.progress.timer(150, check_finished, True, False, parent=self.mw)
 
     def seconds_since_last_sync(self) -> int:
-        if self.is_syncing():
-            return 0
-
-        return int_time() - self._last_progress_at
+        return 0 if self.is_syncing() else int_time() - self._last_progress_at
 
 
 class MediaSyncDialog(QDialog):
@@ -184,10 +180,8 @@ class MediaSyncDialog(QDialog):
         self.abort_button.setHidden(True)
 
     def _on_log_entry(self, entry: str) -> None:
-        dt = datetime.fromtimestamp(int_time())
-        time = dt.strftime("%H:%M:%S")
-        text = f"{time}: {entry}"
-        self.form.log_label.setText(text)
+        stamp = datetime.fromtimestamp(int_time()).strftime("%H:%M:%S")
+        self.form.log_label.setText(f"{stamp}: {entry}")
         if not self._syncer.is_syncing():
             self.abort_button.setHidden(True)
 

@@ -128,10 +128,7 @@ class Previewer(QDialog):
 
         gui_hooks.audio_will_replay(self._web, card, self._state == "question")
 
-        if self._state == "question":
-            replay_audio(card, True)
-        elif self._state == "answer":
-            replay_audio(card, False)
+        replay_audio(card, self._state == "question")
 
     def _on_close(self) -> None:
         self._open = False
@@ -167,12 +164,8 @@ class Previewer(QDialog):
             play_clicked_audio(cmd, card)
 
     def _update_flag_and_mark_icons(self, card: Card | None) -> None:
-        if card:
-            flag = card.user_flag()
-            marked = card.note(reload=True).has_tag(MARKED_TAG)
-        else:
-            flag = 0
-            marked = False
+        flag = card.user_flag() if card else 0
+        marked = card.note(reload=True).has_tag(MARKED_TAG) if card else False
 
         assert self._web is not None
 
@@ -241,23 +234,21 @@ class Previewer(QDialog):
 
             assert self._web is not None
 
-            if c.autoplay():
-                self._web.setPlaybackRequiresGesture(False)
-                if self._show_both_sides:
-                    # if we're showing both sides at once, remove any audio
-                    # from the answer that's appeared on the question already
-                    question_audio = c.question_av_tags()
-                    only_on_answer_audio = [
-                        x for x in c.answer_av_tags() if x not in question_audio
-                    ]
-                    audio = question_audio + only_on_answer_audio
-                elif self._state == "question":
-                    audio = c.question_av_tags()
-                else:
-                    audio = c.answer_av_tags()
-            else:
+            autoplay = c.autoplay()
+            self._web.setPlaybackRequiresGesture(not autoplay)
+            if not autoplay:
                 audio = []
-                self._web.setPlaybackRequiresGesture(True)
+            elif self._show_both_sides:
+                # if we're showing both sides at once, remove any audio
+                # from the answer that's appeared on the question already
+                question_audio = c.question_av_tags()
+                audio = question_audio + [
+                    tag for tag in c.answer_av_tags() if tag not in question_audio
+                ]
+            elif self._state == "question":
+                audio = c.question_av_tags()
+            else:
+                audio = c.answer_av_tags()
             gui_hooks.av_player_will_play_tags(audio, self._state, self)
             av_player.play_tags(audio)
             txt = self.mw.prepare_card_text_for_display(txt)
@@ -306,14 +297,6 @@ class Previewer(QDialog):
 
 
 class MultiCardPreviewer(Previewer):
-    def card(self) -> Card | None:
-        # need to state explicitly it's not implement to avoid W0223
-        raise NotImplementedError
-
-    def card_changed(self) -> bool:
-        # need to state explicitly it's not implement to avoid W0223
-        raise NotImplementedError
-
     def _create_gui(self) -> None:
         super()._create_gui()
         self._prev = self.bbox.addButton(
@@ -395,19 +378,15 @@ class BrowserPreviewer(MultiCardPreviewer):
     def card(self) -> Card | None:
         assert self._parent is not None
 
-        if self._parent.singleCard:
-            return self._parent.card
-        else:
-            return None
+        return self._parent.card if self._parent.singleCard else None
 
     def card_changed(self) -> bool:
         c = self.card()
         if not c:
             return True
-        else:
-            changed = c.id != self._last_card_id
-            self._last_card_id = c.id
-            return changed
+        changed = c.id != self._last_card_id
+        self._last_card_id = c.id
+        return changed
 
     def _on_prev_card(self) -> None:
         assert self._parent is not None
