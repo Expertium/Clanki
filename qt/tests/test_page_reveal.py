@@ -19,119 +19,83 @@ from aqt.page_reveal import (
     HOLD_CSS,
     READY_COMMAND,
     READY_JS,
-    PageReveal,
     show_js,
 )
 
-
-class _Reveal(PageReveal):
-    """No Qt timer: the test fires the timeout itself."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.timer_starts = 0
-
-    def _restart_timer(self) -> None:
-        self.timer_starts += 1
-
-
-def _web() -> Any:
-    page = SimpleNamespace(runJavaScript=MagicMock())
-    return SimpleNamespace(
-        page=lambda: page,
-        eval=MagicMock(),
-        setFixedHeight=MagicMock(),
-        _onHeight=MagicMock(),
-    )
-
-
-def _shown(web: Any, token: str) -> bool:
-    return any(
-        call.args == (show_js(token),)
-        for call in web.page().runJavaScript.call_args_list
-    )
-
-
-def _load(reveal: PageReveal, web: Any, *, signal: bool = False) -> str:
-    """A held page drawn into `web`, as stdHtml() does it."""
-    token = reveal.hold(web)
-    if signal:
-        reveal.wait_for_signal(web)
-    reveal.load_started(web)
-    return token
+from .page_reveal_doubles import NoTimerReveal, fake_web, load_held, shown
 
 
 def test_held_pages_are_shown_together_once_each_dom_is_done() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
-    m, b = _load(reveal, main), _load(reveal, bottom)
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
+    m, b = load_held(reveal, main), load_held(reveal, bottom)
 
     reveal.page_ready(bottom, b)
-    assert not _shown(bottom, b) and not _shown(main, m)
+    assert not shown(bottom, b) and not shown(main, m)
 
     reveal.page_ready(main, m)
-    assert _shown(main, m) and _shown(bottom, b)
+    assert shown(main, m) and shown(bottom, b)
     assert not reveal.is_held(main) and not reveal.is_held(bottom)
 
 
 def test_a_late_message_from_the_previous_page_does_not_show_the_new_one() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
-    old = _load(reveal, main)
-    new = _load(reveal, main)  # drawn again before the first page was ready
-    b = _load(reveal, bottom)
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
+    old = load_held(reveal, main)
+    new = load_held(reveal, main)  # drawn again before the first page was ready
+    b = load_held(reveal, bottom)
     reveal.page_ready(bottom, b)
 
     reveal.page_ready(main, old)
-    assert not _shown(main, new) and not _shown(bottom, b)
+    assert not shown(main, new) and not shown(bottom, b)
 
     reveal.page_ready(main, new)
-    assert _shown(main, new) and _shown(bottom, b)
+    assert shown(main, new) and shown(bottom, b)
 
 
 def test_a_page_that_waits_for_its_signal_is_not_ready_at_dom_done() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
-    m = _load(reveal, main, signal=True)
-    b = _load(reveal, bottom)
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
+    m = load_held(reveal, main, signal=True)
+    b = load_held(reveal, bottom)
     reveal.page_ready(bottom, b)
     reveal.page_ready(main, m)
-    assert not _shown(main, m) and not _shown(bottom, b)
+    assert not shown(main, m) and not shown(bottom, b)
 
     reveal.mark_ready(main)
-    assert _shown(main, m) and _shown(bottom, b)
+    assert shown(main, m) and shown(bottom, b)
 
 
 def test_a_page_loaded_again_without_a_hold_stops_holding_the_others() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
-    m, b = _load(reveal, main), _load(reveal, bottom)
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
+    m, b = load_held(reveal, main), load_held(reveal, bottom)
     reveal.page_ready(bottom, b)
 
     reveal.load_started(main)  # a page that is not held
-    assert _shown(bottom, b)
-    assert not _shown(main, m)
+    assert shown(bottom, b)
+    assert not shown(main, m)
     assert not reveal.is_held(main)
 
 
 def test_the_timeout_shows_what_is_ready_and_the_rest_when_it_is() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
-    m, b = _load(reveal, main), _load(reveal, bottom)
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
+    m, b = load_held(reveal, main), load_held(reveal, bottom)
     assert reveal.timer_starts == 2
     reveal.page_ready(bottom, b)
 
     reveal.show_all()
-    assert _shown(bottom, b) and not _shown(main, m)
+    assert shown(bottom, b) and not shown(main, m)
 
     reveal.page_ready(main, m)
-    assert _shown(main, m)
+    assert shown(main, m)
 
 
 def test_a_held_bottom_bar_takes_its_new_height_when_it_is_shown() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
-    m, b = _load(reveal, main), _load(reveal, bottom)
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
+    m, b = load_held(reveal, main), load_held(reveal, bottom)
     assert reveal.fit_height_when_shown(bottom)
     reveal.page_ready(bottom, f"{b}:64")
     bottom._onHeight.assert_not_called()
@@ -145,8 +109,8 @@ def test_a_held_bottom_bar_takes_its_new_height_when_it_is_shown() -> None:
 
 
 def test_a_page_that_is_not_held_is_left_alone() -> None:
-    reveal = _Reveal()
-    web = _web()
+    reveal = NoTimerReveal()
+    web = fake_web()
     reveal.page_ready(web, "h1")
     reveal.mark_ready(web)
     reveal.load_started(web)
@@ -179,7 +143,7 @@ def _std_html_page(monkeypatch: pytest.MonkeyPatch, *, held: bool) -> tuple[str,
             pm=MagicMock(),
         ),
     )
-    reveal = _Reveal()
+    reveal = NoTimerReveal()
     monkeypatch.setattr("aqt.page_reveal._reveal", reveal)
     # setHtml() starts the load, as the real one does through load_url()
     set_html = MagicMock(side_effect=lambda *args: reveal.load_started(view))

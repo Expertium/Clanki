@@ -18,26 +18,7 @@ import aqt.toolbar as toolbar_module
 from aqt.page_reveal import PageReveal, show_js
 from aqt.toolbar import TopWebView
 
-
-class _Reveal(PageReveal):
-    def _restart_timer(self) -> None:
-        pass
-
-
-def _web() -> Any:
-    page = SimpleNamespace(runJavaScript=MagicMock())
-    return SimpleNamespace(
-        page=lambda: page,
-        eval=MagicMock(),
-        setFixedHeight=MagicMock(),
-        _onHeight=MagicMock(),
-    )
-
-
-def _load(reveal: PageReveal, web: Any) -> str:
-    token = reveal.hold(web)
-    reveal.load_started(web)
-    return token
+from .page_reveal_doubles import NoTimerReveal, fake_web, load_held
 
 
 @pytest.fixture
@@ -107,24 +88,24 @@ def test_the_study_screen_still_measures_its_bar(
 
 
 def test_an_expected_page_holds_the_others_until_it_is_drawn_and_ready() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
     reveal.expect(main)
-    b = _load(reveal, bottom)
+    b = load_held(reveal, bottom)
     reveal.page_ready(bottom, f"{b}:60")
     assert not bottom.page().runJavaScript.called
 
-    m = _load(reveal, main)
+    m = load_held(reveal, main)
     reveal.page_ready(main, f"{m}:700")
     bottom.page().runJavaScript.assert_called_once_with(show_js(b))
     main.page().runJavaScript.assert_called_once_with(show_js(m))
 
 
 def test_an_expected_page_that_is_drawn_without_hold_ends_the_wait() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
     reveal.expect(main)
-    b = _load(reveal, bottom)
+    b = load_held(reveal, bottom)
     reveal.page_ready(bottom, b)
 
     reveal.load_started(main)  # the congratulations page, not held
@@ -132,13 +113,13 @@ def test_an_expected_page_that_is_drawn_without_hold_ends_the_wait() -> None:
 
 
 def test_a_height_asked_while_the_bar_was_expected_is_taken_when_it_shows() -> None:
-    reveal = _Reveal()
-    main, bottom = _web(), _web()
+    reveal = NoTimerReveal()
+    main, bottom = fake_web(), fake_web()
     reveal.expect(main)
     reveal.expect(bottom)
     # the state change measures the bottom bar before the screen draws it
     assert reveal.fit_height_when_shown(bottom)
-    b, m = _load(reveal, bottom), _load(reveal, main)
+    b, m = load_held(reveal, bottom), load_held(reveal, main)
     reveal.page_ready(bottom, f"{b}:48")
     bottom._onHeight.assert_not_called()
 
@@ -147,11 +128,11 @@ def test_a_height_asked_while_the_bar_was_expected_is_taken_when_it_shows() -> N
 
 
 def test_changes_to_other_views_run_just_before_the_held_pages_show(later) -> None:
-    reveal = _Reveal()
-    main = _web()
+    reveal = NoTimerReveal()
+    main = fake_web()
     order: list[str] = []
     main.page().runJavaScript.side_effect = lambda js: order.append("page")
-    m = _load(reveal, main)
+    m = load_held(reveal, main)
     reveal.at_show(lambda: order.append("toolbar"))
     assert order == []
 
@@ -162,21 +143,21 @@ def test_changes_to_other_views_run_just_before_the_held_pages_show(later) -> No
 def test_a_change_made_before_the_screen_change_joins_it(later) -> None:
     # the Study screen's cleanup raises the toolbar before the deck list
     # expects its pages
-    reveal = _Reveal()
-    main = _web()
+    reveal = NoTimerReveal()
+    main = fake_web()
     ran: list[str] = []
     reveal.at_show(lambda: ran.append("elevate"))
     reveal.expect(main)
     later.pop()()
     assert ran == []
 
-    m = _load(reveal, main)
+    m = load_held(reveal, main)
     reveal.page_ready(main, m)
     assert ran == ["elevate"]
 
 
 def test_a_change_with_no_screen_change_runs_at_the_end_of_the_event(later) -> None:
-    reveal = _Reveal()
+    reveal = NoTimerReveal()
     ran: list[str] = []
     reveal.at_show(lambda: ran.append("flatten"))
     assert ran == []
@@ -185,9 +166,9 @@ def test_a_change_with_no_screen_change_runs_at_the_end_of_the_event(later) -> N
 
 
 def test_a_blocker_delays_the_show_until_it_ends() -> None:
-    reveal = _Reveal()
-    main = _web()
-    m = _load(reveal, main)
+    reveal = NoTimerReveal()
+    main = fake_web()
+    m = load_held(reveal, main)
     unblock = reveal.block()
     reveal.page_ready(main, m)
     assert not main.page().runJavaScript.called
@@ -210,9 +191,9 @@ def _toolbar(monkeypatch: pytest.MonkeyPatch, reveal: PageReveal) -> Any:
 def test_the_toolbar_switches_with_the_screen_and_without_transition(
     monkeypatch: pytest.MonkeyPatch, later, switch: str
 ) -> None:
-    reveal = _Reveal()
-    main = _web()
-    m = _load(reveal, main)
+    reveal = NoTimerReveal()
+    main = fake_web()
+    m = load_held(reveal, main)
     view = _toolbar(monkeypatch, reveal)
 
     getattr(TopWebView, switch)(view)
@@ -237,9 +218,9 @@ def test_the_toolbar_css_turns_its_transition_off_while_switching() -> None:
 def test_the_first_cards_toolbar_background_comes_with_the_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    reveal = _Reveal()
-    main = _web()
-    m = _load(reveal, main)
+    reveal = NoTimerReveal()
+    main = fake_web()
+    m = load_held(reveal, main)
     view = _toolbar(monkeypatch, reveal)
     main.evalWithCallback = MagicMock()
     view.mw = SimpleNamespace(

@@ -20,13 +20,10 @@ import aqt
 from aqt import gui_hooks, webview
 from aqt.page_reveal import HOLD_ATTRIBUTE, PageReveal, show_js
 
+from .page_reveal_doubles import NoTimerReveal
 
-class _Reveal(PageReveal):
-    """No Qt timers: the test fires them itself."""
 
-    def _restart_timer(self) -> None:
-        pass
-
+class _Reveal(NoTimerReveal):
     def _show_in_turn(self, entries: list, then: Any) -> None:
         if not entries:
             then()
