@@ -256,7 +256,7 @@ pub(crate) fn newlines_to_spaces(text: &str) -> Cow<'_, str> {
 }
 
 pub fn strip_html_for_tts(html: &str) -> Cow<'_, str> {
-    if !html.contains('<') {
+    if !html.contains('<') && !html.contains('&') {
         return html.into();
     }
     HTML_LINEBREAK_TAGS
@@ -371,7 +371,7 @@ fn extract_match(caps: Captures<'_>) -> &str {
 }
 
 pub fn strip_html_preserving_media_filenames(html: &str) -> Cow<'_, str> {
-    if !html.contains('<') {
+    if !html.contains('<') && !html.contains('&') {
         return html.into();
     }
     HTML_MEDIA_TAGS
@@ -626,6 +626,16 @@ mod test {
         assert!(extract_media_refs(plain).is_empty());
         assert_eq!(replace_media_refs(plain, |_| Some("x".into())), None);
         assert_eq!(transform_html_paths(plain, |_| unreachable!()), plain);
+    }
+
+    #[test]
+    fn entity_decoding_still_runs_without_html_tags() {
+        assert_eq!(strip_html_for_tts("Tom &amp; Jerry"), "Tom & Jerry");
+        assert_eq!(strip_html_for_tts("foo&nbsp;bar"), "foo bar");
+        assert_eq!(
+            strip_html_preserving_media_filenames("Tom &amp; Jerry"),
+            "Tom & Jerry"
+        );
     }
 
     #[test]
