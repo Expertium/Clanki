@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 
 import aqt.browser.table.table as table_module
+from anki.search_pb2 import SearchResponse
 from aqt.browser.table import CellRow
 from aqt.browser.table.model import DataModel
 from aqt.browser.table.table import Table
@@ -100,9 +101,7 @@ def test_ctrl_selection_change_counts_rows(monkeypatch: Any) -> None:
 
 def search_ids(ids: list[int]) -> Any:
     """Ids in the container a search returns (a protobuf repeated field)."""
-    from anki import search_pb2
-
-    return search_pb2.SearchResponse(ids=ids).ids
+    return SearchResponse(ids=ids).ids
 
 
 def rows_by_scan(table_items: Any, items: Any) -> list[int]:
@@ -146,10 +145,9 @@ def test_restored_selection_matches_a_scan_of_the_table(seed: int) -> None:
     current = rng.choice([None, rng.randint(1, 35)] + selected)
     table._selected_items = selected
     table._current_item = current
-    expected_current = current and row_by_scan(ids, current)
     assert Table._intersected_selection(table) == (
         rows_by_scan(ids, selected),
-        expected_current,
+        current and row_by_scan(ids, current),
     )
     # toggling cards/notes mode maps the items first
     table._state = SimpleNamespace(
@@ -157,9 +155,8 @@ def test_restored_selection_matches_a_scan_of_the_table(seed: int) -> None:
     )
     new_ids = [rng.randint(0, 30) for _ in range(len(ids))]
     model._items = search_ids(new_ids)
-    new_selected = [item * 7 % 31 for item in selected]
-    expected_current = row_by_scan(new_ids, current * 7 % 31) if current else None
+    new_selected = table._state.get_new_items(selected)
     assert Table._toggled_selection(table) == (
         rows_by_scan(new_ids, new_selected),
-        expected_current,
+        row_by_scan(new_ids, current * 7 % 31) if current else None,
     )

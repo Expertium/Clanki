@@ -34,12 +34,10 @@ def body(result: str) -> str:
 
 class TestEscapeBracesAndDollars:
     def test_braces_escaped_in_plain_text(self) -> None:
-        result = escape_text_preserve_html("Hello {world}!")
-        assert "\\{world\\}" in result
+        assert "\\{world\\}" in escape_text_preserve_html("Hello {world}!")
 
     def test_double_braced_field_still_escaped(self) -> None:
-        result = escape_text_preserve_html("{{#field}}")
-        assert "\\{\\{#field\\}\\}" in result
+        assert "\\{\\{#field\\}\\}" in escape_text_preserve_html("{{#field}}")
 
     def test_anchor_braces_not_escaped(self) -> None:
         result = escape_text_preserve_html("## My Section {#my-anchor}")
@@ -54,33 +52,27 @@ class TestEscapeBracesAndDollars:
         assert "\\{" not in result
 
     def test_dollar_escaped_in_plain_text(self) -> None:
-        result = escape_text_preserve_html("Price is $5")
-        assert "\\$5" in result
+        assert "\\$5" in escape_text_preserve_html("Price is $5")
 
     def test_double_dollar_not_escaped(self) -> None:
         # $$ is a LaTeX display-math delimiter and must pass through unchanged.
-        result = escape_text_preserve_html("Use $$x^2$$ here")
-        assert "$$x^2$$" in result
+        assert "$$x^2$$" in escape_text_preserve_html("Use $$x^2$$ here")
 
     def test_braces_not_escaped_inside_fenced_code(self) -> None:
-        src = "```text\n{{field}}\n```"
-        result = escape_text_preserve_html(src)
+        result = escape_text_preserve_html("```text\n{{field}}\n```")
         assert "{{field}}" in result
         assert "\\{" not in result
 
     def test_dollars_not_escaped_inside_fenced_code(self) -> None:
-        src = "```text\n$1.00\n```"
-        result = escape_text_preserve_html(src)
+        result = escape_text_preserve_html("```text\n$1.00\n```")
         assert "$1.00" in result
         assert "\\$" not in result
 
     def test_braces_not_escaped_inside_inline_code(self) -> None:
-        result = escape_text_preserve_html("See `{field}` here")
-        assert "`{field}`" in result
+        assert "`{field}`" in escape_text_preserve_html("See `{field}` here")
 
     def test_dollars_not_escaped_inside_inline_code(self) -> None:
-        result = escape_text_preserve_html("Use `$var` in code")
-        assert "`$var`" in result
+        assert "`$var`" in escape_text_preserve_html("Use `$var` in code")
 
 
 class TestHtmlCommentConversion:
@@ -91,9 +83,9 @@ class TestHtmlCommentConversion:
         assert "<!--" not in result
 
     def test_comment_inside_fenced_code_untouched(self) -> None:
-        src = "```html\n<!-- comment -->\n```"
-        result = escape_text_preserve_html(src)
-        assert "<!-- comment -->" in result
+        assert "<!-- comment -->" in escape_text_preserve_html(
+            "```html\n<!-- comment -->\n```"
+        )
 
 
 class TestAngleBracketEscaping:
@@ -103,41 +95,31 @@ class TestAngleBracketEscaping:
         assert "&gt;" in result
 
     def test_angle_brackets_not_escaped_inside_fenced_code(self) -> None:
-        src = "```text\na < b\n```"
-        result = escape_text_preserve_html(src)
-        assert "<" in result
+        assert "<" in escape_text_preserve_html("```text\na < b\n```")
 
     def test_angle_brackets_not_escaped_inside_inline_code(self) -> None:
-        result = escape_text_preserve_html("See `a < b`")
-        assert "`a < b`" in result
+        assert "`a < b`" in escape_text_preserve_html("See `a < b`")
 
 
 class TestVoidElementNormalization:
     def test_br_becomes_self_closing(self) -> None:
-        result = escape_text_preserve_html("line<br>end")
-        assert "<br />" in result
+        assert "<br />" in escape_text_preserve_html("line<br>end")
 
     def test_br_closing_tag_dropped(self) -> None:
-        result = escape_text_preserve_html("line<br></br>end")
-        assert "</br>" not in result
+        assert "</br>" not in escape_text_preserve_html("line<br></br>end")
 
     def test_img_becomes_self_closing(self) -> None:
-        result = escape_text_preserve_html('<img src="x.png">')
-        assert "/>" in result
+        assert "/>" in escape_text_preserve_html('<img src="x.png">')
 
     def test_source_becomes_self_closing(self) -> None:
-        result = escape_text_preserve_html(
-            (
-                "<video controls autoplay loop muted>"
-                '<source src="../img/autocomplete.mp4" type="video/mp4">'
-                "</video>"
-            )
+        assert 'type="video/mp4" />' in escape_text_preserve_html(
+            "<video controls autoplay loop muted>"
+            '<source src="../img/autocomplete.mp4" type="video/mp4">'
+            "</video>"
         )
-        assert 'type="video/mp4" />' in result
 
     def test_hr_becomes_self_closing(self) -> None:
-        result = escape_text_preserve_html("<hr>")
-        assert "<hr />" in result
+        assert "<hr />" in escape_text_preserve_html("<hr>")
 
 
 class TestUnquotedAttributeQuoting:
@@ -153,18 +135,14 @@ class TestUnquotedAttributeQuoting:
 
 class TestFrontmatter:
     def test_title_extracted(self) -> None:
-        result = format_page("# My Page\n\nBody.\n")
-        assert 'title: "My Page"' in result
+        assert 'title: "My Page"' in format_page("# My Page\n\nBody.\n")
 
     def test_title_quotes_escaped(self) -> None:
-        result = format_page('# Say "hello"\n\nBody.\n')
-        assert 'title: "Say \\"hello\\""' in result
+        assert 'title: "Say \\"hello\\""' in format_page('# Say "hello"\n\nBody.\n')
 
     def test_original_heading_removed(self) -> None:
         result = format_page("# My Page\n\nBody.\n")
-        lines = result.splitlines()
-        heading_lines = [l for l in lines if l.startswith("# My Page")]
-        assert not heading_lines
+        assert not any(line.startswith("# My Page") for line in result.splitlines())
 
 
 # ===========================================================================
@@ -184,28 +162,22 @@ class TestMdLinkStripping:
         assert ".html" not in result
 
     def test_md_extension_removed_with_anchor(self) -> None:
-        result = body(fmt("[link](foo.md#bar)"))
-        assert "[link](./foo#bar)" in result
+        assert "[link](./foo#bar)" in body(fmt("[link](foo.md#bar)"))
 
     def test_md_extension_removed_with_query(self) -> None:
-        result = body(fmt("[link](foo.md?x=1)"))
-        assert "[link](foo?x=1)" in result
+        assert "[link](foo?x=1)" in body(fmt("[link](foo.md?x=1)"))
 
     def test_non_md_link_unchanged(self) -> None:
-        result = body(fmt("[link](foo.pdf)"))
-        assert "[link](foo.pdf)" in result
+        assert "[link](foo.pdf)" in body(fmt("[link](foo.pdf)"))
 
     def test_relative_nested_link_gets_dot_slash_prefix(self) -> None:
-        result = body(fmt("[link](foo/bar)"))
-        assert "[link](./foo/bar)" in result
+        assert "[link](./foo/bar)" in body(fmt("[link](foo/bar)"))
 
     def test_dot_slash_link_is_not_double_prefixed(self) -> None:
-        result = body(fmt("[link](./foo/bar)"))
-        assert "[link](./foo/bar)" in result
+        assert "[link](./foo/bar)" in body(fmt("[link](./foo/bar)"))
 
     def test_root_relative_link_is_not_prefixed(self) -> None:
-        result = body(fmt("[link](/foo/bar)"))
-        assert "[link](/foo/bar)" in result
+        assert "[link](/foo/bar)" in body(fmt("[link](/foo/bar)"))
 
     def test_root_relative_html_extension_removed_with_query_and_anchor(self) -> None:
         result = body(fmt("[FSRS](/manual/deck-options.html?highlight=FSRS#fsrs)"))
@@ -243,8 +215,7 @@ class TestQuicklinks:
         assert "[https://example.com](https://example.com)" in result
 
     def test_email_autolink_gets_mailto(self) -> None:
-        result = body(fmt("<user@example.com>"))
-        assert "mailto:" in result
+        assert "mailto:" in body(fmt("<user@example.com>"))
 
 
 # ===========================================================================
@@ -254,42 +225,30 @@ class TestQuicklinks:
 
 class TestAdmonishConversion:
     def test_note_admonish_converted(self) -> None:
-        src = "```admonish note\nSome note.\n```"
-        result = body(fmt(src))
+        result = body(fmt("```admonish note\nSome note.\n```"))
         assert "<Note>" in result
         assert "Some note." in result
         assert "admonish" not in result
 
     def test_warning_admonish_converted(self) -> None:
-        src = "```admonish warning\nBe careful.\n```"
-        result = body(fmt(src))
-        assert "<Warning>" in result
+        assert "<Warning>" in body(fmt("```admonish warning\nBe careful.\n```"))
 
     def test_danger_admonish_converted(self) -> None:
-        src = "```admonish danger\nDangerous!\n```"
-        result = body(fmt(src))
-        assert "<Danger>" in result
+        assert "<Danger>" in body(fmt("```admonish danger\nDangerous!\n```"))
 
     def test_summary_admonish_gets_heading(self) -> None:
-        src = "```admonish summary\nContent.\n```"
-        result = body(fmt(src))
+        result = body(fmt("```admonish summary\nContent.\n```"))
         assert "**Summary**" in result
         assert "<Note>" in result
 
     def test_info_admonish_converted(self) -> None:
-        src = "```admonish info\nFYI.\n```"
-        result = body(fmt(src))
-        assert "<Info>" in result
+        assert "<Info>" in body(fmt("```admonish info\nFYI.\n```"))
 
     def test_caution_admonish_maps_to_warning(self) -> None:
-        src = "```admonish caution\nWatch out.\n```"
-        result = body(fmt(src))
-        assert "<Warning>" in result
+        assert "<Warning>" in body(fmt("```admonish caution\nWatch out.\n```"))
 
     def test_example_admonish_maps_to_info(self) -> None:
-        src = "```admonish example\nE.g. this.\n```"
-        result = body(fmt(src))
-        assert "<Info>" in result
+        assert "<Info>" in body(fmt("```admonish example\nE.g. this.\n```"))
 
 
 # ===========================================================================
@@ -304,8 +263,7 @@ class TestRelativeLinkReplacement:
         assert "docs.ankiweb.net" not in result
 
     def test_faqs_domain_converted(self) -> None:
-        result = body(fmt("[x](https://faqs.ankiweb.net/bar.html)"))
-        assert "/faqs/bar" in result
+        assert "/faqs/bar" in body(fmt("[x](https://faqs.ankiweb.net/bar.html)"))
 
     def test_sm2_faq_link_converted(self) -> None:
         result = body(
@@ -319,16 +277,18 @@ class TestRelativeLinkReplacement:
         )
 
     def test_ankimobile_domain_converted(self) -> None:
-        result = body(fmt("[x](https://docs.ankimobile.net/intro.html)"))
-        assert "/ankimobile/intro" in result
+        assert "/ankimobile/intro" in body(
+            fmt("[x](https://docs.ankimobile.net/intro.html)")
+        )
 
     def test_addon_docs_domain_converted(self) -> None:
         result = body(fmt("[x](https://addon-docs.ankiweb.net/intro.html)"))
         assert "/addons/intro" in result
 
     def test_anchor_preserved_after_conversion(self) -> None:
-        result = body(fmt("[x](https://docs.ankiweb.net/foo.html#section)"))
-        assert "/manual/foo#section" in result
+        assert "/manual/foo#section" in body(
+            fmt("[x](https://docs.ankiweb.net/foo.html#section)")
+        )
 
     def test_language_prefix_prepended(self) -> None:
         result = body(fmt("[x](https://docs.ankiweb.net/foo.html)", lang="ar"))
@@ -348,8 +308,7 @@ class TestRelativeLinkReplacement:
         assert "docs.ankiweb.net" not in result
 
     def test_unrecognised_domain_not_converted(self) -> None:
-        result = body(fmt("[x](https://example.com/foo.html)"))
-        assert "example.com/foo.html" in result
+        assert "example.com/foo.html" in body(fmt("[x](https://example.com/foo.html)"))
 
 
 # ===========================================================================
@@ -359,12 +318,10 @@ class TestRelativeLinkReplacement:
 
 class TestTocRemoval:
     def test_toc_comment_removed(self) -> None:
-        result = body(fmt("<!-- toc -->\n\nBody."))
-        assert "toc" not in result
+        assert "toc" not in body(fmt("<!-- toc -->\n\nBody."))
 
     def test_toc_comment_case_insensitive(self) -> None:
-        result = body(fmt("<!-- TOC -->\n\nBody."))
-        assert "TOC" not in result
+        assert "TOC" not in body(fmt("<!-- TOC -->\n\nBody."))
 
 
 # ===========================================================================
@@ -374,13 +331,10 @@ class TestTocRemoval:
 
 class TestIndentedCodeBlocks:
     def test_angle_brackets_not_escaped_in_indented_block(self) -> None:
-        result = body(fmt("\t>>> text"))
-        assert ">>> text" in result
+        assert ">>> text" in body(fmt("\t>>> text"))
 
     def test_braces_escaped_in_indented_block(self) -> None:
-        result = body(fmt("    {{field}}"))
-        assert "{{field}}" in result
+        assert "{{field}}" in body(fmt("    {{field}}"))
 
     def test_dollars_escaped_in_indented_block(self) -> None:
-        result = body(fmt("    $1.00"))
-        assert "$1.00" in result
+        assert "$1.00" in body(fmt("    $1.00"))

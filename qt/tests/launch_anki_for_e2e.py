@@ -75,20 +75,15 @@ def _seed_prefs(base: Path) -> None:
     conn.execute(
         "create table profiles (name text primary key collate nocase, data blob not null)"
     )
-    conn.execute(
-        "insert into profiles values ('_global', ?)",
-        (pickle.dumps(meta, protocol=4),),
-    )
-    conn.execute(
+    conn.executemany(
         "insert into profiles values (?, ?)",
-        (TEST_PROFILE, pickle.dumps(profile, protocol=4)),
+        [
+            ("_global", pickle.dumps(meta, protocol=4)),
+            (TEST_PROFILE, pickle.dumps(profile, protocol=4)),
+        ],
     )
     conn.commit()
     conn.close()
-
-
-def _local_python_path_code() -> str:
-    return f"sys.path.extend({LOCAL_PYTHON_PATHS!r})"
 
 
 def _nonnegative_int_from_env(name: str) -> int:
@@ -233,7 +228,7 @@ def _run_command() -> list[str]:
     if os.environ.get("ANKI_E2E_FAKE_RWKV_BACKEND") == "1":
         code = f"""
 import sys
-{_local_python_path_code()}
+sys.path.extend({LOCAL_PYTHON_PATHS!r})
 
 import aqt
 from aqt import rwkv_scheduler
@@ -247,15 +242,12 @@ class E2eRwkvBackend:
         return rwkv_scheduler.RwkvReviewPrediction(retrievability=0.5)
 
     def predict_reviews(self, candidates):
-        predictions = []
-        for candidate in candidates:
-            card_id = getattr(candidate.card, "id", 0)
-            predictions.append(
-                rwkv_scheduler.RwkvReviewPrediction(
-                    retrievability=0.3 + (card_id % 60) / 100,
-                )
+        return [
+            rwkv_scheduler.RwkvReviewPrediction(
+                retrievability=0.3 + (getattr(candidate.card, "id", 0) % 60) / 100
             )
-        return predictions
+            for candidate in candidates
+        ]
 
     def review_answered(self, *, reviewer, card, ease):
         pass
@@ -300,11 +292,8 @@ def main() -> int:
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         proc = subprocess.Popen(_run_command(), env=env)
 
-        def _forward(signum: int, _frame: object) -> None:
-            proc.terminate()
-
-        signal.signal(signal.SIGTERM, _forward)
-        signal.signal(signal.SIGINT, _forward)
+        signal.signal(signal.SIGTERM, lambda *_: proc.terminate())
+        signal.signal(signal.SIGINT, lambda *_: proc.terminate())
 
         try:
             return proc.wait()

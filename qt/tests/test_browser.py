@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -10,7 +12,9 @@ import pytest
 import aqt.rwkv_scheduler
 from anki.collection import SearchNode
 from anki.lang import without_unicode_isolation
+from aqt.browser import browser as browser_module
 from aqt.browser.browser import Browser
+from aqt.rwkv_scheduler import RwkvStatsPreparationStatus
 from aqt.utils import tr
 
 
@@ -36,26 +40,23 @@ class Col:
         return "deck:current"
 
 
-def test_default_browser_search_shows_current_deck_scope() -> None:
+def _default_search(default_search: str) -> SearchRecorder:
     browser = cast(Any, Browser.__new__(Browser))
-    browser.col = Col(default_search="")
+    browser.col = Col(default_search=default_search)
     search_for = SearchRecorder()
     browser.search_for = search_for
-
     browser._default_search()
+    return search_for
 
+
+def test_default_browser_search_shows_current_deck_scope() -> None:
+    search_for = _default_search("")
     assert search_for.search == "deck:current"
     assert search_for.prompt == "deck:current"
 
 
 def test_configured_default_browser_search_is_shown_unchanged() -> None:
-    browser = cast(Any, Browser.__new__(Browser))
-    browser.col = Col(default_search="is:due")
-    search_for = SearchRecorder()
-    browser.search_for = search_for
-
-    browser._default_search()
-
+    search_for = _default_search("is:due")
     assert search_for.search == "is:due"
     assert search_for.prompt == "is:due"
 
@@ -83,11 +84,16 @@ class ImmediateQueryOp:
         self.success(self.op(None))
 
 
+def _patch_search(monkeypatch: Any, prepare: Callable[..., Any]) -> None:
+    monkeypatch.setattr(browser_module, "QueryOp", ImmediateQueryOp)
+    monkeypatch.setattr(
+        aqt.rwkv_scheduler, "prepare_browser_retrievability_scores", prepare
+    )
+
+
 def _scored_search_browser(query: str) -> Any:
     """A Browser showing some rows, about to run a search that asks RWKV for
     its values."""
-    from types import SimpleNamespace
-
     browser = cast(Any, Browser.__new__(Browser))
     browser.shots = []
     browser.titles = []
@@ -112,15 +118,11 @@ def test_rwkv_browser_search_prepares_scores_before_searching(
     monkeypatch: Any,
     query: str,
 ) -> None:
-    from aqt.browser import browser as browser_module
-
     browser = _scored_search_browser(query)
     prepared: list[tuple[str, float | None]] = []
 
-    monkeypatch.setattr(browser_module, "QueryOp", ImmediateQueryOp)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_browser_retrievability_scores",
+    _patch_search(
+        monkeypatch,
         lambda _mw, search, warmup_wait_secs=None, **_kwargs: prepared.append(
             (search, warmup_wait_secs)
         ),
@@ -138,17 +140,12 @@ def test_rwkv_browser_search_waits_without_blocking_the_window(
     monkeypatch: Any,
 ) -> None:
     """Pins spec/ui.md#ui.browser-rwkv-search-does-not-block"""
-    from aqt.browser import browser as browser_module
-    from aqt.rwkv_scheduler import RwkvStatsPreparationStatus
-
     query = "prop:rwkv:r<0.95"
     browser = _scored_search_browser(query)
     status = [RwkvStatsPreparationStatus.PENDING]
 
-    monkeypatch.setattr(browser_module, "QueryOp", ImmediateQueryOp)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_browser_retrievability_scores",
+    _patch_search(
+        monkeypatch,
         lambda _mw, search, warmup_wait_secs=None, **_kwargs: status[0],
     )
 
@@ -189,18 +186,13 @@ def test_rwkv_browser_search_stops_waiting_after_the_time_limit(
     monkeypatch: Any,
 ) -> None:
     """Pins spec/ui.md#ui.browser-rwkv-search-does-not-block"""
-    from aqt.browser import browser as browser_module
-    from aqt.rwkv_scheduler import RwkvStatsPreparationStatus
-
     query = "prop:rwkv:r<0.95"
     browser = _scored_search_browser(query)
     clock = [1000.0]
 
-    monkeypatch.setattr(browser_module, "QueryOp", ImmediateQueryOp)
     monkeypatch.setattr(browser_module.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_browser_retrievability_scores",
+    _patch_search(
+        monkeypatch,
         lambda _mw, search, warmup_wait_secs=None, **_kwargs: (
             RwkvStatsPreparationStatus.PENDING
         ),
@@ -244,20 +236,11 @@ def test_non_rwkv_browser_search_runs_without_preparation(monkeypatch: Any) -> N
 def test_a_stability_search_prepares_rwkv_curves_s90s(
     monkeypatch: Any, algorithm: str, prepares: bool
 ) -> None:
-    from types import SimpleNamespace
-
-    from aqt.browser import browser as browser_module
-
     query = "prop:s>10"
     browser = _scored_search_browser(query)
     browser.col = SimpleNamespace(get_config=lambda key, default=None: algorithm)
     prepared: list[str] = []
-    monkeypatch.setattr(browser_module, "QueryOp", ImmediateQueryOp)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_browser_retrievability_scores",
-        lambda _mw, search, **_kwargs: prepared.append(search),
-    )
+    _patch_search(monkeypatch, lambda _mw, search, **_kwargs: prepared.append(search))
 
     browser.search()
 
@@ -279,22 +262,16 @@ def test_sorting_by_retrievability_under_rwkv_prepares_the_algorithms_scores(
 ) -> None:
     """Pins spec/ui.md#ui.browser-memory-columns: the Retrievability sort
     reads the collection's own algorithm's R, which RWKV prepares first."""
-    from types import SimpleNamespace
-
-    from aqt.browser import browser as browser_module
-
     browser = _scored_search_browser("deck:current")
     browser.table = SortedTableSearchRecorder()
     browser.col = SimpleNamespace(get_config=lambda key, default=None: algorithm)
     prepared: list[tuple[str, bool]] = []
 
-    monkeypatch.setattr(browser_module, "QueryOp", ImmediateQueryOp)
     monkeypatch.setattr(
         aqt.rwkv_scheduler, "rwkv_algorithm_name", lambda col: "RWKV-Curve"
     )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_browser_retrievability_scores",
+    _patch_search(
+        monkeypatch,
         lambda _mw, search, warmup_wait_secs=None, for_sort=False: prepared.append(
             (search, for_sort)
         ),

@@ -11,8 +11,8 @@ the wrong state, would change the sums and fail these tests."""
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -82,7 +82,7 @@ HISTORY = [
 
 def run(
     monkeypatch: pytest.MonkeyPatch,
-    folder: Any,
+    folder: Path,
     history: list[tuple[int, RwkvReviewInput]],
     today: int,
     curve: bool,
@@ -114,7 +114,7 @@ def run(
     monkeypatch.setattr(total_knowledge, "new_runtime", lambda: runtime)
     mw = SimpleNamespace(
         col=SimpleNamespace(
-            path=os.path.join(str(folder), "collection.anki2"),
+            path=str(folder / "collection.anki2"),
             db=SimpleNamespace(all=lambda sql: []),
         )
     )
@@ -123,23 +123,21 @@ def run(
     return list(job.sum_r), runtime
 
 
-def cache_file(folder: Any) -> str:
-    return os.path.join(
-        str(folder), "collection" + total_knowledge._DAY_SUMS_CACHE_SUFFIX
-    )
+def cache_file(folder: Path) -> Path:
+    return folder / f"collection{total_knowledge._DAY_SUMS_CACHE_SUFFIX}"
 
 
 # Pins spec/ui.md#ui.stats-total-knowledge-incremental
 @pytest.mark.parametrize("curve", [False, True])
 def test_a_run_that_reuses_the_days_matches_a_full_run_bit_for_bit(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, curve: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, curve: bool
 ) -> None:
     run(monkeypatch, tmp_path, HISTORY, today=10, curve=curve)
     grown = HISTORY + [rating(2, 10), rating(1, 11)]
     incremental, incremental_runtime = run(
         monkeypatch, tmp_path, grown, today=11, curve=curve
     )
-    os.remove(cache_file(tmp_path))
+    cache_file(tmp_path).unlink()
     full, full_runtime = run(monkeypatch, tmp_path, grown, today=11, curve=curve)
 
     assert incremental == full
@@ -153,7 +151,7 @@ def test_a_run_that_reuses_the_days_matches_a_full_run_bit_for_bit(
 
 # Pins spec/ui.md#ui.stats-total-knowledge-incremental
 def test_a_changed_old_review_throws_the_kept_days_away(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     run(monkeypatch, tmp_path, HISTORY, today=10, curve=False)
     edited = list(HISTORY)
@@ -165,7 +163,7 @@ def test_a_changed_old_review_throws_the_kept_days_away(
 
 # Pins spec/ui.md#ui.stats-total-knowledge-incremental
 def test_the_kept_days_stop_before_today_and_survive_a_restart(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sums, _runtime = run(monkeypatch, tmp_path, HISTORY, today=10, curve=False)
     with open(cache_file(tmp_path), encoding="utf-8") as file:
