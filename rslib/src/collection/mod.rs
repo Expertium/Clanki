@@ -626,16 +626,6 @@ impl Collection {
         builder
     }
 
-    // A count of all changed rows since the collection was opened, which can be
-    // used to detect if the collection was modified or not.
-    pub fn changes_since_open(&self) -> Result<u64> {
-        self.storage
-            .db
-            .query_row("select total_changes()", [], |row| row.get::<_, i64>(0))
-            .map(|count| count as u64)
-            .map_err(Into::into)
-    }
-
     pub fn close(self, desired_version: Option<SchemaVersion>) -> Result<()> {
         self.storage.close(desired_version)
     }

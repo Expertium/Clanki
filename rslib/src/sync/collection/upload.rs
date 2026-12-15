@@ -2,18 +2,13 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::fs;
-use std::io::Write;
 
 use anki_io::atomic_rename;
 use anki_io::new_tempfile_in_parent_of;
 use anki_io::write_file;
 use axum::response::IntoResponse;
 use axum::response::Response;
-use flate2::write::GzEncoder;
-use flate2::Compression;
-use futures::StreamExt;
 use reqwest::Client;
-use tokio_util::io::ReaderStream;
 
 use crate::collection::CollectionBuilder;
 use crate::error::SyncErrorKind;
@@ -131,14 +126,4 @@ pub fn check_upload_limit(size: usize, limit: usize) -> Result<()> {
     } else {
         Ok(())
     }
-}
-
-pub async fn gzipped_data_from_vec(vec: Vec<u8>) -> Result<Vec<u8>> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    let mut stream = ReaderStream::new(&vec[..]);
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
-        encoder.write_all(&chunk)?;
-    }
-    encoder.finish().map_err(Into::into)
 }
