@@ -56,18 +56,12 @@ pub fn build_audio(build: &mut Build) -> Result<()> {
     let deps = if cfg!(target_os = "macos") {
         inputs![glob!("qt/audio/**")]
     } else {
-        download_and_extract(
-            build,
-            "mpv",
-            mpv_archive(build.host_platform),
-            empty_manifest(),
-        )?;
-        download_and_extract(
-            build,
-            "lame",
-            lame_archive(build.host_platform),
-            empty_manifest(),
-        )?;
+        for (name, archive) in [
+            ("mpv", mpv_archive(build.host_platform)),
+            ("lame", lame_archive(build.host_platform)),
+        ] {
+            download_and_extract(build, name, archive, empty_manifest())?;
+        }
         inputs![glob!("qt/audio/**"), ":extract:mpv", ":extract:lame"]
     };
 

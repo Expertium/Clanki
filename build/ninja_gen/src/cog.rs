@@ -24,20 +24,15 @@ impl BuildAction for CogRender<'_> {
         build.add_inputs("", self.deps);
         build.add_inputs("in", self.inputs);
         build.add_inputs("cog", inputs![":pyenv:cog"]);
-        build.add_variable(
-            "mode",
-            if self.check_only {
-                "--check --diff"
-            } else {
-                "-r $in"
-            },
-        );
+        let (mode, kind) = if self.check_only {
+            ("--check --diff", "check")
+        } else {
+            ("-r $in", "render")
+        };
+        build.add_variable("mode", mode);
 
         let hash = simple_hash(self.inputs);
-        build.add_output_stamp(format!(
-            "tests/cog_check.{}.{hash}",
-            if self.check_only { "check" } else { "render" }
-        ));
+        build.add_output_stamp(format!("tests/cog_check.{kind}.{hash}"));
     }
 }
 

@@ -76,29 +76,24 @@ def main() -> int:
     baseline_dir = Path(sys.argv[1])
     current_dir = Path(sys.argv[2])
 
-    regressions: list[tuple[str, float, float]] = []
+    regressions: list[str] = []
 
     for stack in STACKS:
         name = stack["name"]
         baseline_pct = load_pct(baseline_dir, stack)
         current_pct = load_pct(current_dir, stack)
 
-        if baseline_pct is None:
+        if baseline_pct is None or current_pct is None:
+            missing = baseline_dir if baseline_pct is None else current_dir
             print(
-                f"[{name}] coverage-summary.json not found in {baseline_dir}",
-                file=sys.stderr,
-            )
-            return 2
-        if current_pct is None:
-            print(
-                f"[{name}] coverage-summary.json not found in {current_dir}",
+                f"[{name}] coverage-summary.json not found in {missing}",
                 file=sys.stderr,
             )
             return 2
 
         delta = current_pct - baseline_pct
         if delta < -TOLERANCE:
-            regressions.append((name, baseline_pct, current_pct))
+            regressions.append(name)
             print(
                 f"[{name}] REGRESSION: {baseline_pct:.2f}% -> {current_pct:.2f}%"
                 f"  (delta: {delta:+.2f}%, tolerance: {TOLERANCE:.2f}%)"
@@ -110,7 +105,7 @@ def main() -> int:
             )
 
     if regressions:
-        names = ", ".join(r[0] for r in regressions)
+        names = ", ".join(regressions)
         print(
             f"\n{len(regressions)} stack(s) with coverage regression: {names}\n"
             f"Configured tolerance: {TOLERANCE:.2f}%\n"

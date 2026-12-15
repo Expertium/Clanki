@@ -75,9 +75,7 @@ pub fn with_exe(path: &str) -> Cow<'_, str> {
     }
 }
 
-struct DownloadArchive {
-    pub archive: OnlineArchive,
-}
+struct DownloadArchive(OnlineArchive);
 
 impl BuildAction for DownloadArchive {
     fn command(&self) -> &str {
@@ -85,11 +83,11 @@ impl BuildAction for DownloadArchive {
     }
 
     fn files(&mut self, build: &mut impl crate::build::FilesHandle) {
-        let (_, filename) = self.archive.url.rsplit_once('/').unwrap();
+        let (_, filename) = self.0.url.rsplit_once('/').unwrap();
         let output_path = Utf8Path::new("download").join(filename);
 
-        build.add_variable("url", self.archive.url);
-        build.add_variable("checksum", self.archive.sha256);
+        build.add_variable("url", self.0.url);
+        build.add_variable("checksum", self.0.sha256);
         build.add_outputs("out", &[output_path.into_string()])
     }
 
@@ -167,11 +165,10 @@ where
     I::Item: AsRef<str>,
 {
     let download_group = format!("download:{group_name}");
-    build.add_action(&download_group, DownloadArchive { archive })?;
+    build.add_action(&download_group, DownloadArchive(archive))?;
 
-    let extract_group = format!("extract:{group_name}");
     build.add_action(
-        extract_group,
+        format!("extract:{group_name}"),
         ExtractArchive {
             archive_path: inputs![format!(":{download_group}")],
             extraction_folder_name: group_name,

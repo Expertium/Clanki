@@ -27,8 +27,7 @@ pub trait BuildAction {
 
     /// Called on first action invocation; can be used to inject other build
     /// actions to perform initial setup.
-    #[allow(unused_variables)]
-    fn on_first_instance(&self, build: &mut Build) -> Result<()> {
+    fn on_first_instance(&self, _build: &mut Build) -> Result<()> {
         Ok(())
     }
 
@@ -49,13 +48,8 @@ pub trait BuildAction {
     }
 
     fn name(&self) -> &'static str {
-        std::any::type_name::<Self>()
-            .split("::")
-            .last()
-            .unwrap()
-            .split('<')
-            .next()
-            .unwrap()
+        let name = std::any::type_name::<Self>();
+        name.rsplit("::").next().unwrap().split('<').next().unwrap()
     }
 }
 

@@ -36,13 +36,9 @@ impl BuildAction for RunCommand<'_> {
         }
         for (key, outputs) in &self.outputs {
             if !key.is_empty() {
-                let outputs = outputs.iter().map(|o| {
-                    if !o.starts_with("$builddir/") {
-                        format!("$builddir/{o}")
-                    } else {
-                        (*o).into()
-                    }
-                });
+                let outputs = outputs
+                    .iter()
+                    .map(|o| format!("$builddir/{}", o.strip_prefix("$builddir/").unwrap_or(o)));
                 args = args.replace(&format!("${key}"), &space_separated(outputs));
             }
         }

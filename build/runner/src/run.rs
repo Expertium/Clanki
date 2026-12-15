@@ -30,8 +30,16 @@ pub fn run_commands(args: RunArgs) -> Result<()> {
     for dir in args.mkdir {
         create_dir_all(&dir)?;
     }
-    for command in commands {
-        run_command(&mut build_command(command, &args.env, &args.cwd));
+    for argv in commands {
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        for (key, value) in &args.env {
+            command.env(key, value);
+        }
+        if let Some(cwd) = &args.cwd {
+            command.current_dir(cwd);
+        }
+        run_command(&mut command);
     }
     if let Some(stamp_file) = args.stamp {
         write_file(stamp_file, b"")?;
@@ -45,22 +53,6 @@ fn split_env(s: &str) -> Result<(String, String), std::io::Error> {
     } else {
         Err(std::io::Error::other("invalid env var"))
     }
-}
-
-fn build_command(
-    command_and_args: Vec<String>,
-    env: &[(String, String)],
-    cwd: &Option<String>,
-) -> Command {
-    let mut command = Command::new(&command_and_args[0]);
-    command.args(&command_and_args[1..]);
-    for (k, v) in env {
-        command.env(k, v);
-    }
-    if let Some(cwd) = cwd {
-        command.current_dir(cwd);
-    }
-    command
 }
 
 /// If multiple commands have been provided separated by &&, split them up.
