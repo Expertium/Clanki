@@ -28,6 +28,21 @@ qlineargradient(
     """
 
 
+def _button_background(tm: ThemeManager) -> str:
+    return button_gradient(
+        tm.var(colors.BUTTON_GRADIENT_START),
+        tm.var(colors.BUTTON_GRADIENT_END),
+    )
+
+
+def _button_pressed_background(tm: ThemeManager) -> str:
+    return button_pressed_gradient(
+        tm.var(colors.BUTTON_GRADIENT_START),
+        tm.var(colors.BUTTON_GRADIENT_END),
+        tm.var(colors.SHADOW),
+    )
+
+
 def button_layout(tm: ThemeManager):
     # https://doc.qt.io/qt-6/stylesheet-reference.html#button-layout
     if is_win:
@@ -195,12 +210,7 @@ class CustomStyles:
     QSpinBox::down-button:hover,
     QDateTimeEdit::up-button:hover,
     QDateTimeEdit::down-button:hover {{
-        background: {
-            button_gradient(
-                tm.var(colors.BUTTON_GRADIENT_START),
-                tm.var(colors.BUTTON_GRADIENT_END),
-            )
-        };
+        background: {_button_background(tm)};
     }}
     QPushButton:pressed,
     QPushButton:checked,
@@ -208,13 +218,7 @@ class CustomStyles:
     QSpinBox::down-button:pressed,
     QDateTimeEdit::up-button:pressed,
     QDateTimeEdit::down-button:pressed {{
-        background: {
-            button_pressed_gradient(
-                tm.var(colors.BUTTON_GRADIENT_START),
-                tm.var(colors.BUTTON_GRADIENT_END),
-                tm.var(colors.SHADOW),
-            )
-        };
+        background: {_button_pressed_background(tm)};
     }}
     QPushButton:flat {{
         border: none;
@@ -293,12 +297,7 @@ class CustomStyles:
         image: url({tm.themed_icon("mdi:chevron-down-FG_DISABLED")});
     }}
     QComboBox::drop-down:hover:editable {{
-        background: {
-            button_gradient(
-                tm.var(colors.BUTTON_GRADIENT_START),
-                tm.var(colors.BUTTON_GRADIENT_END),
-            )
-        };
+        background: {_button_background(tm)};
     }}
         """
 
@@ -391,21 +390,10 @@ class CustomStyles:
     }}
     QHeaderView::section:pressed,
     QHeaderView::section:pressed:!first {{
-        background: {
-            button_pressed_gradient(
-                tm.var(colors.BUTTON_GRADIENT_START),
-                tm.var(colors.BUTTON_GRADIENT_END),
-                tm.var(colors.SHADOW),
-            )
-        }
+        background: {_button_pressed_background(tm)}
     }}
     QHeaderView::section:hover {{
-        background: {
-            button_gradient(
-                tm.var(colors.BUTTON_GRADIENT_START),
-                tm.var(colors.BUTTON_GRADIENT_END),
-            )
-        };
+        background: {_button_background(tm)};
     }}
     QHeaderView::section:first {{
         border-left: 1px solid {tm.var(colors.BORDER_SUBTLE)};
@@ -651,12 +639,7 @@ class CustomStyles:
         margin: -7px 0;
     }}
     QSlider::handle:hover {{
-        background: {
-            button_gradient(
-                tm.var(colors.BUTTON_GRADIENT_START),
-                tm.var(colors.BUTTON_GRADIENT_END),
-            )
-        }
+        background: {_button_background(tm)}
     }}
     """
 

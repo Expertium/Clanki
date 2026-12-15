@@ -100,7 +100,14 @@ class MPVBase:
     def __init__(self, window_id=None, debug=False):
         self.window_id = window_id
         self.debug = debug
+        self._launch()
 
+    def __del__(self):
+        self._stop_thread()
+        self._stop_process()
+        self._stop_socket()
+
+    def _launch(self):
         self._prepare_socket()
         self._prepare_process()
         self._start_process()
@@ -108,24 +115,15 @@ class MPVBase:
         self._prepare_thread()
         self._start_thread()
 
-    def __del__(self):
-        self._stop_thread()
-        self._stop_process()
-        self._stop_socket()
-
-    def _thread_id(self):
-        return threading.get_ident()
-
     #
     # Process
     #
     def _prepare_process(self):
         """Prepare the argument list for the mpv process."""
-        self.argv = [self.executable]
-        self.argv += self.default_argv
-        self.argv += [f"--input-ipc-server={self._sock_filename}"]
+        self.argv = [self.executable, *self.default_argv]
+        self.argv.append(f"--input-ipc-server={self._sock_filename}")
         if self.window_id is not None:
-            self.argv += [f"--wid={str(self.window_id)}"]
+            self.argv.append(f"--wid={str(self.window_id)}")
 
     def _start_process(self):
         """Start the mpv process."""
@@ -197,9 +195,7 @@ class MPVBase:
                         None,  # PIPE_NOWAIT
                     )
                 except pywintypes.error as err:
-                    if err.args[0] == winerror.ERROR_FILE_NOT_FOUND:
-                        pass
-                    else:
+                    if err.args[0] != winerror.ERROR_FILE_NOT_FOUND:
                         break
                 else:
                     break
@@ -236,8 +232,7 @@ class MPVBase:
 
     def _start_thread(self):
         """Start up the communication threads."""
-        self._thread = threading.Thread(target=self._reader)
-        self._thread.daemon = True
+        self._thread = threading.Thread(target=self._reader, daemon=True)
         self._thread.start()
 
     def _stop_thread(self):
@@ -284,8 +279,7 @@ class MPVBase:
                     except ConnectionResetError:
                         return
 
-            newline = buf.find(b"\n")
-            while newline >= 0:
+            while (newline := buf.find(b"\n")) >= 0:
                 data = buf[: newline + 1]
                 buf = buf[newline + 1 :]
 
@@ -294,8 +288,6 @@ class MPVBase:
 
                 message = self._parse_message(data)
                 self._handle_message(message)
-
-                newline = buf.find(b"\n")
 
     #
     # Message handling
@@ -346,7 +338,7 @@ class MPVBase:
         # that they don't get mixed up. This makes it possible to use commands
         # (e.g. fetch properties) from event callbacks that run in a different
         # thread context.
-        thread_id = self._thread_id()
+        thread_id = threading.get_ident()
         if thread_id not in self._response_queues:
             # Prepare a response queue for the thread to wait on.
             self._response_queues[thread_id] = Queue()
@@ -376,7 +368,7 @@ class MPVBase:
         specific data is returned.
         """
         try:
-            message = self._response_queues[self._thread_id()].get(
+            message = self._response_queues[threading.get_ident()].get(
                 block=True, timeout=timeout
             )
         except Empty:
@@ -384,8 +376,7 @@ class MPVBase:
 
         if message["error"] != "success":
             raise MPVCommandError(message["error"])
-        else:
-            return message.get("data")
+        return message.get("data")
 
     def _get_event(self, timeout=None):
         """Collect a single event message that has been received out-of-band
@@ -406,12 +397,11 @@ class MPVBase:
         except MPVCommandError as e:
             raise MPVCommandError(f"{message['command']!r}: {e}")
         except Exception:
-            if _retry:
-                print("mpv timed out, restarting")
-                self._stop_process()
-                return self._send_request(message, timeout, _retry - 1)
-            else:
+            if not _retry:
                 raise
+            print("mpv timed out, restarting")
+            self._stop_process()
+            return self._send_request(message, timeout, _retry - 1)
 
     def _register_callbacks(self):
         """Will be called after mpv restart to reinitialize callbacks
@@ -430,12 +420,7 @@ class MPVBase:
             self._stop_thread()
             self._stop_process()
             self._stop_socket()
-            self._prepare_socket()
-            self._prepare_process()
-            self._start_process()
-            self._start_socket()
-            self._prepare_thread()
-            self._start_thread()
+            self._launch()
             self._register_callbacks()
 
     def close(self):
@@ -445,7 +430,6 @@ class MPVBase:
             self._stop_process()
         self._stop_thread()
         self._stop_socket()
-        self._stop_process()
 
 
 class MPV(MPVBase):
@@ -492,21 +476,16 @@ class MPV(MPVBase):
         # Enumerate all methods and auto-register callbacks for
         # events and property-changes.
         for method_name, method in inspect.getmembers(self):
-            if not inspect.ismethod(method):
-                continue
-
             # Bypass MPVError: no such event 'init'
-            if method_name == "on_init":
+            if not inspect.ismethod(method) or method_name == "on_init":
                 continue
 
             if method_name.startswith("on_property_"):
-                name = method_name[12:]
-                name = name.replace("_", "-")
+                name = method_name[12:].replace("_", "-")
                 self.register_property_callback(name, method)
 
             elif method_name.startswith("on_"):
-                name = method_name[3:]
-                name = name.replace("_", "-")
+                name = method_name[3:].replace("_", "-")
                 self.register_callback(name, method)
 
         self._callbacks_initialized = True
@@ -539,11 +518,8 @@ class MPV(MPVBase):
     def _event_reader(self):
         """Collect incoming event messages and call the event handler."""
         while True:
-            message = self._get_event(timeout=1)
-            if message is None:
-                continue
-
-            self._handle_event(message)
+            if message := self._get_event(timeout=1):
+                self._handle_event(message)
 
     def _handle_event(self, message):
         """Lookup and call the callbacks for a particular event message."""
@@ -571,19 +547,22 @@ class MPV(MPVBase):
 
         self._callbacks.setdefault(name, []).append(callback)
 
-    def unregister_callback(self, name, callback):
-        """Unregister a previously registered function `callback` for the event
-        `name`.
-        """
+    def _remove_callback(self, key, callback, kind, name):
         try:
-            callbacks = self._callbacks[name]
+            callbacks = self._callbacks[key]
         except KeyError:
-            raise MPVError(f"no callbacks registered for event {name!r}")
+            raise MPVError(f"no callbacks registered for {kind} {name!r}")
 
         try:
             callbacks.remove(callback)
         except ValueError:
-            raise MPVError(f"callback {callback!r} not registered for event {name!r}")
+            raise MPVError(f"callback {callback!r} not registered for {kind} {name!r}")
+
+    def unregister_callback(self, name, callback):
+        """Unregister a previously registered function `callback` for the event
+        `name`.
+        """
+        self._remove_callback(name, callback, "event", name)
 
     def register_property_callback(self, name, callback):
         """Register a function `callback` for the property-change event on
@@ -611,18 +590,7 @@ class MPV(MPVBase):
         """Unregister a previously registered function `callback` for the
         property-change event on property `name`.
         """
-        try:
-            callbacks = self._callbacks[f"property-{name}"]
-        except KeyError:
-            raise MPVError(f"no callbacks registered for property {name!r}")
-
-        try:
-            callbacks.remove(callback)
-        except ValueError:
-            raise MPVError(
-                f"callback {callback!r} not registered for property {name!r}"
-            )
-
+        self._remove_callback(f"property-{name}", callback, "property", name)
         serial = self._property_serials.pop((name, callback))
         self.command("unobserve_property", serial)
 
