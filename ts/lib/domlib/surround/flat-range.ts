@@ -79,20 +79,11 @@ export class FlatRange {
         return range;
     }
 
-    [Symbol.iterator](): Iterator<ChildNode, null, unknown> {
-        const parent = this.parent;
-        const end = this.endIndex;
-        let step = this.startIndex;
-
-        return {
-            next(): IteratorResult<ChildNode, null> {
-                if (step >= end) {
-                    return { value: null, done: true };
-                }
-
-                return { value: parent.childNodes[step++], done: false };
-            },
-        };
+    *[Symbol.iterator](): Iterator<ChildNode, null, unknown> {
+        for (let index = this.startIndex; index < this.endIndex; index++) {
+            yield this.parent.childNodes[index];
+        }
+        return null;
     }
 
     /**

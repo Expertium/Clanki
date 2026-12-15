@@ -149,26 +149,24 @@ declare global {
 // Fix inverted Ctrl+right/left handling in RTL fields
 export function fixRTLKeyboardNav(editable: HTMLElement): void {
     editable.addEventListener("keydown", (evt: KeyboardEvent) => {
-        if (window.getComputedStyle(editable).direction === "rtl") {
-            const selection = getSelection(editable)!;
-            let granularity = "character";
-            let alter = "move";
-            if (evt.ctrlKey) {
-                granularity = "word";
-            }
-            if (evt.shiftKey) {
-                alter = "extend";
-            }
-            if (evt.code === "ArrowRight") {
-                selection.modify(alter, "right", granularity);
-                evt.preventDefault();
-                return;
-            } else if (evt.code === "ArrowLeft") {
-                selection.modify(alter, "left", granularity);
-                evt.preventDefault();
-                return;
-            }
+        if (window.getComputedStyle(editable).direction !== "rtl") {
+            return;
         }
+
+        let direction: "left" | "right";
+        if (evt.code === "ArrowRight") {
+            direction = "right";
+        } else if (evt.code === "ArrowLeft") {
+            direction = "left";
+        } else {
+            return;
+        }
+
+        const selection = getSelection(editable)!;
+        const granularity = evt.ctrlKey ? "word" : "character";
+        const alter = evt.shiftKey ? "extend" : "move";
+        selection.modify(alter, direction, granularity);
+        evt.preventDefault();
     });
 }
 

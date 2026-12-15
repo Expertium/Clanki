@@ -72,9 +72,9 @@ export function registerPackage<
 function require<T extends AnkiPackages>(name: T): Record<string, unknown> | undefined {
     if (!(name in runtimePackages)) {
         throw new Error(`Cannot require "${name}" at runtime.`);
-    } else {
-        return runtimePackages[name];
     }
+
+    return runtimePackages[name];
 }
 
 function listPackages(): string[] {

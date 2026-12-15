@@ -1,7 +1,7 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import type { ComputePositionConfig, FloatingElement, Middleware, Placement, ReferenceElement } from "@floating-ui/dom";
+import type { FloatingElement, Middleware, Placement, ReferenceElement } from "@floating-ui/dom";
 import { computePosition, inline, offset } from "@floating-ui/dom";
 
 import type { PositionAlgorithm } from "./position-algorithm";
@@ -31,17 +31,11 @@ function positionOverlay({
             }),
         );
 
-        const computeArgs: Partial<ComputePositionConfig> = {
-            middleware,
-        };
-
         const { x, y, middlewareData, placement } = await computePosition(
             reference,
             floating,
-            computeArgs,
+            { middleware },
         );
-
-        // console.log(x, y)
 
         if (middlewareData.hide?.escaped) {
             hideCallback("escaped");

@@ -97,24 +97,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     function createAutocomplete() {
-        const api = {
+        return {
             selectPrevious,
             selectNext,
             chooseSelected,
             update,
             hasSelected,
         };
-
-        return api;
     }
 
     function setSelected(index: number): void {
         selected = index;
         active = true;
-    }
-
-    function setSelectedAndActive(index: number): void {
-        setSelected(index);
     }
 
     async function selectIndex(index: number): Promise<void> {
@@ -144,34 +138,24 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     <Popover slot="floating" --popover-padding-inline="0">
         <div class="autocomplete-menu">
             {#each suggestionsItems as suggestion, index}
-                {#if index === selected}
-                    <AutocompleteItem
-                        selected
-                        {active}
-                        {suggestion}
-                        on:mousedown={() => setSelectedAndActive(index)}
-                        on:mouseup={() => {
-                            selectIndex(index);
-                            chooseSelected();
-                        }}
-                        on:mouseenter={(event) => selectIfMousedown(event, index)}
-                        on:mouseleave={() => (active = false)}
-                    >
-                        {suggestion}
-                    </AutocompleteItem>
-                {:else}
-                    <AutocompleteItem
-                        {suggestion}
-                        on:mousedown={() => setSelectedAndActive(index)}
-                        on:mouseup={() => {
-                            selectIndex(index);
-                            chooseSelected();
-                        }}
-                        on:mouseenter={(event) => selectIfMousedown(event, index)}
-                    >
-                        {suggestion}
-                    </AutocompleteItem>
-                {/if}
+                <AutocompleteItem
+                    selected={index === selected}
+                    active={index === selected && active}
+                    {suggestion}
+                    on:mousedown={() => setSelected(index)}
+                    on:mouseup={() => {
+                        selectIndex(index);
+                        chooseSelected();
+                    }}
+                    on:mouseenter={(event) => selectIfMousedown(event, index)}
+                    on:mouseleave={() => {
+                        if (index === selected) {
+                            active = false;
+                        }
+                    }}
+                >
+                    {suggestion}
+                </AutocompleteItem>
             {/each}
         </div>
     </Popover>

@@ -48,9 +48,8 @@ export function naturalUnit(secs: number): TimespanUnit {
         return TimespanUnit.Days;
     } else if (secs < YEAR) {
         return TimespanUnit.Months;
-    } else {
-        return TimespanUnit.Years;
     }
+    return TimespanUnit.Years;
 }
 
 /** Number of seconds in a given unit. */
@@ -92,11 +91,8 @@ export function studiedToday(cards: number, secs: number): string {
     const unit = Math.min(naturalUnit(secs), TimespanUnit.Minutes);
     const amount = unitAmount(unit, secs);
     const name = unitName(unit);
+    const secsPer = cards > 0 ? secs / cards : 0;
 
-    let secsPer = 0;
-    if (cards > 0) {
-        secsPer = secs / cards;
-    }
     return tr.statisticsStudiedToday({
         unit: name,
         secsPerCard: secsPer,
@@ -109,36 +105,19 @@ function i18nFuncForUnit(
     unit: TimespanUnit,
     short: boolean,
 ): (_: { amount: number }) => string {
-    if (short) {
-        switch (unit) {
-            case TimespanUnit.Seconds:
-                return tr.statisticsElapsedTimeSeconds;
-            case TimespanUnit.Minutes:
-                return tr.statisticsElapsedTimeMinutes;
-            case TimespanUnit.Hours:
-                return tr.statisticsElapsedTimeHours;
-            case TimespanUnit.Days:
-                return tr.statisticsElapsedTimeDays;
-            case TimespanUnit.Months:
-                return tr.statisticsElapsedTimeMonths;
-            case TimespanUnit.Years:
-                return tr.statisticsElapsedTimeYears;
-        }
-    } else {
-        switch (unit) {
-            case TimespanUnit.Seconds:
-                return tr.schedulingTimeSpanSeconds;
-            case TimespanUnit.Minutes:
-                return tr.schedulingTimeSpanMinutes;
-            case TimespanUnit.Hours:
-                return tr.schedulingTimeSpanHours;
-            case TimespanUnit.Days:
-                return tr.schedulingTimeSpanDays;
-            case TimespanUnit.Months:
-                return tr.schedulingTimeSpanMonths;
-            case TimespanUnit.Years:
-                return tr.schedulingTimeSpanYears;
-        }
+    switch (unit) {
+        case TimespanUnit.Seconds:
+            return short ? tr.statisticsElapsedTimeSeconds : tr.schedulingTimeSpanSeconds;
+        case TimespanUnit.Minutes:
+            return short ? tr.statisticsElapsedTimeMinutes : tr.schedulingTimeSpanMinutes;
+        case TimespanUnit.Hours:
+            return short ? tr.statisticsElapsedTimeHours : tr.schedulingTimeSpanHours;
+        case TimespanUnit.Days:
+            return short ? tr.statisticsElapsedTimeDays : tr.schedulingTimeSpanDays;
+        case TimespanUnit.Months:
+            return short ? tr.statisticsElapsedTimeMonths : tr.schedulingTimeSpanMonths;
+        case TimespanUnit.Years:
+            return short ? tr.statisticsElapsedTimeYears : tr.schedulingTimeSpanYears;
     }
 }
 

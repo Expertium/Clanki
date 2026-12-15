@@ -89,14 +89,6 @@ function buildFromText<T>(
     return FormattingNode.fromText(text, insideRange, matchAncestors);
 }
 
-function elementIsNegligible(element: Element): boolean {
-    return elementIsEmpty(element);
-}
-
-function textIsNegligible(text: Text): boolean {
-    return text.length === 0;
-}
-
 /**
  * Builds a formatting tree starting at node.
  *
@@ -107,11 +99,11 @@ export function buildFromNode<T>(
     format: BuildFormat<T>,
     matchAncestors: Match<T>[],
 ): TreeNode[] {
-    if (nodeIsText(node) && !textIsNegligible(node)) {
+    if (nodeIsText(node) && node.length > 0) {
         return [buildFromText(node, format, matchAncestors)];
-    } else if (nodeIsElement(node) && !elementIsNegligible(node)) {
+    } else if (nodeIsElement(node) && !elementIsEmpty(node)) {
         return buildFromElement(node, format, matchAncestors);
-    } else {
-        return [];
     }
+
+    return [];
 }

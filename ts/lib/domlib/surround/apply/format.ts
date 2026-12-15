@@ -13,11 +13,9 @@ export class ApplyFormat<T> {
                 .toDOMRange()
                 .surroundContents(this.format.surroundElement.cloneNode(false));
             return true;
-        } else if (this.format.formatter) {
-            return this.format.formatter(node);
         }
 
-        return false;
+        return this.format.formatter ? this.format.formatter(node) : false;
     }
 }
 

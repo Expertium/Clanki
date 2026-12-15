@@ -28,23 +28,14 @@ function isClosingKeyup(
     // TODO there needs to be special treatment, whether the keyup happens
     // inside the floating element or outside, but I'll defer until we actually
     // use this for a popover with an input field
-    function shouldClose(event: KeyboardEvent): string | false {
-        if (event.key === "Tab") {
-            // Allow Tab navigation.
-            return false;
-        }
-
-        return "keyup";
-    }
-
     return derived(
         store,
         (event: KeyboardEvent, set: (value: EventPredicateResult) => void): void => {
-            const reason = shouldClose(event);
-
-            if (reason) {
-                set({ reason, originalEvent: event });
+            // Allow Tab navigation.
+            if (event.key === "Tab") {
+                return;
             }
+            set({ reason: "keyup", originalEvent: event });
         },
     );
 }

@@ -6,13 +6,6 @@ import { derived } from "svelte/store";
 
 import type { EventPredicateResult } from "./event-predicate";
 
-/**
- * Typically the right-sided mouse button.
- */
-function isSecondaryButton(event: MouseEvent): boolean {
-    return event.button === 2;
-}
-
 interface ClosingClickArgs {
     /**
      * Clicking on the reference element should not close.
@@ -52,18 +45,11 @@ function isClosingClick(
         return false;
     }
 
-    function shouldClose(event: MouseEvent): string | false {
-        if (isSecondaryButton(event)) {
-            return "secondaryButton";
-        }
-
-        return isTriggerClick(event.composedPath());
-    }
-
     return derived(
         store,
         (event: MouseEvent, set: (value: EventPredicateResult) => void): void => {
-            const reason = shouldClose(event);
+            // Typically the right-sided mouse button.
+            const reason = event.button === 2 ? "secondaryButton" : isTriggerClick(event.composedPath());
 
             if (reason) {
                 set({ reason, originalEvent: event });

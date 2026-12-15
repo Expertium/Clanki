@@ -1,7 +1,7 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import type { ComputePositionConfig, FloatingElement, Middleware, Placement, ReferenceElement } from "@floating-ui/dom";
+import type { FloatingElement, Middleware, Placement, ReferenceElement } from "@floating-ui/dom";
 import { arrow, computePosition, flip, hide, inline, offset, shift } from "@floating-ui/dom";
 
 import type { PositionAlgorithm } from "./position-algorithm";
@@ -32,20 +32,12 @@ function positionFloating({
         floating: FloatingElement,
     ): Promise<Placement> {
         const middleware: Middleware[] = [
+            ...(inlineArg ? [inline()] : []),
             flip(),
             offset(offsetArg),
             shift({ padding: shiftArg }),
             arrow({ element: arrowElement, padding: 5 }),
         ];
-
-        if (inlineArg) {
-            middleware.unshift(inline());
-        }
-
-        const computeArgs: Partial<ComputePositionConfig> = {
-            middleware,
-            placement,
-        };
 
         if (hideIfEscaped) {
             middleware.push(hide({ strategy: "escaped" }));
@@ -60,7 +52,7 @@ function positionFloating({
             y,
             middlewareData,
             placement: computedPlacement,
-        } = await computePosition(reference, floating, computeArgs);
+        } = await computePosition(reference, floating, { middleware, placement });
 
         if (middlewareData.hide?.escaped) {
             hideCallback("escaped");

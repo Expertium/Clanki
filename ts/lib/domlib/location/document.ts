@@ -7,10 +7,6 @@ import { findNodeFromCoordinates } from "./node";
 import type { SelectionLocation, SelectionLocationContent } from "./selection";
 import { getSelectionLocation } from "./selection";
 
-function unselect(selection: Selection): void {
-    selection.empty();
-}
-
 function setSelectionToLocationContent(
     node: Node,
     selection: Selection,
@@ -36,7 +32,7 @@ export function saveSelection(base: Node): SelectionLocation | null {
 
 export function restoreSelection(base: Node, location: SelectionLocation): void {
     const selection = getSelection(base)!;
-    unselect(selection);
+    selection.empty();
 
     const range = new Range();
     const anchorNode = findNodeFromCoordinates(base, location.anchor.coordinates);

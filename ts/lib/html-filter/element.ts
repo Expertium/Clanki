@@ -24,15 +24,13 @@ function filterAttributes(
     }
 }
 
-function allowNone(element: Element): void {
-    filterAttributes(() => false, element);
-}
-
 const allow = (attrs: string[]): FilterMethod => (element: Element): void =>
     filterAttributes(
         (attributeName: string) => attrs.includes(attributeName),
         element,
     );
+
+const allowNone = allow([]);
 
 function convertToDiv(element: Element): void {
     const div = document.createElement("div");
@@ -45,8 +43,7 @@ function unwrapElement(element: Element): void {
 }
 
 function filterSpan(element: Element): void {
-    const filterAttrs = allow(["STYLE"]);
-    filterAttrs(element);
+    allow(["STYLE"])(element);
 
     const filterStyle = isNightMode() ? filterStylingNightMode : filterStylingLightMode;
     filterStyle(element as HTMLSpanElement);

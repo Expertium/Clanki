@@ -31,9 +31,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     /** Set value to a new number, clamping it to a valid range, and
         leaving it unchanged if `newValue` is NaN. */
     function updateValue(newValue: number) {
-        if (Number.isNaN(newValue)) {
-            // avoid updating the value
-        } else {
+        if (!Number.isNaN(newValue)) {
             // the box shows whole steps, so it stores whole steps: a typed
             // 65.3% becomes 65% instead of showing 65% and saving 0.653
             // (spec ui.spin-box-steps)
@@ -87,7 +85,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const progression = [1500, 1250, 1000, 750, 500, 250];
 
-    async function longPress(func: Function): Promise<void> {
+    async function longPress(func: () => void): Promise<void> {
         pressed = true;
         timeout = 128;
         pressTimer = setTimeout(func, 250);

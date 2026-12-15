@@ -6,42 +6,19 @@ function findElement<T extends Element>(
     collection: HTMLCollection,
     identifier: Identifier,
 ): [T, number] | null {
-    let element: T;
-    let index: number;
+    let element: Element | null;
 
     if (identifier instanceof Element) {
-        element = identifier as T;
-        index = Array.prototype.indexOf.call(collection, element);
-        if (index < 0) {
-            return null;
-        }
+        element = identifier;
     } else if (typeof identifier === "string") {
-        const item = collection.namedItem(identifier);
-        if (!item) {
-            return null;
-        }
-        element = item as T;
-        index = Array.prototype.indexOf.call(collection, element);
-        if (index < 0) {
-            return null;
-        }
-    } else if (identifier < 0) {
-        index = collection.length + identifier;
-        const item = collection.item(index);
-        if (!item) {
-            return null;
-        }
-        element = item as T;
+        element = collection.namedItem(identifier);
     } else {
-        index = identifier;
-        const item = collection.item(index);
-        if (!item) {
-            return null;
-        }
-        element = item as T;
+        const index = identifier < 0 ? collection.length + identifier : identifier;
+        element = collection.item(index);
     }
 
-    return [element, index];
+    const index = element ? Array.prototype.indexOf.call(collection, element) : -1;
+    return element && index >= 0 ? [element as T, index] : null;
 }
 
 /**

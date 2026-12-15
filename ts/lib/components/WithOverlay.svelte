@@ -12,6 +12,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { singleCallback } from "@tslib/typing";
     import { createEventDispatcher, setContext } from "svelte";
     import type { ActionReturn } from "svelte/action";
+    import type { Readable } from "svelte/store";
     import { writable } from "svelte/store";
 
     import isClosingClick from "$lib/sveltelib/closing-click";
@@ -37,6 +38,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let show = true;
 
     const dispatch = createEventDispatcher();
+
+    function closeOn(store: Readable<EventPredicateResult>): Callback {
+        return subscribeToUpdates(store, (event: EventPredicateResult) =>
+            dispatch("close", event),
+        );
+    }
 
     $: positionCurried = positionOverlay({
         padding,
@@ -113,23 +120,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             outside: false,
         });
 
-        const subscribers = [
-            subscribeToUpdates(closingClick, (event: EventPredicateResult) =>
-                dispatch("close", event),
-            ),
-        ];
+        const subscribers = [closeOn(closingClick)];
 
         if (!keepOnKeyup) {
-            const closingKeyup = isClosingKeyup(documentKeyup, {
-                reference,
-                floating,
-            });
-
-            subscribers.push(
-                subscribeToUpdates(closingKeyup, (event: EventPredicateResult) =>
-                    dispatch("close", event),
-                ),
-            );
+            const closingKeyup = isClosingKeyup(documentKeyup, { reference, floating });
+            subscribers.push(closeOn(closingKeyup));
         }
 
         autoAction = autoUpdate(reference, positioningCallback);

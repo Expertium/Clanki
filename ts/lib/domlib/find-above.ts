@@ -26,14 +26,10 @@ export function findClosest(
     base: Element,
     matcher: Matcher,
 ): Element | null {
-    if (nodeIsElement(node) && matcher(node)) {
-        return node;
-    }
-
-    let current = findParent(node, base);
+    let current: Node | null = node;
 
     while (current) {
-        if (matcher(current)) {
+        if (nodeIsElement(current) && matcher(current)) {
             return current;
         }
 
@@ -56,13 +52,12 @@ export function findFarthest(
 
     while (current) {
         const next = findClosest(current, base, matcher);
-
-        if (next) {
-            farthest = next;
-            current = findParent(next, base);
-        } else {
+        if (!next) {
             break;
         }
+
+        farthest = next;
+        current = findParent(next, base);
     }
 
     return farthest;

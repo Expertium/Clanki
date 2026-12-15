@@ -48,16 +48,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     function processTagName(name: string): string {
         const parts = name.split(delimChar);
-
-        if (parts.length === 1) {
-            return name;
-        }
-
-        return `…${delimChar}` + parts[parts.length - 1];
+        return parts.length === 1 ? name : `…${delimChar}${parts[parts.length - 1]}`;
     }
 
     function hasMultipleParts(name: string): boolean {
-        return name.split(delimChar).length > 1;
+        return name.includes(delimChar);
     }
     const hoverClass = "tag-icon-hover";
 </script>

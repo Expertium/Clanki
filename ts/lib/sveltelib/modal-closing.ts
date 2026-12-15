@@ -22,9 +22,7 @@ function registerModalClosingHandler(callback?: () => void): ModalClosingHandler
     const remove = on(document, "keydown", (event) => {
         if (event.key === "Escape" && modalIsOpen) {
             event.stopImmediatePropagation();
-            if (callback) {
-                callback();
-            }
+            callback?.();
         }
     }, { capture: true });
 

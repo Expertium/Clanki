@@ -27,16 +27,10 @@ function lifecycleHooks<T>(): [LifecycleHooks<T>, T[], SetLifecycleHooksAction<T
 
     function setup(api: T): void {
         svelteOnMount(() => {
-            const cleanups: Promise<void | Callback>[] = [];
-
-            for (const mountCallback of mountCallbacks) {
-                // Promise.resolve doesn't care whether it's a promise or sync callback
-                cleanups.push(
-                    Promise.resolve(mountCallback).then((callback) => {
-                        return callback(api);
-                    }),
-                );
-            }
+            // Promise.resolve doesn't care whether it's a promise or sync callback
+            const cleanups = mountCallbacks.map((mountCallback) =>
+                Promise.resolve(mountCallback).then((callback) => callback(api))
+            );
 
             // onMount seems to be called in reverse order
             instances.unshift(api);
@@ -54,9 +48,7 @@ function lifecycleHooks<T>(): [LifecycleHooks<T>, T[], SetLifecycleHooksAction<T
             removeItem(instances, api);
 
             for (const destroyCallback of destroyCallbacks) {
-                Promise.resolve(destroyCallback).then((callback) => {
-                    callback(api);
-                });
+                Promise.resolve(destroyCallback).then((callback) => callback(api));
             }
         });
     }
@@ -71,12 +63,7 @@ function lifecycleHooks<T>(): [LifecycleHooks<T>, T[], SetLifecycleHooksAction<T
         return () => removeItem(mountCallbacks, callback);
     }
 
-    const lifecycle = {
-        onMount,
-        onDestroy,
-    };
-
-    return [lifecycle, instances, setup];
+    return [{ onMount, onDestroy }, instances, setup];
 }
 
 export default lifecycleHooks;
