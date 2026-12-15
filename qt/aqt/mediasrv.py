@@ -20,12 +20,13 @@ from errno import EPROTOTYPE
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Generic, cast
+from typing import Any, Generic, TypeVar, cast
 
 import flask
 import stringcase
 import waitress.wasyncore
 from flask import Response, abort, request
+from google.protobuf.message import Message
 from waitress.server import create_server
 
 import aqt
@@ -305,10 +306,7 @@ class MediaServer(threading.Thread):
             return None
 
     def clear_page_html(self, id: int) -> None:
-        try:
-            del self._legacy_pages[id]
-        except KeyError:
-            pass
+        self._legacy_pages.pop(id, None)
 
 
 @app.route("/favicon.ico")
@@ -383,6 +381,30 @@ def _text_response(code: HTTPStatus, text: str) -> Response:
     resp = flask.make_response(text, code)
     resp.headers["Content-type"] = "text/plain"
     return resp
+
+
+_MessageT = TypeVar("_MessageT", bound=Message)
+
+
+def _parse_request(message: _MessageT) -> _MessageT:
+    message.ParseFromString(request.data)
+    return message
+
+
+def _request_string() -> str:
+    return _parse_request(generic_pb2.String()).val
+
+
+def _internal_server_error(error: Exception) -> Response:
+    if dev_mode:
+        print(
+            "Caught HTTP server exception,\n%s"
+            % "".join(traceback.format_exception(*sys.exc_info())),
+        )
+    # swallow it - user likely surfed away from
+    # review screen before an image had finished
+    # downloading
+    return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
 
 
 class UnsafePathException(Exception):
@@ -465,16 +487,7 @@ def _handle_local_file_request(request: LocalFileRequest) -> Response:
             return _text_response(HTTPStatus.NOT_FOUND, f"Invalid path: {path}")
 
     except Exception as error:
-        if dev_mode:
-            print(
-                "Caught HTTP server exception,\n%s"
-                % "".join(traceback.format_exception(*sys.exc_info())),
-            )
-
-        # swallow it - user likely surfed away from
-        # review screen before an image had finished
-        # downloading
-        return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
+        return _internal_server_error(error)
 
 
 def _builtin_data(path: str) -> bytes:
@@ -528,22 +541,9 @@ def _handle_builtin_file_request(request: BundledFileRequest) -> Response:
     except FileNotFoundError:
         if dev_mode:
             print(f"404: {data_path}")
-        resp = _text_response(HTTPStatus.NOT_FOUND, f"Invalid path: {path}")
-        # we're including the path verbatim in our response, so we need to either use
-        # plain text, or escape HTML characters to avoid reflecting untrusted input
-        resp.headers["Content-type"] = "text/plain"
-        return resp
+        return _text_response(HTTPStatus.NOT_FOUND, f"Invalid path: {path}")
     except Exception as error:
-        if dev_mode:
-            print(
-                "Caught HTTP server exception,\n%s"
-                % "".join(traceback.format_exception(*sys.exc_info())),
-            )
-
-        # swallow it - user likely surfed away from
-        # review screen before an image had finished
-        # downloading
-        return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
+        return _internal_server_error(error)
 
 
 @app.route("/<path:pathin>", methods=["GET", "POST"])
@@ -753,8 +753,7 @@ def _update_deck_configs(*, close_on_success: bool) -> bytes:
     # thread and uses a callback on success, so we need to run this op on
     # main, and return immediately from the web request
 
-    input = UpdateDeckConfigs()
-    input.ParseFromString(request.data)
+    input = _parse_request(UpdateDeckConfigs())
     completed_preset_names: set[str] = set()
     preset_log: list[str] = []
     zero_review_skip_logged = False
@@ -987,8 +986,7 @@ def set_advanced_ui() -> bytes:
     """The Simple | Advanced switch of deck options and of the Stats page: the
     same collection flag as the main window's switch, which redraws at once
     (spec ui.mode-switch)."""
-    value = generic_pb2.Bool()
-    value.ParseFromString(request.data)
+    value = _parse_request(generic_pb2.Bool())
     aqt.mw.taskman.run_on_main(lambda: aqt.mw.set_advanced_ui(value.val))
     return b""
 
@@ -1018,8 +1016,7 @@ def get_scheduling_states_with_context() -> bytes:
 
 
 def set_scheduling_states() -> bytes:
-    states = SetSchedulingStatesRequest()
-    states.ParseFromString(request.data)
+    states = _parse_request(SetSchedulingStatesRequest())
     aqt.mw.reviewer.set_scheduling_states(states)
     return b""
 
@@ -1052,8 +1049,7 @@ def import_dialog_require_close() -> bytes:
 
 
 def search_in_browser() -> bytes:
-    node = SearchNode()
-    node.ParseFromString(request.data)
+    node = _parse_request(SearchNode())
 
     def handle_on_main() -> None:
         aqt.dialogs.open("Browser", aqt.mw, search=(node,))
@@ -1095,16 +1091,12 @@ def deck_options_ready() -> bytes:
 
 
 def get_setting_json(getter: Callable[[str], Any]) -> bytes:
-    req = generic_pb2.String()
-    req.ParseFromString(request.data)
-    value = getter(req.val)
-    output = generic_pb2.Json(json=to_json_bytes(value)).SerializeToString()
-    return output
+    value = getter(_request_string())
+    return generic_pb2.Json(json=to_json_bytes(value)).SerializeToString()
 
 
 def set_setting_json(setter: Callable[[str, Any], Any]) -> bytes:
-    req = frontend_pb2.SetSettingJsonRequest()
-    req.ParseFromString(request.data)
+    req = _parse_request(frontend_pb2.SetSettingJsonRequest())
     setter(req.key, from_json_bytes(req.value_json))
     return b""
 
@@ -1139,15 +1131,11 @@ def set_config_json() -> bytes:
 
 
 def convert_pasted_image() -> bytes:
-    req = frontend_pb2.ConvertPastedImageRequest()
-    req.ParseFromString(request.data)
+    req = _parse_request(frontend_pb2.ConvertPastedImageRequest())
     image = QImage.fromData(req.data)
     buffer = QBuffer()
     buffer.open(QBuffer.OpenModeFlag.ReadWrite)
-    if req.ext == "png":
-        quality = 50
-    else:
-        quality = 80
+    quality = 50 if req.ext == "png" else 80
     image.save(buffer, req.ext, quality)
     buffer.reset()
     data = bytes(cast(bytes, buffer.readAll()))
@@ -1177,9 +1165,17 @@ def active_window_or_main() -> QWidget:
     return aqt.mw.app.activeWindow() or aqt.mw
 
 
+def _add_optional_help(kwargs: dict[str, Any], req: Any) -> None:
+    if req.HasField("help"):
+        kwargs["help"] = (
+            req.help.help_page
+            if req.help.WhichOneof("value") == "help_page"
+            else req.help.help_link
+        )
+
+
 async def open_file_picker() -> bytes:
-    req = frontend_pb2.openFilePickerRequest()
-    req.ParseFromString(request.data)
+    req = _parse_request(frontend_pb2.openFilePickerRequest())
 
     def callback(request_handler: AsyncRequestHandler) -> None:
         from aqt.utils import getFile
@@ -1207,9 +1203,7 @@ def open_media() -> bytes:
     from aqt.editor_legacy import pics
     from aqt.utils import openFolder
 
-    req = generic_pb2.String()
-    req.ParseFromString(request.data)
-    path = os.path.join(aqt.mw.col.media.dir(), req.val)
+    path = os.path.join(aqt.mw.col.media.dir(), _request_string())
     _, ext = os.path.splitext(path)
     if ext[1:] in pics:
         aqt.mw.taskman.run_on_main(lambda: openFolder(path))
@@ -1220,9 +1214,7 @@ def open_media() -> bytes:
 def show_in_media_folder() -> bytes:
     from aqt.utils import show_in_folder
 
-    req = generic_pb2.String()
-    req.ParseFromString(request.data)
-    path = os.path.join(aqt.mw.col.media.dir(), req.val)
+    path = os.path.join(aqt.mw.col.media.dir(), _request_string())
     aqt.mw.taskman.run_on_main(lambda: show_in_folder(path))
 
     return b""
@@ -1249,9 +1241,7 @@ def play_file() -> bytes:
     from aqt.editor import NewEditor
     from aqt.sound import av_player
 
-    req = generic_pb2.String()
-    req.ParseFromString(request.data)
-    path = os.path.join(aqt.mw.col.media.dir(), req.val)
+    path = os.path.join(aqt.mw.col.media.dir(), _request_string())
 
     def handle_on_main() -> None:
         window = aqt.dialogs.activeWindow()
@@ -1270,8 +1260,7 @@ def play_file() -> bytes:
 
 
 def read_clipboard() -> bytes:
-    req = frontend_pb2.ReadClipboardRequest()
-    req.ParseFromString(request.data)
+    req = _parse_request(frontend_pb2.ReadClipboardRequest())
     data = {}
     clipboard = aqt.mw.app.clipboard()
     assert clipboard is not None
@@ -1284,8 +1273,7 @@ def read_clipboard() -> bytes:
 
 
 def write_clipboard() -> bytes:
-    req = frontend_pb2.WriteClipboardRequest()
-    req.ParseFromString(request.data)
+    req = _parse_request(frontend_pb2.WriteClipboardRequest())
     clipboard = aqt.mw.app.clipboard()
     assert clipboard is not None
     mime_data = clipboard.mimeData(QClipboard.Mode.Clipboard)
@@ -1296,8 +1284,7 @@ def write_clipboard() -> bytes:
 
 
 def close_add_cards() -> bytes:
-    req = generic_pb2.Bool()
-    req.ParseFromString(request.data)
+    req = _parse_request(generic_pb2.Bool())
 
     def handle_on_main() -> None:
         from aqt.addcards import NewAddCards
@@ -1321,26 +1308,17 @@ def close_edit_current() -> bytes:
 
 
 def open_link() -> bytes:
-    req = generic_pb2.String()
-    req.ParseFromString(request.data)
-    url = req.val
+    url = _request_string()
     aqt.mw.taskman.run_on_main(lambda: openLink(url))
     return b""
 
 
 async def ask_user() -> bytes:
-    req = frontend_pb2.AskUserRequest()
-    req.ParseFromString(request.data)
+    req = _parse_request(frontend_pb2.AskUserRequest())
 
     def callback(request_handler: AsyncRequestHandler) -> None:
         kwargs: dict[str, Any] = dict(text=req.text)
-        if req.HasField("help"):
-            help_arg: Any
-            if req.help.WhichOneof("value") == "help_page":
-                help_arg = req.help.help_page
-            else:
-                help_arg = req.help.help_link
-            kwargs["help"] = help_arg
+        _add_optional_help(kwargs, req)
         if req.HasField("title"):
             kwargs["title"] = req.title
         if req.HasField("default_no"):
@@ -1356,8 +1334,7 @@ async def ask_user() -> bytes:
 
 
 async def show_message_box() -> bytes:
-    req = frontend_pb2.ShowMessageBoxRequest()
-    req.ParseFromString(request.data)
+    req = _parse_request(frontend_pb2.ShowMessageBoxRequest())
 
     def callback(request_handler: AsyncRequestHandler) -> None:
         kwargs: dict[str, Any] = dict(text=req.text)
@@ -1368,13 +1345,7 @@ async def show_message_box() -> bytes:
         elif req.type == frontend_pb2.MessageBoxType.CRITICAL:
             icon = QMessageBox.Icon.Critical
         kwargs["icon"] = icon
-        if req.HasField("help"):
-            help_arg: Any
-            if req.help.WhichOneof("value") == "help_page":
-                help_arg = req.help.help_page
-            else:
-                help_arg = req.help.help_link
-            kwargs["help"] = help_arg
+        _add_optional_help(kwargs, req)
         if req.HasField("title"):
             kwargs["title"] = req.title
         if req.HasField("text_format"):
@@ -1389,30 +1360,25 @@ async def show_message_box() -> bytes:
     return generic_pb2.Bool(val=answer).SerializeToString()
 
 
-def open_fields_dialog() -> bytes:
+def _call_on_active_editor(method_name: str) -> bytes:
     def handle_on_main() -> None:
         from aqt.editor import NewEditor
 
         window = aqt.dialogs.activeWindow()
         assert window is not None
         if hasattr(window, "editor") and isinstance(window.editor, NewEditor):
-            window.editor.onFields()
+            getattr(window.editor, method_name)()
 
     aqt.mw.taskman.run_on_main(handle_on_main)
     return b""
+
+
+def open_fields_dialog() -> bytes:
+    return _call_on_active_editor("onFields")
 
 
 def open_cards_dialog() -> bytes:
-    def handle_on_main() -> None:
-        from aqt.editor import NewEditor
-
-        window = aqt.dialogs.activeWindow()
-        assert window is not None
-        if hasattr(window, "editor") and isinstance(window.editor, NewEditor):
-            window.editor.onCardLayout()
-
-    aqt.mw.taskman.run_on_main(handle_on_main)
-    return b""
+    return _call_on_active_editor("onCardLayout")
 
 
 def build_rwkv_state_cache() -> bytes:
@@ -1438,8 +1404,7 @@ def recompute_rwkv_calibration_data() -> bytes:
 
 
 def reschedule_rwkv_review_cards() -> bytes:
-    deck_id_request = decks_pb2.DeckId()
-    deck_id_request.ParseFromString(request.data)
+    deck_id_request = _parse_request(decks_pb2.DeckId())
     deck_id = deck_id_request.did or None
     aqt.rwkv_scheduler.reschedule_rwkv_review_cards_with_progress(
         aqt.mw,
@@ -1464,12 +1429,10 @@ def card_stats() -> bytes:
     backend_start = time.monotonic()
     raw_output = aqt.mw.col._backend.card_stats_raw(request.data)
     backend_elapsed_ms = (time.monotonic() - backend_start) * 1000
-    response: CardStatsResponse | None = None
-    card: Any | None = None
+    response = CardStatsResponse()
+    response.ParseFromString(raw_output)
+    card = aqt.mw.col.get_card(CardId(response.card_id))
     if hook_count == 0:
-        response = CardStatsResponse()
-        response.ParseFromString(raw_output)
-        card = aqt.mw.col.get_card(CardId(response.card_id))
         if not aqt.rwkv_scheduler.rwkv_review_active(reviewer, card):
             logger.debug(
                 "card stats served: hook_count=%s backend_elapsed_ms=%.1f elapsed_ms=%.1f",
@@ -1480,15 +1443,9 @@ def card_stats() -> bytes:
             return raw_output
         aqt.rwkv_scheduler.has_reviewer_backend()
 
-    if response is None:
-        response = CardStatsResponse()
-        response.ParseFromString(raw_output)
-
     from aqt.browser.card_info import CardInfoRow
 
     rows: list[CardInfoRow] = []
-    if card is None:
-        card = aqt.mw.col.get_card(CardId(response.card_id))
     for label, value in aqt.rwkv_scheduler.rwkv_card_info_rows(
         reviewer=reviewer,
         card=card,
@@ -1621,6 +1578,7 @@ def _graph_data(request_proto: GraphsRequest) -> tuple[bytes, dict[str, str]]:
     reviewer = getattr(aqt.mw, "reviewer", None) or SimpleNamespace(mw=aqt.mw)
     prepare_start = time.monotonic()
     retrievability_later = False
+    prepare_status = aqt.rwkv_scheduler.RwkvStatsPreparationStatus.READY
     if (
         request_proto.rwkv_retrievability_later
         and _graphs_request_wants_retrievability(request_proto)
@@ -1630,7 +1588,6 @@ def _graph_data(request_proto: GraphsRequest) -> tuple[bytes, dict[str, str]]:
         # can take minutes: the page gets the other graphs now and asks for
         # Retrievability on its own (spec ui.stats-one-algorithm)
         retrievability_later = True
-        prepare_status = aqt.rwkv_scheduler.RwkvStatsPreparationStatus.READY
     # only the Retrievability graph draws RWKV's values: a request without it
     # (the Stats page in Simple mode) needs no RWKV scores
     elif _graphs_request_wants_retrievability(request_proto):
@@ -1645,8 +1602,6 @@ def _graph_data(request_proto: GraphsRequest) -> tuple[bytes, dict[str, str]]:
             # (spec ui.stats-scoring-cancelled)
             cancel_when_stats_closes=True,
         )
-    else:
-        prepare_status = aqt.rwkv_scheduler.RwkvStatsPreparationStatus.READY
     if _graphs_request_wants_stability(request_proto):
         # RWKV-Curve's Stability graph draws the stored curves' S90s (spec
         # ui.rwkv-curve-stored-s90); the page asks again while RWKV loads
@@ -1724,8 +1679,7 @@ def _prefetch_advanced_stats_graphs(served: GraphsRequest) -> None:
 
 def graphs() -> Response:
     start = time.monotonic()
-    request_proto = GraphsRequest()
-    request_proto.ParseFromString(request.data)
+    request_proto = _parse_request(GraphsRequest())
     prefetched = aqt.stats_prefetch.take(request_proto, _collection_state)
     output, headers = prefetched or _graph_data(request_proto)
     if prefetched is not None:
@@ -1749,22 +1703,19 @@ def graphs() -> Response:
 # Total Knowledge under RWKV (spec ui.stats-total-knowledge): the page starts
 # the job, polls it and cancels it when it closes.
 def total_knowledge_rwkv_start() -> bytes:
-    request_proto = TotalKnowledgeRwkvRequest()
-    request_proto.ParseFromString(request.data)
+    request_proto = _parse_request(TotalKnowledgeRwkvRequest())
     return aqt.total_knowledge.start_rwkv(
         aqt.mw, request_proto.search, curve=request_proto.curve
     ).SerializeToString()
 
 
 def total_knowledge_rwkv_progress() -> bytes:
-    job = TotalKnowledgeRwkvJob()
-    job.ParseFromString(request.data)
+    job = _parse_request(TotalKnowledgeRwkvJob())
     return aqt.total_knowledge.rwkv_progress(job.job_id).SerializeToString()
 
 
 def total_knowledge_rwkv_cancel() -> bytes:
-    job = TotalKnowledgeRwkvJob()
-    job.ParseFromString(request.data)
+    job = _parse_request(TotalKnowledgeRwkvJob())
     aqt.total_knowledge.cancel_rwkv(job.job_id)
     return b""
 
@@ -1772,22 +1723,19 @@ def total_knowledge_rwkv_cancel() -> bytes:
 # The model-quality graphs (spec ui.stats-model-metrics): the page starts the
 # job, polls it and cancels it when it closes.
 def review_metrics_start() -> bytes:
-    request_proto = ReviewMetricsRequest()
-    request_proto.ParseFromString(request.data)
+    request_proto = _parse_request(ReviewMetricsRequest())
     return aqt.stats_metrics.start(
         aqt.mw, request_proto.search, request_proto.days
     ).SerializeToString()
 
 
 def review_metrics_progress() -> bytes:
-    job = ReviewMetricsJob()
-    job.ParseFromString(request.data)
+    job = _parse_request(ReviewMetricsJob())
     return aqt.stats_metrics.progress(job.job_id).SerializeToString()
 
 
 def review_metrics_cancel() -> bytes:
-    job = ReviewMetricsJob()
-    job.ParseFromString(request.data)
+    job = _parse_request(ReviewMetricsJob())
     aqt.stats_metrics.cancel(job.job_id)
     return b""
 
@@ -2014,8 +1962,7 @@ def _extract_collection_post_request(path: str) -> DynamicRequest | NotFound:
                 if inspect.iscoroutinefunction(handler):
                     data = asyncio.run(handler())
                 else:
-                    result = handler()
-                    data = result
+                    data = handler()
                 if isinstance(data, Response):
                     response = data
                 elif data:
@@ -2031,8 +1978,7 @@ def _extract_collection_post_request(path: str) -> DynamicRequest | NotFound:
             return response
 
         return wrapped
-    else:
-        return NotFound(message=f"{path} not found")
+    return NotFound(message=f"{path} not found")
 
 
 def _check_dynamic_request_permissions():
@@ -2054,14 +2000,12 @@ def _check_dynamic_request_permissions():
         return
 
     # whitelisted API endpoints for reviewer/previewer
-    if request.path in (
+    if request.path not in (
         "/_anki/getSchedulingStatesWithContext",
         "/_anki/setSchedulingStates",
         "/_anki/i18nResources",
         "/_anki/congratsInfo",
     ):
-        pass
-    else:
         # other legacy pages may contain third-party JS, so we do not
         # allow them to access our API
         aqt.mw.taskman.run_on_main(warn)
@@ -2107,7 +2051,4 @@ def _have_api_access() -> bool:
 # this currently only handles a single method; in the future, idempotent
 # requests like i18nResources should probably be moved here
 def _extract_dynamic_get_request(path: str) -> DynamicRequest | None:
-    if path == "legacyPageData":
-        return legacy_page_data
-    else:
-        return None
+    return legacy_page_data if path == "legacyPageData" else None
