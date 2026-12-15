@@ -57,28 +57,26 @@ def parse_request(data: bytes) -> tuple[WebRequest | None, int]:
     """A complete request at the start of `data` and its length, or
     (None, 0) while more bytes are needed (web.py WebClient.parseRequest)."""
 
-    parts = data.split(b"\r\n\r\n", 1)
-    if len(parts) == 1:
+    header_block, separator, _ = data.partition(b"\r\n\r\n")
+    if not separator:
         return None, 0
 
-    lines = parts[0].split(b"\r\n")
-    method = None
-    if len(lines) > 0:
-        request_line_parts = lines[0].split(b" ")
-        method = request_line_parts[0].upper() if len(request_line_parts) > 0 else None
-
-    headers: dict[bytes, bytes | None] = {}
-    for line in lines[1:]:
-        pair = line.split(b": ")
-        headers[pair[0].lower()] = pair[1] if len(pair) > 1 else None
-
-    header_length = len(parts[0]) + 4
-    body_length = int(headers.get(b"content-length") or 0)
-    total_length = header_length + body_length
+    method = header_block.split(b"\r\n")[0].split(b" ")[0].upper()
+    headers = _parse_headers(header_block)
+    header_length = len(header_block) + 4
+    total_length = header_length + int(headers.get(b"content-length") or 0)
     if total_length > len(data):
         return None, 0
 
     return WebRequest(method, headers, data[header_length:total_length]), total_length
+
+
+def _parse_headers(header_block: bytes) -> dict[bytes, bytes | None]:
+    headers: dict[bytes, bytes | None] = {}
+    for line in header_block.split(b"\r\n")[1:]:
+        pair = line.split(b": ")
+        headers[pair[0].lower()] = pair[1] if len(pair) > 1 else None
+    return headers
 
 
 def allow_origin(
@@ -195,24 +193,24 @@ def respond(
         jsonschema.validate(params, request_schema)
     except (ValueError, jsonschema.ValidationError) as e:
         if allowed:
-            if len(request.body) == 0:
-                body = json.dumps(
-                    {"apiVersion": f"AnkiConnect v.{settings.api_version}"}
-                ).encode("utf-8")
-            else:
-                reply = format_exception_reply(settings.api_version, e)
-                body = json.dumps(reply).encode("utf-8")
+            reply = (
+                {"apiVersion": f"AnkiConnect v.{settings.api_version}"}
+                if not request.body
+                else format_exception_reply(settings.api_version, e)
+            )
+            body = json.dumps(reply).encode("utf-8")
             return build_response(build_headers(cors_origin, body), body)
         params = {}  # the 403 below
 
-    if allowed or params.get("action", "") == "requestPermission":
-        if params.get("action", "") == "requestPermission":
-            params["params"] = params.get("params", {})
-            params["params"]["allowed"] = allowed
+    action = params.get("action", "")
+    if allowed or action == "requestPermission":
+        if action == "requestPermission":
+            request_params = params["params"] = params.get("params", {})
+            request_params["allowed"] = allowed
             origin = request.headers.get(b"origin")
-            params["params"]["origin"] = origin.decode() if origin else ""
+            request_params["origin"] = origin.decode() if origin else ""
             if not allowed:
-                cors_origin = params["params"]["origin"]
+                cors_origin = request_params["origin"]
         reply = handler(params)
         try:
             body = json.dumps(reply).encode("utf-8")
@@ -248,10 +246,6 @@ class ServerStatus:
     error: str = ""
 
 
-def _address_family(address: str) -> socket.AddressFamily:
-    return socket.AF_INET6 if ":" in address else socket.AF_INET
-
-
 def _is_address_in_use(error: OSError) -> bool:
     import errno
 
@@ -284,10 +278,6 @@ class WebServer:
         self._clients = threading.BoundedSemaphore(MAX_CLIENTS)
         self.status = ServerStatus(ServerState.OFF)
 
-    @property
-    def settings(self) -> WebSettings:
-        return self._settings
-
     def update_settings(self, settings: WebSettings) -> None:
         """New CORS origins take effect with the next request; a new
         address or port needs a restart (the caller's job)."""
@@ -304,18 +294,22 @@ class WebServer:
         except OSError:
             return 0
 
+    def _status_for(
+        self, state: ServerState, error: str = "", port: int | None = None
+    ) -> ServerStatus:
+        return ServerStatus(
+            state,
+            self._settings.bind_address,
+            self._settings.bind_port if port is None else port,
+            error,
+        )
+
     def start(self) -> None:
         if self._thread is not None:
             return
         self._stop.clear()
         if self._sock is None:
-            self._set_status(
-                ServerStatus(
-                    ServerState.STARTING,
-                    self._settings.bind_address,
-                    self._settings.bind_port,
-                )
-            )
+            self._set_status(self._status_for(ServerState.STARTING))
         self._thread = threading.Thread(
             target=self._run, name="AnkiConnect listener", daemon=True
         )
@@ -324,9 +318,7 @@ class WebServer:
     def listen_now(self) -> None:
         """Bind on the calling thread, raising on failure (tests), then serve."""
         self._sock = self._bind()
-        self._set_status(
-            ServerStatus(ServerState.LISTENING, self._settings.bind_address, self.port)
-        )
+        self._set_status(self._status_for(ServerState.LISTENING, port=self.port))
         self.start()
 
     def stop(self, timeout: float = 1.0) -> None:
@@ -353,7 +345,8 @@ class WebServer:
 
     def _bind(self) -> socket.socket:
         address, port = self._settings.bind_address, self._settings.bind_port
-        sock = socket.socket(_address_family(address), socket.SOCK_STREAM)
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
         try:
             if os.name == "nt":
                 # SO_REUSEADDR on Windows would let two programs share the
@@ -385,12 +378,7 @@ class WebServer:
                         else ServerState.ERROR
                     )
                     self._set_status(
-                        ServerStatus(
-                            state,
-                            self._settings.bind_address,
-                            self._settings.bind_port,
-                            error.strerror or str(error),
-                        )
+                        self._status_for(state, error.strerror or str(error))
                     )
                     self._stop.wait(RETRY_SECS)
                     continue
@@ -400,11 +388,7 @@ class WebServer:
                     break
                 self._sock = new_sock
                 self._set_status(
-                    ServerStatus(
-                        ServerState.LISTENING,
-                        self._settings.bind_address,
-                        self.port,
-                    )
+                    self._status_for(ServerState.LISTENING, port=self.port)
                 )
             sock = self._sock
             if sock is None:
@@ -480,9 +464,4 @@ class WebServer:
 def _content_length(header_block: bytes) -> int:
     """The content-length of a header block, read as parse_request reads it
     (the last such header wins)."""
-    length = b""
-    for line in header_block.split(b"\r\n")[1:]:
-        pair = line.split(b": ")
-        if pair[0].lower() == b"content-length":
-            length = pair[1] if len(pair) > 1 else b""
-    return int(length or 0)
+    return int(_parse_headers(header_block).get(b"content-length") or 0)
