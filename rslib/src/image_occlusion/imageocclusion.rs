@@ -16,30 +16,27 @@ use nom::sequence::separated_pair;
 use nom::Parser;
 
 pub fn parse_image_cloze(text: &str) -> Option<ImageOcclusionShape> {
-    if let Some((shape, _)) = text.split_once(':') {
-        let mut properties = vec![];
-        let mut remaining = &text[shape.len()..];
-        while let Ok((rem, (name, value))) = separated_pair::<_, _, _, (_, ErrorKind), _, _, _>(
-            preceded(tag(":"), is_not("=")),
-            tag("="),
-            escaped_transform(is_not("\\:"), '\\', one_of("\\:")),
-        )
-        .parse(remaining)
-        {
-            remaining = rem;
-            properties.push(ImageOcclusionProperty {
-                name: name.to_string(),
-                value,
-            })
-        }
-
-        return Some(ImageOcclusionShape {
-            shape: shape.to_string(),
-            properties,
-        });
+    let (shape, _) = text.split_once(':')?;
+    let mut properties = vec![];
+    let mut remaining = &text[shape.len()..];
+    while let Ok((rem, (name, value))) = separated_pair::<_, _, _, (_, ErrorKind), _, _, _>(
+        preceded(tag(":"), is_not("=")),
+        tag("="),
+        escaped_transform(is_not("\\:"), '\\', one_of("\\:")),
+    )
+    .parse(remaining)
+    {
+        remaining = rem;
+        properties.push(ImageOcclusionProperty {
+            name: name.to_string(),
+            value,
+        })
     }
 
-    None
+    Some(ImageOcclusionShape {
+        shape: shape.to_string(),
+        properties,
+    })
 }
 
 // convert text like
@@ -57,71 +54,40 @@ pub fn get_image_cloze_data(text: &str) -> String {
                 "rect" | "ellipse" | "polygon" | "text"
             )
         {
-            result.push_str(&format!("data-shape=\"{}\" ", occlusion.shape));
+            push_data_attr(&mut result, "shape", &occlusion.shape);
         }
         for property in occlusion.properties {
-            match property.name.as_str() {
-                "left" | "top" | "angle" | "fill" => {
-                    if !property.value.is_empty() {
-                        result.push_str(&format!("data-{}=\"{}\" ", property.name, property.value));
+            let name = property.name.as_str();
+            let value = property.value.as_str();
+            match name {
+                "left" | "top" | "angle" | "fill" if !value.is_empty() => {
+                    push_data_attr(&mut result, name, value);
+                }
+                "width" | "height" | "rx" | "ry" | "scale" if !is_empty_or_zero(value) => {
+                    push_data_attr(&mut result, name, value);
+                }
+                "points" if !value.is_empty() => {
+                    let mut point_str = String::new();
+                    for point_pair in value.split(' ') {
+                        let Some((x, y)) = point_pair.split_once(',') else {
+                            continue;
+                        };
+                        write!(&mut point_str, "{x},{y} ").unwrap();
+                    }
+                    // remove the trailing space
+                    point_str.pop();
+                    if !point_str.is_empty() {
+                        push_data_attr(&mut result, "points", &point_str);
                     }
                 }
-                "width" => {
-                    if !is_empty_or_zero(&property.value) {
-                        result.push_str(&format!("data-width=\"{}\" ", property.value));
-                    }
+                "oi" if !value.is_empty() => {
+                    push_data_attr(&mut result, "occludeInactive", value);
                 }
-                "height" => {
-                    if !is_empty_or_zero(&property.value) {
-                        result.push_str(&format!("data-height=\"{}\" ", property.value));
-                    }
+                "text" if !value.is_empty() => {
+                    push_data_attr(&mut result, "text", &encode_attribute(value));
                 }
-                "rx" => {
-                    if !is_empty_or_zero(&property.value) {
-                        result.push_str(&format!("data-rx=\"{}\" ", property.value));
-                    }
-                }
-                "ry" => {
-                    if !is_empty_or_zero(&property.value) {
-                        result.push_str(&format!("data-ry=\"{}\" ", property.value));
-                    }
-                }
-                "points" => {
-                    if !property.value.is_empty() {
-                        let mut point_str = String::new();
-                        for point_pair in property.value.split(' ') {
-                            let Some((x, y)) = point_pair.split_once(',') else {
-                                continue;
-                            };
-                            write!(&mut point_str, "{x},{y} ").unwrap();
-                        }
-                        // remove the trailing space
-                        point_str.pop();
-                        if !point_str.is_empty() {
-                            result.push_str(&format!("data-points=\"{point_str}\" "));
-                        }
-                    }
-                }
-                "oi" => {
-                    if !property.value.is_empty() {
-                        result.push_str(&format!("data-occludeInactive=\"{}\" ", property.value));
-                    }
-                }
-                "text" => {
-                    if !property.value.is_empty() {
-                        result.push_str(&format!(
-                            "data-text=\"{}\" ",
-                            encode_attribute(&property.value)
-                        ));
-                    }
-                }
-                "scale" => {
-                    if !is_empty_or_zero(&property.value) {
-                        result.push_str(&format!("data-scale=\"{}\" ", property.value));
-                    }
-                }
-                "fs" if !property.value.is_empty() => {
-                    result.push_str(&format!("data-font-size=\"{}\" ", property.value));
+                "fs" if !value.is_empty() => {
+                    push_data_attr(&mut result, "font-size", value);
                 }
                 _ => {}
             }
@@ -129,6 +95,10 @@ pub fn get_image_cloze_data(text: &str) -> String {
     }
 
     result
+}
+
+fn push_data_attr(result: &mut String, name: &str, value: &str) {
+    write!(result, "data-{name}=\"{value}\" ").unwrap();
 }
 
 fn is_empty_or_zero(text: &str) -> bool {
@@ -143,9 +113,7 @@ fn is_empty_or_zero(text: &str) -> bool {
 fn test_get_image_cloze_data() {
     assert_eq!(
         get_image_cloze_data("rect:left=10:top=20:width=30:height=10"),
-        format!(
-            r#"data-shape="rect" data-left="10" data-top="20" data-width="30" data-height="10" "#,
-        )
+        r#"data-shape="rect" data-left="10" data-top="20" data-width="30" data-height="10" "#,
     );
     assert_eq!(
         get_image_cloze_data("ellipse:left=15:top=20:width=10:height=20:rx=10:ry=5"),

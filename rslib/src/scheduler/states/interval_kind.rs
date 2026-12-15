@@ -11,12 +11,8 @@ impl IntervalKind {
     /// Convert seconds-based intervals that pass the day barrier into days.
     pub(crate) fn maybe_as_days(self, secs_until_rollover: u32) -> Self {
         match self {
-            IntervalKind::InSecs(secs) => {
-                if secs >= secs_until_rollover {
-                    IntervalKind::InDays(((secs - secs_until_rollover) / 86_400) + 1)
-                } else {
-                    IntervalKind::InSecs(secs)
-                }
+            IntervalKind::InSecs(secs) if secs >= secs_until_rollover => {
+                IntervalKind::InDays(((secs - secs_until_rollover) / 86_400) + 1)
             }
             other => other,
         }

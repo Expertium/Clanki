@@ -77,21 +77,11 @@ pub enum RevlogReviewKind {
 
 impl RevlogEntry {
     pub(crate) fn interval_secs(&self) -> u32 {
-        u32::try_from(if self.interval > 0 {
-            self.interval.saturating_mul(86_400)
-        } else {
-            self.interval.saturating_mul(-1)
-        })
-        .unwrap()
+        interval_to_secs(self.interval)
     }
 
     pub(crate) fn last_interval_secs(&self) -> u32 {
-        u32::try_from(if self.last_interval > 0 {
-            self.last_interval.saturating_mul(86_400)
-        } else {
-            self.last_interval.saturating_mul(-1)
-        })
-        .unwrap()
+        interval_to_secs(self.last_interval)
     }
 
     /// Returns true if this entry represents a reset operation.
@@ -168,4 +158,9 @@ impl Collection {
         self.add_revlog_entry_undoable(entry)?;
         Ok(())
     }
+}
+
+fn interval_to_secs(interval: i32) -> u32 {
+    let multiplier = if interval > 0 { 86_400 } else { 1 };
+    u32::try_from(interval.saturating_abs().saturating_mul(multiplier)).unwrap()
 }

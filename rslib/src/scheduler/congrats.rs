@@ -52,15 +52,9 @@ mod test {
         assert_eq!(
             info,
             anki_proto::scheduler::CongratsInfoResponse {
-                learn_remaining: 0,
-                review_remaining: false,
-                new_remaining: false,
-                have_sched_buried: false,
-                have_user_buried: false,
-                is_filtered_deck: false,
                 secs_until_next_learn: 86_400,
                 bridge_commands_supported: true,
-                deck_description: "".to_string()
+                ..Default::default()
             }
         )
     }

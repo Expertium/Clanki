@@ -154,14 +154,13 @@ impl Collection {
         recursion_level: usize,
     ) -> Result<Option<Deck>> {
         require!(recursion_level < 11, "deck nesting level too deep");
-        if let Some(parent_name) = immediate_parent_name(machine_name) {
-            if let Some(parent_did) = self.storage.get_deck_id(parent_name)? {
-                self.storage.get_deck(parent_did)
-            } else {
-                self.first_existing_parent(parent_name, recursion_level + 1)
-            }
+        let Some(parent_name) = immediate_parent_name(machine_name) else {
+            return Ok(None);
+        };
+        if let Some(parent_did) = self.storage.get_deck_id(parent_name)? {
+            self.storage.get_deck(parent_did)
         } else {
-            Ok(None)
+            self.first_existing_parent(parent_name, recursion_level + 1)
         }
     }
 }

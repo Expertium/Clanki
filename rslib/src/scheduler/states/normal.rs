@@ -62,8 +62,7 @@ impl NormalState {
 
     pub(crate) fn review_state(self) -> Option<ReviewState> {
         match self {
-            NormalState::New(_) => None,
-            NormalState::Learning(_) => None,
+            NormalState::New(_) | NormalState::Learning(_) => None,
             NormalState::Review(state) => Some(state),
             NormalState::Relearning(RelearnState { review, .. }) => Some(review),
         }

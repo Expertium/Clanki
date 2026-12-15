@@ -47,6 +47,31 @@ mod test {
     use crate::scheduler::states::FilteredState;
     use crate::timestamp::TimestampMillis;
 
+    fn answer(
+        col: &mut Collection,
+        card_id: CardId,
+        current_state: CardState,
+        new_state: CardState,
+        rating: Rating,
+        rwkv_s90: Option<f32>,
+    ) -> Result<()> {
+        col.answer_card(&mut CardAnswer {
+            card_id,
+            current_state,
+            new_state,
+            rating,
+            answered_at: TimestampMillis::now(),
+            milliseconds_taken: 0,
+            custom_data: None,
+            desired_retention_override: None,
+            rwkv_s90,
+            rwkv_retrievability: None,
+            rwkv_review_kind: None,
+            from_queue: true,
+        })?;
+        Ok(())
+    }
+
     #[test]
     fn preview() -> Result<()> {
         let mut col = Collection::new();
@@ -89,20 +114,14 @@ mod test {
 
         // use Again on the preview; RWKV-Curve's S90 does not reach the card
         // (spec sched.rwkv-curve-s90)
-        col.answer_card(&mut CardAnswer {
-            card_id: c.id,
-            current_state: next.current,
-            new_state: next.again,
-            rating: Rating::Again,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: Some(20.0),
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
-        })?;
+        answer(
+            &mut col,
+            c.id,
+            next.current,
+            next.again,
+            Rating::Again,
+            Some(20.0),
+        )?;
 
         c = col.storage.get_card(c.id)?.unwrap();
         assert_eq!(c.queue, CardQueue::PreviewRepeat);
@@ -110,40 +129,14 @@ mod test {
 
         // hard
         let next = col.get_scheduling_states(c.id)?;
-        col.answer_card(&mut CardAnswer {
-            card_id: c.id,
-            current_state: next.current,
-            new_state: next.hard,
-            rating: Rating::Hard,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
-        })?;
+        answer(&mut col, c.id, next.current, next.hard, Rating::Hard, None)?;
         c = col.storage.get_card(c.id)?.unwrap();
         assert_eq!(c.queue, CardQueue::PreviewRepeat);
 
         // and then it should return to its old state once good or easy selected,
         // with the default filtered config
         let next = col.get_scheduling_states(c.id)?;
-        col.answer_card(&mut CardAnswer {
-            card_id: c.id,
-            current_state: next.current,
-            new_state: next.good,
-            rating: Rating::Good,
-            answered_at: TimestampMillis::now(),
-            milliseconds_taken: 0,
-            custom_data: None,
-            desired_retention_override: None,
-            rwkv_s90: None,
-            rwkv_retrievability: None,
-            rwkv_review_kind: None,
-            from_queue: true,
-        })?;
+        answer(&mut col, c.id, next.current, next.good, Rating::Good, None)?;
         c = col.storage.get_card(c.id)?.unwrap();
         assert_eq!(c.queue, CardQueue::DayLearn);
         assert_eq!(c.due, 123);

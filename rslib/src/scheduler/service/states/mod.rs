@@ -10,14 +10,18 @@ mod relearning;
 mod rescheduling;
 mod review;
 
+use anki_proto::scheduler::scheduling_state::Kind;
+use anki_proto::scheduler::SchedulingState as ProtoState;
+use anki_proto::scheduler::SchedulingStates as ProtoStates;
+
 use crate::scheduler::states::CardState;
 use crate::scheduler::states::NewState;
 use crate::scheduler::states::NormalState;
 use crate::scheduler::states::SchedulingStates;
 
-impl From<SchedulingStates> for anki_proto::scheduler::SchedulingStates {
+impl From<SchedulingStates> for ProtoStates {
     fn from(choices: SchedulingStates) -> Self {
-        anki_proto::scheduler::SchedulingStates {
+        ProtoStates {
             current: Some(choices.current.into()),
             again: Some(choices.again.into()),
             hard: Some(choices.hard.into()),
@@ -27,8 +31,8 @@ impl From<SchedulingStates> for anki_proto::scheduler::SchedulingStates {
     }
 }
 
-impl From<anki_proto::scheduler::SchedulingStates> for SchedulingStates {
-    fn from(choices: anki_proto::scheduler::SchedulingStates) -> Self {
+impl From<ProtoStates> for SchedulingStates {
+    fn from(choices: ProtoStates) -> Self {
         SchedulingStates {
             current: choices.current.unwrap_or_default().into(),
             again: choices.again.unwrap_or_default().into(),
@@ -39,35 +43,24 @@ impl From<anki_proto::scheduler::SchedulingStates> for SchedulingStates {
     }
 }
 
-impl From<CardState> for anki_proto::scheduler::SchedulingState {
+impl From<CardState> for ProtoState {
     fn from(state: CardState) -> Self {
-        anki_proto::scheduler::SchedulingState {
+        ProtoState {
             kind: Some(match state {
-                CardState::Normal(state) => {
-                    anki_proto::scheduler::scheduling_state::Kind::Normal(state.into())
-                }
-                CardState::Filtered(state) => {
-                    anki_proto::scheduler::scheduling_state::Kind::Filtered(state.into())
-                }
+                CardState::Normal(state) => Kind::Normal(state.into()),
+                CardState::Filtered(state) => Kind::Filtered(state.into()),
             }),
             custom_data: None,
         }
     }
 }
 
-impl From<anki_proto::scheduler::SchedulingState> for CardState {
-    fn from(state: anki_proto::scheduler::SchedulingState) -> Self {
-        if let Some(value) = state.kind {
-            match value {
-                anki_proto::scheduler::scheduling_state::Kind::Normal(normal) => {
-                    CardState::Normal(normal.into())
-                }
-                anki_proto::scheduler::scheduling_state::Kind::Filtered(filtered) => {
-                    CardState::Filtered(filtered.into())
-                }
-            }
-        } else {
-            CardState::Normal(NormalState::New(NewState::default()))
+impl From<ProtoState> for CardState {
+    fn from(state: ProtoState) -> Self {
+        match state.kind {
+            Some(Kind::Normal(normal)) => CardState::Normal(normal.into()),
+            Some(Kind::Filtered(filtered)) => CardState::Filtered(filtered.into()),
+            None => CardState::Normal(NormalState::New(NewState::default())),
         }
     }
 }

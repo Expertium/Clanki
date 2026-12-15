@@ -34,16 +34,9 @@ impl PreviewState {
 }
 
 fn delay_or_return(seconds: u32) -> CardState {
-    if seconds == 0 {
-        PreviewState {
-            scheduled_secs: 0,
-            finished: true,
-        }
-    } else {
-        PreviewState {
-            scheduled_secs: seconds,
-            finished: false,
-        }
+    PreviewState {
+        scheduled_secs: seconds,
+        finished: seconds == 0,
     }
     .into()
 }

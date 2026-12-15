@@ -39,17 +39,9 @@ impl NoteField {
             name: name.into(),
             config: NoteFieldConfig {
                 id: Some(rand::random()),
-                sticky: false,
-                rtl: false,
-                plain_text: false,
                 font_name: "Arial".into(),
                 font_size: 20,
-                description: "".into(),
-                collapsed: false,
-                exclude_from_search: false,
-                tag: None,
-                prevent_deletion: false,
-                other: vec![],
+                ..Default::default()
             },
         }
     }

@@ -44,18 +44,8 @@ impl ReschedulingFilterState {
 /// in the filtered state. Providing a filtered state is an error.
 fn maybe_wrap(state: CardState) -> CardState {
     match state {
-        CardState::Normal(normal) => {
-            if matches!(normal, NormalState::Review(_)) {
-                normal.into()
-            } else {
-                ReschedulingFilterState {
-                    original_state: normal,
-                }
-                .into()
-            }
-        }
-        CardState::Filtered(_) => {
-            unreachable!()
-        }
+        CardState::Normal(normal @ NormalState::Review(_)) => normal.into(),
+        CardState::Normal(original_state) => ReschedulingFilterState { original_state }.into(),
+        CardState::Filtered(_) => unreachable!(),
     }
 }

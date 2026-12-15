@@ -46,9 +46,7 @@ impl Collection {
     ) -> Result<()> {
         self.state.deck_cache.clear();
         self.add_deck_grave_undoable(deck.id, usn)?;
-        self.storage.remove_deck(deck.id)?;
-        self.save_undo(UndoableDeckChange::Removed(Box::new(deck)));
-        Ok(())
+        self.remove_deck_undoable(deck)
     }
 }
 

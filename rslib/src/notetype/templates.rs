@@ -32,19 +32,11 @@ impl CardTemplate {
         ParsedTemplate::from_text(&self.config.a_format_browser).ok()
     }
     pub(crate) fn question_format_for_browser(&self) -> &str {
-        if !self.config.q_format_browser.is_empty() {
-            &self.config.q_format_browser
-        } else {
-            &self.config.q_format
-        }
+        browser_format(&self.config.q_format_browser, &self.config.q_format)
     }
 
     pub(crate) fn answer_format_for_browser(&self) -> &str {
-        if !self.config.a_format_browser.is_empty() {
-            &self.config.a_format_browser
-        } else {
-            &self.config.a_format
-        }
+        browser_format(&self.config.a_format_browser, &self.config.a_format)
     }
 
     pub(crate) fn target_deck_id(&self) -> Option<DeckId> {
@@ -96,12 +88,7 @@ impl CardTemplate {
                 id: Some(rand::random()),
                 q_format: qfmt.into(),
                 a_format: afmt.into(),
-                q_format_browser: "".into(),
-                a_format_browser: "".into(),
-                target_deck_id: 0,
-                browser_font_name: "".into(),
-                browser_font_size: 0,
-                other: vec![],
+                ..Default::default()
             },
         }
     }
@@ -109,13 +96,19 @@ impl CardTemplate {
     /// Return whether the name is valid. Remove quote characters if it leads to
     /// a valid name.
     pub(crate) fn fix_name(&mut self) -> Result<()> {
-        let bad_chars = |c| c == '"';
         require!(!self.name.is_empty(), "Empty template name");
-        let trimmed = self.name.replace(bad_chars, "");
+        let trimmed = self.name.replace('"', "");
         require!(!trimmed.is_empty(), "Template name contains only quotes");
         if self.name.len() != trimmed.len() {
             self.name = trimmed;
         }
         Ok(())
+    }
+}
+
+fn browser_format<'a>(specific: &'a str, fallback: &'a str) -> &'a str {
+    match specific {
+        "" => fallback,
+        _ => specific,
     }
 }
