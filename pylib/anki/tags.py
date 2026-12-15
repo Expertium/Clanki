@@ -22,7 +22,6 @@ from anki._legacy import DeprecatedNamesMixin, deprecated
 from anki.collection import OpChanges, OpChangesWithCount
 from anki.decks import DeckId
 from anki.notes import NoteId
-from anki.utils import ids2str
 
 # public exports
 TagTreeNode = tags_pb2.TagTreeNode
@@ -168,16 +167,14 @@ class TagManager(DeprecatedNamesMixin):
 
     @deprecated(info="no longer used by Anki, and will be removed in the future")
     def by_deck(self, did: DeckId, children: bool = False) -> list[str]:
-        basequery = "select n.tags from cards c, notes n WHERE c.nid = n.id"
-        if not children:
-            query = f"{basequery} AND c.did=?"
-            res = self.col.db.list(query, did)
-            return list(set(self.split(" ".join(res))))
         dids = [did]
-        for name, id in self.col.decks.children(did):
-            dids.append(id)
-        query = f"{basequery} AND c.did IN {ids2str(dids)}"
-        res = self.col.db.list(query)
+        if children:
+            dids.extend(id_ for _, id_ in self.col.decks.children(did))
+        res = self.col.db.list(
+            "select n.tags from cards c, notes n WHERE c.nid = n.id"
+            f" AND c.did IN ({','.join('?' * len(dids))})",
+            *dids,
+        )
         return list(set(self.split(" ".join(res))))
 
 

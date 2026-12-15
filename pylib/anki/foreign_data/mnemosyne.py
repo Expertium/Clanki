@@ -178,30 +178,26 @@ class MnemoFact:
         except IndexError:
             return FrontOnly
 
-        if fact_view.startswith("1.") or fact_view.startswith("1::"):
+        if fact_view.startswith(("1.", "1::")):
             return FrontOnly
-        elif fact_view.startswith("2.") or fact_view.startswith("2::"):
+        if fact_view.startswith(("2.", "2::")):
             return FrontBack
-        elif fact_view.startswith("3.") or fact_view.startswith("3::"):
+        if fact_view.startswith(("3.", "3::")):
             return Vocabulary
-        elif fact_view.startswith("5.1"):
+        if fact_view.startswith("5.1"):
             return Cloze
-
         raise Exception(f"Fact {self.id} has unknown fact view: {fact_view}")
 
     def anki_fields(self, fact_view: type[MnemoFactView]) -> list[str]:
         return [munge_field(self.fields.get(k, "")) for k in fact_view.field_keys]
 
     def anki_tags(self) -> list[str]:
-        tags: list[str] = []
-        for card in self.cards:
-            if not card.tags:
-                continue
-            tags.extend(
-                t.replace(" ", "_").replace("\u3000", "_")
-                for t in card.tags.split(", ")
-            )
-        return tags
+        return [
+            t.replace(" ", "_").replace("\u3000", "_")
+            for card in self.cards
+            if card.tags
+            for t in card.tags.split(", ")
+        ]
 
     def foreign_cards(self) -> list[ForeignCard]:
         # generate defaults for new cards

@@ -3,13 +3,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import overload
+
 import anki
 import anki.collection
-from anki import decks_pb2, scheduler_pb2
+from anki import config_pb2, decks_pb2, scheduler_pb2
 from anki._legacy import DeprecatedNamesMixin
-from anki.cards import Card
+from anki.cards import Card, CardId
 from anki.collection import OpChanges, OpChangesWithCount, OpChangesWithId
 from anki.config import Config
+from anki.consts import (
+    CARD_TYPE_NEW,
+    NEW_CARDS_RANDOM,
+    QUEUE_TYPE_DAY_LEARN_RELEARN,
+    QUEUE_TYPE_LRN,
+    QUEUE_TYPE_NEW,
+    QUEUE_TYPE_PREVIEW,
+)
+from anki.decks import DeckConfigDict, DeckId, DeckTreeNode
+from anki.notes import NoteId
+from anki.utils import ids2str, int_time
 
 SchedTimingToday = scheduler_pb2.SchedTimingTodayResponse
 CongratsInfo = scheduler_pb2.CongratsInfoResponse
@@ -26,23 +40,6 @@ AdvancePostponeRequest = scheduler_pb2.AdvancePostponeRequest
 AdvancePostponeCandidates = scheduler_pb2.AdvancePostponeCandidatesResponse
 AdvancePostponePreview = scheduler_pb2.AdvancePostponePreview
 AdvancePostponeResponse = scheduler_pb2.AdvancePostponeResponse
-
-from collections.abc import Sequence
-from typing import overload
-
-from anki import config_pb2
-from anki.cards import CardId
-from anki.consts import (
-    CARD_TYPE_NEW,
-    NEW_CARDS_RANDOM,
-    QUEUE_TYPE_DAY_LEARN_RELEARN,
-    QUEUE_TYPE_LRN,
-    QUEUE_TYPE_NEW,
-    QUEUE_TYPE_PREVIEW,
-)
-from anki.decks import DeckConfigDict, DeckId, DeckTreeNode
-from anki.notes import NoteId
-from anki.utils import ids2str, int_time
 
 
 class SchedulerBase(DeprecatedNamesMixin):
@@ -175,10 +172,7 @@ class SchedulerBase(DeprecatedNamesMixin):
     def bury_cards(
         self, ids: Sequence[CardId], manual: bool = True
     ) -> OpChangesWithCount:
-        if manual:
-            mode = BuryOrSuspend.BURY_USER
-        else:
-            mode = BuryOrSuspend.BURY_SCHED
+        mode = BuryOrSuspend.BURY_USER if manual else BuryOrSuspend.BURY_SCHED
         return self.col._backend.bury_or_suspend_cards(
             card_ids=ids, note_ids=[], mode=mode
         )
@@ -328,8 +322,7 @@ class SchedulerBase(DeprecatedNamesMixin):
 
     # for post-import
     def maybe_randomize_deck(self, did: DeckId | None = None) -> None:
-        if not did:
-            did = self.col.decks.selected()
+        did = did or self.col.decks.selected()
         conf = self.col.decks.config_dict_for_deck_id(did)
         # in order due?
         if conf["new"]["order"] == NEW_CARDS_RANDOM:
