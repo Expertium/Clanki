@@ -782,6 +782,7 @@ mod test {
     use crate::scheduler::fsrs::memory_state::fsrs_item_for_memory_state;
     use crate::tests::open_test_collection_with_learning_card;
     use crate::tests::open_test_collection_with_relearning_card;
+    use crate::tests::update_deck_configs_request_from_update;
     use crate::tests::DeckAdder;
     use crate::tests::NoteAdder;
     use crate::timestamp::TimestampSecs;
@@ -1053,25 +1054,10 @@ mod test {
         col.set_config_bool_inner(BoolKey::FsrsReschedule, true)?;
         col.set_config_bool_inner(BoolKey::ApplyAllParentLimits, true)?;
         col.set_config_string_inner(StringKey::CardStateCustomizer, "// custom")?;
-        let mut input = col.get_deck_configs_for_update(DeckId(1))?;
+        let output = col.get_deck_configs_for_update(DeckId(1))?;
         // the page reads the reschedule choice for its Easy Days warning
-        assert!(input.fsrs_reschedule);
-        let req = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: input
-                .all_config
-                .drain(..)
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            fsrs: true,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            review_fuzz_config: Default::default(),
-        };
+        assert!(output.fsrs_reschedule);
+        let req = update_deck_configs_request_from_update(output, DeckId(1), true);
         col.update_deck_configs(req)?;
         assert!(col.get_config_bool(BoolKey::FsrsReschedule));
         assert!(col.get_config_bool(BoolKey::ApplyAllParentLimits));
@@ -1137,22 +1123,7 @@ mod test {
 
         // if nothing changed, no changes should be made
         let output = col.get_deck_configs_for_update(DeckId(1))?;
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            fsrs: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, DeckId(1), false);
         assert!(!col.update_deck_configs(input.clone())?.changes.had_change());
 
         // modifying a value should update the config, but not the deck
@@ -1242,22 +1213,7 @@ mod test {
     fn fsrs7_params_are_preserved_on_update() -> Result<()> {
         let mut col = Collection::new();
         let output = col.get_deck_configs_for_update(DeckId(1))?;
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            fsrs: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, DeckId(1), false);
         let expected = vec![0.1, 0.2, 0.3];
         input.configs[0].inner.fsrs_params_7 = expected.clone();
         col.update_deck_configs(input)?;
@@ -1272,22 +1228,7 @@ mod test {
     fn fsrs6_shaped_fsrs7_params_run_the_fsrs7_defaults_on_update() -> Result<()> {
         let mut col = Collection::new();
         let output = col.get_deck_configs_for_update(DeckId(1))?;
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            fsrs: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, DeckId(1), false);
         // 21 values are FSRS-6 parameters, not FSRS-7 ones: the save keeps
         // them as stored, but the preset runs the FSRS-7 defaults.
         let fsrs6_shaped = vec![
@@ -1402,22 +1343,11 @@ mod test {
 
     fn save_request(col: &mut Collection) -> Result<UpdateDeckConfigsRequest> {
         let output = col.get_deck_configs_for_update(DeckId(1))?;
-        Ok(UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            fsrs: true,
-            review_fuzz_config: Default::default(),
-        })
+        Ok(update_deck_configs_request_from_update(
+            output,
+            DeckId(1),
+            true,
+        ))
     }
 
     // Pins spec/deck-options.md#deck-options.fsrs-optimize-skips-bad-presets
@@ -1645,22 +1575,7 @@ mod test {
     fn valid_34_param_fsrs7_is_preferred_on_update() -> Result<()> {
         let mut col = Collection::new();
         let output = col.get_deck_configs_for_update(DeckId(1))?;
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            fsrs: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, DeckId(1), false);
         let expected: Vec<f32> = (0..34).map(|i| 0.1 + i as f32 * 0.01).collect();
         input.configs[0].inner.fsrs_params_6 = vec![1.0; 21];
         input.configs[0].inner.fsrs_params_7 = expected.clone();
@@ -1678,22 +1593,7 @@ mod test {
         let output = col.get_deck_configs_for_update(DeckId(1))?;
         assert!(output.fsrs_short_term_with_steps_enabled);
 
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            fsrs: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, DeckId(1), false);
         col.update_deck_configs(input.clone())?;
         // the same-day flag is always on, whatever a save writes
         // (spec sched.same-day-steps-always-on)
@@ -1777,22 +1677,7 @@ mod test {
             .adding_secs(-24 * 60 * 60)
             .date_string();
         let output = col.get_deck_configs_for_update(DeckId(1)).unwrap();
-        let base_input = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            fsrs: false,
-            review_fuzz_config: Default::default(),
-        };
+        let base_input = update_deck_configs_request_from_update(output, DeckId(1), false);
 
         // future date should be clamped to today
         let mut future_input = base_input.clone();

@@ -140,16 +140,14 @@ impl GraphsContext {
 mod tests {
     use std::collections::HashMap;
 
-    use anki_proto::deck_config::deck_configs_for_update::current_deck::Limits;
-    use anki_proto::deck_config::UpdateDeckConfigsMode;
     use fsrs::MemoryState;
     use fsrs::FSRS;
 
     use crate::card::FsrsMemoryState;
     use crate::deckconfig::FsrsVersion;
-    use crate::deckconfig::UpdateDeckConfigsRequest;
     use crate::prelude::*;
     use crate::search::SortMode;
+    use crate::tests::update_deck_configs_request_from_update;
 
     fn fsrs7_params_for_retrievability_test() -> Vec<f32> {
         vec![
@@ -162,22 +160,7 @@ mod tests {
 
     fn set_selected_fsrs7_params(col: &mut Collection, params: Vec<f32>) -> Result<()> {
         let output = col.get_deck_configs_for_update(DeckId(1))?;
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            fsrs: true,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, DeckId(1), true);
         input.configs[0].inner.fsrs_version = FsrsVersion::Seven as i32;
         input.configs[0].inner.fsrs_params_7 = params;
         col.update_deck_configs(input)?;

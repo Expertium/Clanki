@@ -561,14 +561,11 @@ impl Collection {
 
 #[cfg(test)]
 mod test {
-    use anki_proto::deck_config::deck_configs_for_update::current_deck::Limits;
-    use anki_proto::deck_config::UpdateDeckConfigsMode;
-
     use super::AlgorithmChangeSource::Open;
     use super::SchedulingAlgorithm::*;
     use super::*;
     use crate::card::FsrsMemoryState;
-    use crate::deckconfig::UpdateDeckConfigsRequest;
+    use crate::tests::update_deck_configs_request;
     use crate::tests::DeckAdder;
     use crate::tests::NoteAdder;
 
@@ -767,18 +764,9 @@ mod test {
         col.change_scheduling_algorithm(RwkvCurve)?;
         let mut config = col.get_deck_config(DeckConfigId(1), false)?.unwrap();
         Fsrs7.apply_to(&mut config.inner);
-        col.update_deck_configs(UpdateDeckConfigsRequest {
-            target_deck_id: DeckId(1),
-            configs: vec![config],
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            fsrs: false,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            review_fuzz_config: col.stored_review_fuzz_config(),
-        })?;
+        let mut input = update_deck_configs_request(DeckId(1), vec![config], false);
+        input.review_fuzz_config = col.stored_review_fuzz_config();
+        col.update_deck_configs(input)?;
         assert_eq!(preset_algorithms(&col), vec![RwkvCurve]);
         assert!(col.get_config_bool(BoolKey::Fsrs));
         Ok(())
