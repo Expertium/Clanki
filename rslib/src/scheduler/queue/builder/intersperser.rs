@@ -35,22 +35,6 @@ where
         }
     }
 
-    fn one_idx(&self) -> Option<usize> {
-        if self.one_idx == self.one_len {
-            None
-        } else {
-            Some(self.one_idx)
-        }
-    }
-
-    fn two_idx(&self) -> Option<usize> {
-        if self.two_idx == self.two_len {
-            None
-        } else {
-            Some(self.two_idx)
-        }
-    }
-
     fn next_one(&mut self) -> Option<I::Item> {
         self.one_idx += 1;
         self.one.next()
@@ -70,18 +54,20 @@ where
     type Item = I::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match (self.one_idx(), self.two_idx()) {
-            (Some(idx1), Some(idx2)) => {
-                let relative_idx2 = (idx2 + 1) as f32 * self.ratio;
-                if relative_idx2 < (idx1 + 1) as f32 {
-                    self.next_two()
-                } else {
-                    self.next_one()
-                }
+        if self.one_idx == self.one_len {
+            if self.two_idx == self.two_len {
+                return None;
             }
-            (Some(_), None) => self.next_one(),
-            (None, Some(_)) => self.next_two(),
-            (None, None) => None,
+            return self.next_two();
+        }
+        if self.two_idx == self.two_len {
+            return self.next_one();
+        }
+        let relative_idx2 = (self.two_idx + 1) as f32 * self.ratio;
+        if relative_idx2 < (self.one_idx + 1) as f32 {
+            self.next_two()
+        } else {
+            self.next_one()
         }
     }
 
