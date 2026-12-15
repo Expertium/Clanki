@@ -197,8 +197,7 @@ impl Backend {
                 .map_err(BackendError::new_err)
         });
         let out_bytes = out_res?;
-        let out_obj = PyBytes::new(py, &out_bytes);
-        Ok(out_obj)
+        Ok(PyBytes::new(py, &out_bytes))
     }
 }
 
@@ -357,10 +356,7 @@ impl RwkvInference {
     /// The last element of each output is the current interval unrounded,
     /// in days (spec sched.rwkv-curve-reschedule).
     fn predict_many(&mut self, requests: &Bound<'_, PyAny>) -> PyResult<Vec<RwkvPredictionTuple>> {
-        let mut parsed_requests = Vec::new();
-        for request in requests.try_iter()? {
-            parsed_requests.push(parse_rwkv_prediction_request(&request?)?);
-        }
+        let parsed_requests = parse_each(requests, parse_rwkv_prediction_request)?;
 
         self.inner
             .predict_many(parsed_requests)
@@ -385,10 +381,7 @@ impl RwkvInference {
     }
 
     fn predict_retrievability_many(&mut self, requests: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
-        let mut parsed_requests = Vec::new();
-        for request in requests.try_iter()? {
-            parsed_requests.push(parse_rwkv_prediction_request(&request?)?);
-        }
+        let parsed_requests = parse_each(requests, parse_rwkv_prediction_request)?;
 
         self.inner
             .predict_retrievability_many(parsed_requests)
@@ -400,10 +393,7 @@ impl RwkvInference {
         py: Python<'_>,
         inputs: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<f32>> {
-        let mut parsed_inputs = Vec::new();
-        for input in inputs.try_iter()? {
-            parsed_inputs.push(parse_rwkv_review_input(&input?)?);
-        }
+        let parsed_inputs = parse_each(inputs, parse_rwkv_review_input)?;
 
         py.detach(|| {
             self.inner
@@ -424,10 +414,7 @@ impl RwkvInference {
         py: Python<'_>,
         inputs: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<(f32, u32, f32, f32)>> {
-        let mut parsed_inputs = Vec::new();
-        for input in inputs.try_iter()? {
-            parsed_inputs.push(parse_rwkv_review_input(&input?)?);
-        }
+        let parsed_inputs = parse_each(inputs, parse_rwkv_review_input)?;
 
         py.detach(|| {
             self.inner
@@ -458,10 +445,7 @@ impl RwkvInference {
         py: Python<'_>,
         inputs: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Option<f32>>> {
-        let mut parsed_inputs = Vec::new();
-        for input in inputs.try_iter()? {
-            parsed_inputs.push(parse_rwkv_review_input(&input?)?);
-        }
+        let parsed_inputs = parse_each(inputs, parse_rwkv_review_input)?;
 
         py.detach(|| {
             self.inner
@@ -476,19 +460,7 @@ impl RwkvInference {
         inputs: &Bound<'_, PyBytes>,
     ) -> PyResult<Py<PyBytes>> {
         let parsed_inputs = parse_packed_rwkv_review_inputs(inputs.as_bytes())?;
-        let outputs = py
-            .detach(|| {
-                background_rwkv_pool().install(|| {
-                    self.inner
-                        .predict_retrievability_many_from_warm_up(parsed_inputs)
-                })
-            })
-            .map_err(|err| PyException::new_err(err.to_string()))?;
-        let mut packed = Vec::with_capacity(outputs.len() * std::mem::size_of::<f32>());
-        for output in outputs {
-            packed.extend_from_slice(&output.to_le_bytes());
-        }
-        Ok(PyBytes::new(py, &packed).unbind())
+        self.predict_retrievability_many_from_warm_up_packed_bytes(py, parsed_inputs)
     }
 
     /// One Memorised day, from base rows the caller packs once per rating
@@ -501,19 +473,7 @@ impl RwkvInference {
         day: i64,
     ) -> PyResult<Py<PyBytes>> {
         let parsed_inputs = parse_packed_rwkv_memorised_day_inputs(inputs.as_bytes(), day)?;
-        let outputs = py
-            .detach(|| {
-                background_rwkv_pool().install(|| {
-                    self.inner
-                        .predict_retrievability_many_from_warm_up(parsed_inputs)
-                })
-            })
-            .map_err(|err| PyException::new_err(err.to_string()))?;
-        let mut packed = Vec::with_capacity(outputs.len() * std::mem::size_of::<f32>());
-        for output in outputs {
-            packed.extend_from_slice(&output.to_le_bytes());
-        }
-        Ok(PyBytes::new(py, &packed).unbind())
+        self.predict_retrievability_many_from_warm_up_packed_bytes(py, parsed_inputs)
     }
 
     /// Total Knowledge under RWKV-Curve (spec ui.stats-total-knowledge):
@@ -564,10 +524,7 @@ impl RwkvInference {
         snapshot: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<f32>> {
         let answer = parse_rwkv_review_input(answer)?;
-        let mut parsed_query_inputs = Vec::new();
-        for query_input in query_inputs.try_iter()? {
-            parsed_query_inputs.push(parse_rwkv_review_input(&query_input?)?);
-        }
+        let parsed_query_inputs = parse_each(query_inputs, parse_rwkv_review_input)?;
         let snapshot = parse_rwkv_workload_snapshot(snapshot)?;
 
         self.inner
@@ -581,14 +538,8 @@ impl RwkvInference {
         query_inputs: &Bound<'_, PyAny>,
         snapshot: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Vec<f32>>> {
-        let mut parsed_answers = Vec::new();
-        for answer in answers.try_iter()? {
-            parsed_answers.push(parse_rwkv_review_input(&answer?)?);
-        }
-        let mut parsed_query_inputs = Vec::new();
-        for query_input in query_inputs.try_iter()? {
-            parsed_query_inputs.push(parse_rwkv_review_input(&query_input?)?);
-        }
+        let parsed_answers = parse_each(answers, parse_rwkv_review_input)?;
+        let parsed_query_inputs = parse_each(query_inputs, parse_rwkv_review_input)?;
         let snapshot = parse_rwkv_workload_snapshot(snapshot)?;
 
         self.inner
@@ -606,14 +557,8 @@ impl RwkvInference {
         answers: &Bound<'_, PyAny>,
         query_inputs: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Vec<f32>>> {
-        let mut parsed_answers = Vec::new();
-        for answer in answers.try_iter()? {
-            parsed_answers.push(parse_rwkv_review_input(&answer?)?);
-        }
-        let mut parsed_query_inputs = Vec::new();
-        for query_input in query_inputs.try_iter()? {
-            parsed_query_inputs.push(parse_rwkv_review_input(&query_input?)?);
-        }
+        let parsed_answers = parse_each(answers, parse_rwkv_review_input)?;
+        let parsed_query_inputs = parse_each(query_inputs, parse_rwkv_review_input)?;
 
         py.detach(|| {
             self.inner
@@ -633,19 +578,8 @@ impl RwkvInference {
         reviews: &Bound<'_, PyAny>,
         record_predictions: bool,
     ) -> PyResult<Vec<(usize, f32, Option<f32>)>> {
-        let mut parsed_reviews = Vec::new();
-        for review in reviews.try_iter()? {
-            parsed_reviews.push(parse_rwkv_review_input(&review?)?);
-        }
-
-        py.detach(|| {
-            background_rwkv_pool().install(|| {
-                self.inner
-                    .warm_up_reviews(parsed_reviews, record_predictions)
-            })
-        })
-        .map(warm_up_predictions_as_tuples)
-        .map_err(|err| PyException::new_err(err.to_string()))
+        let parsed_reviews = parse_each(reviews, parse_rwkv_review_input)?;
+        self.warm_up_predictions(py, parsed_reviews, record_predictions)
     }
 
     fn warm_up_reviews_packed(
@@ -655,14 +589,7 @@ impl RwkvInference {
         record_predictions: bool,
     ) -> PyResult<Vec<(usize, f32, Option<f32>)>> {
         let parsed_reviews = parse_packed_rwkv_review_inputs(reviews.as_bytes())?;
-        py.detach(|| {
-            background_rwkv_pool().install(|| {
-                self.inner
-                    .warm_up_reviews(parsed_reviews, record_predictions)
-            })
-        })
-        .map(warm_up_predictions_as_tuples)
-        .map_err(|err| PyException::new_err(err.to_string()))
+        self.warm_up_predictions(py, parsed_reviews, record_predictions)
     }
 
     fn warm_up_snapshot(&mut self, py: Python<'_>) -> PyResult<RwkvWarmUpSnapshot> {
@@ -828,10 +755,7 @@ impl RwkvInference {
         bucket_probabilities: &Bound<'_, PyAny>,
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<RwkvWorkloadOutput> {
-        let mut parsed_inputs = Vec::new();
-        for input in inputs.try_iter()? {
-            parsed_inputs.push(parse_rwkv_workload_simulation_input(&input?)?);
-        }
+        let parsed_inputs = parse_each(inputs, parse_rwkv_workload_simulation_input)?;
         let config = rwkv::RwkvWorkloadSimulationConfig {
             min_dr,
             max_dr,
@@ -1002,6 +926,56 @@ impl RwkvInference {
     }
 }
 
+impl RwkvInference {
+    fn predict_retrievability_many_from_warm_up_packed_bytes(
+        &mut self,
+        py: Python<'_>,
+        parsed_inputs: Vec<rwkv::ReviewInput>,
+    ) -> PyResult<Py<PyBytes>> {
+        let outputs = py
+            .detach(|| {
+                background_rwkv_pool().install(|| {
+                    self.inner
+                        .predict_retrievability_many_from_warm_up(parsed_inputs)
+                })
+            })
+            .map_err(|err| PyException::new_err(err.to_string()))?;
+        let mut packed = Vec::with_capacity(outputs.len() * std::mem::size_of::<f32>());
+        for output in outputs {
+            packed.extend_from_slice(&output.to_le_bytes());
+        }
+        Ok(PyBytes::new(py, &packed).unbind())
+    }
+
+    fn warm_up_predictions(
+        &mut self,
+        py: Python<'_>,
+        parsed_reviews: Vec<rwkv::ReviewInput>,
+        record_predictions: bool,
+    ) -> PyResult<Vec<(usize, f32, Option<f32>)>> {
+        py.detach(|| {
+            background_rwkv_pool().install(|| {
+                self.inner
+                    .warm_up_reviews(parsed_reviews, record_predictions)
+            })
+        })
+        .map(warm_up_predictions_as_tuples)
+        .map_err(|err| PyException::new_err(err.to_string()))
+    }
+}
+
+fn parse_each<'py, T>(
+    values: &Bound<'py, PyAny>,
+    parse: impl Fn(&Bound<'py, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    let mut parsed = Vec::new();
+    for value in values.try_iter()? {
+        let value = value?;
+        parsed.push(parse(&value)?);
+    }
+    Ok(parsed)
+}
+
 fn parse_rwkv_prediction_request(
     request: &Bound<'_, PyAny>,
 ) -> PyResult<rwkv::ReviewPredictionRequest> {
@@ -1013,26 +987,7 @@ fn parse_rwkv_prediction_request(
     }
 
     Ok(rwkv::ReviewPredictionRequest {
-        input: rwkv::ReviewInput {
-            card_id: tuple.get_item(0)?.extract()?,
-            note_id: tuple.get_item(1)?.extract()?,
-            deck_id: tuple.get_item(2)?.extract()?,
-            preset_id: tuple.get_item(3)?.extract()?,
-            is_query: tuple.get_item(4)?.extract()?,
-            ease: tuple.get_item(5)?.extract()?,
-            duration_millis: tuple.get_item(6)?.extract()?,
-            card_type: tuple.get_item(7)?.extract()?,
-            day_offset: tuple.get_item(8)?.extract()?,
-            current_elapsed_days: tuple.get_item(9)?.extract()?,
-            current_elapsed_seconds: tuple.get_item(10)?.extract()?,
-            target_retentions: [
-                tuple.get_item(11)?.extract()?,
-                tuple.get_item(12)?.extract()?,
-                tuple.get_item(13)?.extract()?,
-                tuple.get_item(14)?.extract()?,
-            ],
-            enforce_grade_order: tuple.get_item(15)?.extract()?,
-        },
+        input: parse_rwkv_review_input_tuple(tuple)?,
         state: rwkv::ReviewStateOwned {
             card: optional_bytes(&tuple.get_item(16)?)?,
             note: optional_bytes(&tuple.get_item(17)?)?,
@@ -1202,21 +1157,21 @@ fn read_packed_rwkv_review_input(
 
     Ok(rwkv::ReviewInput {
         card_id,
-        note_id: optional_i64(presence, 0, note_id),
-        deck_id: optional_i64(presence, 1, deck_id),
-        preset_id: optional_i64(presence, 2, preset_id),
+        note_id: optional(presence, 0, note_id),
+        deck_id: optional(presence, 1, deck_id),
+        preset_id: optional(presence, 2, preset_id),
         is_query,
-        ease: optional_u8(presence, 3, ease),
-        duration_millis: optional_i64(presence, 4, duration_millis),
-        card_type: optional_i64(presence, 5, card_type),
-        day_offset: optional_i64(presence, 6, day_offset),
-        current_elapsed_days: optional_i64(presence, 7, current_elapsed_days),
-        current_elapsed_seconds: optional_i64(presence, 8, current_elapsed_seconds),
+        ease: optional(presence, 3, ease),
+        duration_millis: optional(presence, 4, duration_millis),
+        card_type: optional(presence, 5, card_type),
+        day_offset: optional(presence, 6, day_offset),
+        current_elapsed_days: optional(presence, 7, current_elapsed_days),
+        current_elapsed_seconds: optional(presence, 8, current_elapsed_seconds),
         target_retentions: [
-            optional_f32(presence, 9, target_retention_again),
-            optional_f32(presence, 10, target_retention_hard),
-            optional_f32(presence, 11, target_retention_good),
-            optional_f32(presence, 12, target_retention_easy),
+            optional(presence, 9, target_retention_again),
+            optional(presence, 10, target_retention_hard),
+            optional(presence, 11, target_retention_good),
+            optional(presence, 12, target_retention_easy),
         ],
         enforce_grade_order,
     })
@@ -1273,15 +1228,7 @@ fn parse_packed_prediction_request_states(
     Ok(states)
 }
 
-fn optional_i64(presence: u32, bit: u32, value: i64) -> Option<i64> {
-    ((presence & (1_u32 << bit)) != 0).then_some(value)
-}
-
-fn optional_u8(presence: u32, bit: u32, value: u8) -> Option<u8> {
-    ((presence & (1_u32 << bit)) != 0).then_some(value)
-}
-
-fn optional_f32(presence: u32, bit: u32, value: f32) -> Option<f32> {
+fn optional<T>(presence: u32, bit: u32, value: T) -> Option<T> {
     ((presence & (1_u32 << bit)) != 0).then_some(value)
 }
 
@@ -1478,17 +1425,14 @@ fn parse_rwkv_workload_bucket_probabilities(
     Ok(probabilities)
 }
 
-fn unrounded_interval_tuple(intervals: [Option<f32>; 4]) -> RwkvUnroundedIntervalTuple {
-    (intervals[0], intervals[1], intervals[2], intervals[3])
+fn unrounded_interval_tuple(
+    [again, hard, good, easy]: [Option<f32>; 4],
+) -> RwkvUnroundedIntervalTuple {
+    (again, hard, good, easy)
 }
 
-fn probability_tuple(probabilities: [f32; 4]) -> RwkvProbabilityTuple {
-    (
-        probabilities[0],
-        probabilities[1],
-        probabilities[2],
-        probabilities[3],
-    )
+fn probability_tuple([again, hard, good, easy]: [f32; 4]) -> RwkvProbabilityTuple {
+    (again, hard, good, easy)
 }
 
 fn py_state_map(py: Python<'_>, states: Vec<(i64, Vec<u8>)>) -> RwkvSerializedStateMap {

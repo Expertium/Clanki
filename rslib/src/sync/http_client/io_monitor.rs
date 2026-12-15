@@ -165,9 +165,9 @@ fn map_redirect_to_error(resp: &Response) -> HttpResult<()> {
             .headers()
             .get(LOCATION)
             .or_bad_request("missing location header")?;
-        let location = String::from_utf8(location.as_bytes().to_vec())
-            .or_bad_request("location was not in utf8")?;
-        None.or_permanent_redirect(location)?;
+        let location =
+            std::str::from_utf8(location.as_bytes()).or_bad_request("location was not in utf8")?;
+        None.or_permanent_redirect(location.to_owned())?;
     }
     Ok(())
 }
@@ -180,8 +180,6 @@ pub struct IoMonitorInner {
     pub bytes_received: u32,
     pub total_bytes_to_receive: u32,
 }
-
-impl IoMonitor {}
 
 #[cfg(test)]
 mod test {

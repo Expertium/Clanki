@@ -99,25 +99,20 @@ impl SimpleServerInner {
             match std::env::var(&envvar) {
                 Ok(val) => {
                     let hkey = derive_hkey(&val);
-                    let (name, pwhash) = {
-                        let (name, password) = val.split_once(':').with_whatever_context(|| {
-                            format!("{envvar} should be in 'username:password' format.")
-                        })?;
-                        if std::env::var("PASSWORDS_HASHED").is_ok() {
-                            (name, password.to_string())
-                        } else {
-                            (
-                                name,
-                                // Plain text passwords provided; hash them with a fixed salt.
-                                Pbkdf2
-                                    .hash_password(
-                                        password.as_bytes(),
-                                        &SaltString::from_b64("tonuvYGpksNFQBlEmm3lxg").unwrap(),
-                                    )
-                                    .expect("couldn't hash password")
-                                    .to_string(),
+                    let (name, password) = val.split_once(':').with_whatever_context(|| {
+                        format!("{envvar} should be in 'username:password' format.")
+                    })?;
+                    let pwhash = if std::env::var("PASSWORDS_HASHED").is_ok() {
+                        password.to_string()
+                    } else {
+                        // Plain text passwords provided; hash them with a fixed salt.
+                        Pbkdf2
+                            .hash_password(
+                                password.as_bytes(),
+                                &SaltString::from_b64("tonuvYGpksNFQBlEmm3lxg").unwrap(),
                             )
-                        }
+                            .expect("couldn't hash password")
+                            .to_string()
                     };
                     let folder = base_folder.join(name);
                     create_dir_all(&folder).whatever_context("creating SYNC_BASE")?;
@@ -195,28 +190,19 @@ impl SimpleServer {
             result
         };
 
-        match user {
-            Ok((key, user)) => {
-                // Verify password
-                let pwhash =
-                    &PasswordHash::new(&user.password_hash).expect("couldn't parse password hash");
-                if Pbkdf2
-                    .verify_password(request.password.as_bytes(), pwhash)
-                    .is_ok()
-                {
-                    SyncResponse::try_from_obj(HostKeyResponse { key })
-                } else {
-                    None.or_forbidden("invalid user/pass in get_host_key")
-                }
-            }
-            Err(user) => {
-                // Verify random password, in order to ensure constant-timedness,
-                // then return an error
-                let pwhash =
-                    &PasswordHash::new(&user.password_hash).expect("couldn't parse password hash");
-                let _ = Pbkdf2.verify_password(request.password.as_bytes(), pwhash);
-                None.or_forbidden("invalid user/pass in get_host_key")
-            }
+        let (key, user) = match user {
+            Ok((key, user)) => (Some(key), user),
+            Err(user) => (None, user),
+        };
+        // Verify the password, or a random user's password when the name did
+        // not match, in order to ensure constant-timedness.
+        let pwhash = &PasswordHash::new(&user.password_hash).expect("couldn't parse password hash");
+        let password_ok = Pbkdf2
+            .verify_password(request.password.as_bytes(), pwhash)
+            .is_ok();
+        match (key, password_ok) {
+            (Some(key), true) => SyncResponse::try_from_obj(HostKeyResponse { key }),
+            _ => None.or_forbidden("invalid user/pass in get_host_key"),
         }
     }
     pub fn is_running() -> bool {

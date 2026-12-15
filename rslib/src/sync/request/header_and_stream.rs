@@ -53,16 +53,33 @@ impl<T> SyncRequest<T> {
     }
 }
 
+fn stream_reader<S: Stream<Item = Result<Bytes, E>> + Unpin, E: Display>(
+    data: S,
+) -> impl tokio::io::AsyncBufRead + Unpin {
+    tokio_util::io::StreamReader::new(
+        data.map_err(|e| std::io::Error::new(ErrorKind::ConnectionAborted, format!("{e}"))),
+    )
+}
+
+fn http_body_stream<R: tokio::io::AsyncRead + Unpin>(
+    stream: R,
+    code: StatusCode,
+    context: &'static str,
+) -> impl Stream<Item = HttpResult<Bytes>> + Unpin {
+    ReaderStream::new(stream).map_err(move |err| HttpError {
+        code,
+        context: context.into(),
+        source: Some(Box::new(err) as _),
+    })
+}
+
 /// Enforces max payload size
 pub async fn decode_zstd_body_for_server<S, E>(data: S) -> HttpResult<Vec<u8>>
 where
     S: Stream<Item = Result<Bytes, E>> + Unpin,
     E: Display,
 {
-    let reader = tokio_util::io::StreamReader::new(
-        data.map_err(|e| std::io::Error::new(ErrorKind::ConnectionAborted, format!("{e}"))),
-    );
-    let reader = async_compression::tokio::bufread::ZstdDecoder::new(reader);
+    let reader = async_compression::tokio::bufread::ZstdDecoder::new(stream_reader(data));
     let mut buf: Vec<u8> = vec![];
     reader
         .take(*MAXIMUM_SYNC_PAYLOAD_BYTES_UNCOMPRESSED)
@@ -78,24 +95,13 @@ where
     S: Stream<Item = Result<Bytes, E>> + Unpin,
     E: Display,
 {
-    let reader = tokio_util::io::StreamReader::new(
-        data.map_err(|e| std::io::Error::new(ErrorKind::ConnectionAborted, format!("{e}"))),
-    );
-    let reader = async_compression::tokio::bufread::ZstdDecoder::new(reader);
-    ReaderStream::new(reader).map_err(|err| HttpError {
-        code: StatusCode::BAD_REQUEST,
-        context: "decode zstd body".into(),
-        source: Some(Box::new(err) as _),
-    })
+    let reader = async_compression::tokio::bufread::ZstdDecoder::new(stream_reader(data));
+    http_body_stream(reader, StatusCode::BAD_REQUEST, "decode zstd body")
 }
 
 pub fn encode_zstd_body(data: Vec<u8>) -> impl Stream<Item = HttpResult<Bytes>> + Unpin {
     let enc = async_compression::tokio::bufread::ZstdEncoder::new(Cursor::new(data));
-    ReaderStream::new(enc).map_err(|err| HttpError {
-        code: StatusCode::INTERNAL_SERVER_ERROR,
-        context: "encode zstd body".into(),
-        source: Some(Box::new(err) as _),
-    })
+    http_body_stream(enc, StatusCode::INTERNAL_SERVER_ERROR, "encode zstd body")
 }
 
 pub fn encode_zstd_body_stream<S, E>(data: S) -> impl Stream<Item = HttpResult<Bytes>>
@@ -103,15 +109,8 @@ where
     S: Stream<Item = Result<Bytes, E>> + Unpin,
     E: Display,
 {
-    let reader = tokio_util::io::StreamReader::new(
-        data.map_err(|e| std::io::Error::new(ErrorKind::ConnectionAborted, format!("{e}"))),
-    );
-    let reader = async_compression::tokio::bufread::ZstdEncoder::new(reader);
-    ReaderStream::new(reader).map_err(|err| HttpError {
-        code: StatusCode::BAD_REQUEST,
-        context: "encode zstd body".into(),
-        source: Some(Box::new(err) as _),
-    })
+    let reader = async_compression::tokio::bufread::ZstdEncoder::new(stream_reader(data));
+    http_body_stream(reader, StatusCode::BAD_REQUEST, "encode zstd body")
 }
 
 #[derive(Serialize, Deserialize)]
