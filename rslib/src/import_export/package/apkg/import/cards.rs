@@ -34,8 +34,8 @@ struct CardContext<'a> {
     imported_cards: HashMap<CardId, CardId>,
 }
 
-impl<'c> CardContext<'c> {
-    fn new<'a: 'c>(
+impl<'a> CardContext<'a> {
+    fn new(
         usn: Usn,
         days_elapsed: u32,
         target_col: &'a mut Collection,
@@ -45,7 +45,7 @@ impl<'c> CardContext<'c> {
         imported_decks: &'a HashMap<DeckId, DeckId>,
     ) -> Result<Self> {
         let existing_cards = target_col.storage.all_cards_as_nid_and_ord()?;
-        let collection_delta = target_col.collection_delta(days_elapsed)?;
+        let collection_delta = days_elapsed as i32 - target_col.timing_today()?.days_elapsed as i32;
         let scheduler_version = target_col.scheduler_info()?.version;
         let existing_card_ids = target_col.storage.get_all_card_ids()?;
         Ok(Self {
@@ -61,13 +61,6 @@ impl<'c> CardContext<'c> {
             existing_card_ids,
             imported_cards: HashMap::new(),
         })
-    }
-}
-
-impl Collection {
-    /// How much `days_elapsed` is ahead of this collection.
-    fn collection_delta(&mut self, days_elapsed: u32) -> Result<i32> {
-        Ok(days_elapsed as i32 - self.timing_today()?.days_elapsed as i32)
     }
 }
 
@@ -107,7 +100,14 @@ impl Context<'_> {
 impl CardContext<'_> {
     fn import_cards(&mut self, mut cards: Vec<Card>) -> Result<()> {
         for card in &mut cards {
-            if self.map_to_imported_note(card) && !self.card_ordinal_already_exists(card) {
+            let Some(nid) = self.imported_notes.get(&card.note_id).copied() else {
+                continue;
+            };
+            card.note_id = nid;
+            if !self
+                .existing_cards
+                .contains(&(card.note_id, card.template_idx))
+            {
                 self.add_card(card)?;
             }
             // TODO: could update existing card
@@ -126,20 +126,6 @@ impl CardContext<'_> {
         Ok(())
     }
 
-    fn map_to_imported_note(&self, card: &mut Card) -> bool {
-        if let Some(nid) = self.imported_notes.get(&card.note_id) {
-            card.note_id = *nid;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn card_ordinal_already_exists(&self, card: &Card) -> bool {
-        self.existing_cards
-            .contains(&(card.note_id, card.template_idx))
-    }
-
     fn add_card(&mut self, card: &mut Card) -> Result<()> {
         card.usn = self.usn;
         self.remap_deck_ids(card);
@@ -154,7 +140,7 @@ impl CardContext<'_> {
         Ok(())
     }
 
-    fn uniquify_card_id(&mut self, card: &mut Card) -> CardId {
+    fn uniquify_card_id(&self, card: &mut Card) -> CardId {
         let original = card.id;
         while self.existing_card_ids.contains(&card.id) {
             card.id.0 += 999;
@@ -186,20 +172,13 @@ impl Card {
     /// `delta` is the number days the card's source collection is ahead of the
     /// target collection.
     fn shift_collection_relative_dates(&mut self, delta: i32) {
-        if self.due_in_days_since_collection_creation() {
+        if matches!(self.queue, CardQueue::Review | CardQueue::DayLearn)
+            || self.ctype == CardType::Review
+        {
             self.due -= delta;
         }
-        if self.original_due_in_days_since_collection_creation() && self.original_due != 0 {
+        if self.ctype == CardType::Review && self.original_due != 0 {
             self.original_due -= delta;
         }
-    }
-
-    fn due_in_days_since_collection_creation(&self) -> bool {
-        matches!(self.queue, CardQueue::Review | CardQueue::DayLearn)
-            || self.ctype == CardType::Review
-    }
-
-    fn original_due_in_days_since_collection_creation(&self) -> bool {
-        self.ctype == CardType::Review
     }
 }

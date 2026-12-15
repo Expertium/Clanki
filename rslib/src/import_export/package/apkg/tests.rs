@@ -9,6 +9,7 @@ use std::io::Write;
 
 use anki_io::read_file;
 use anki_proto::import_export::ImportAnkiPackageOptions;
+use tempfile::TempDir;
 
 use crate::card::FsrsMemoryState;
 use crate::import_export::package::ExportAnkiPackageOptions;
@@ -27,6 +28,15 @@ const JPG_DATA: &[u8] = b"1";
 const MP3_DATA: &[u8] = b"2";
 const JS_DATA: &[u8] = b"3";
 const EXISTING_MP3_DATA: &[u8] = b"4";
+
+fn open_fsrs_collections() -> (Collection, TempDir, Collection, TempDir) {
+    let (src_col, src_dir) = open_fs_test_collection("src");
+    let (mut target_col, target_dir) = open_fs_test_collection("target");
+    target_col
+        .set_config_bool(BoolKey::Fsrs, true, false)
+        .unwrap();
+    (src_col, src_dir, target_col, target_dir)
+}
 
 #[test]
 fn roundtrip() {
@@ -281,11 +291,7 @@ fn set_card_data_in_legacy_apkg(apkg: &std::path::Path, data: &str) {
 // with its stored difficulty.
 #[test]
 fn imported_foreign_fsrs_state_becomes_an_fsrs7_state() {
-    let (mut src_col, src_tempdir) = open_fs_test_collection("src");
-    let (mut target_col, _target_tempdir) = open_fs_test_collection("target");
-    target_col
-        .set_config_bool(BoolKey::Fsrs, true, false)
-        .unwrap();
+    let (mut src_col, src_tempdir, mut target_col, _target_tempdir) = open_fsrs_collections();
     let apkg_path = src_tempdir.path().join("foreign.apkg");
     let note = NoteAdder::basic(&mut src_col).add(&mut src_col);
     // a review card without a review log...
@@ -297,19 +303,7 @@ fn imported_foreign_fsrs_state_becomes_an_fsrs7_state() {
             [note.id],
         )
         .unwrap();
-    src_col
-        .export_apkg(
-            &apkg_path,
-            ExportAnkiPackageOptions {
-                with_scheduling: true,
-                with_deck_configs: false,
-                with_media: false,
-                legacy: true,
-            },
-            SearchNode::WholeCollection,
-            None,
-        )
-        .unwrap();
+    export_with_scheduling(&mut src_col, &apkg_path, true);
     // ...in a package as official Anki writes it
     set_card_data_in_legacy_apkg(&apkg_path, r#"{"s":20.0,"d":6.0}"#);
     target_col
@@ -387,14 +381,14 @@ fn add_studied_card(col: &mut Collection, state: Option<FsrsMemoryState>) -> Car
     card.id
 }
 
-fn export_with_scheduling(col: &mut Collection, apkg: &std::path::Path) {
+fn export_with_scheduling(col: &mut Collection, apkg: &std::path::Path, legacy: bool) {
     col.export_apkg(
         apkg,
         ExportAnkiPackageOptions {
             with_scheduling: true,
             with_deck_configs: false,
             with_media: false,
-            legacy: false,
+            legacy,
         },
         SearchNode::WholeCollection,
         None,
@@ -424,11 +418,7 @@ fn import_with_scheduling(col: &mut Collection, apkg: &std::path::Path) -> Card 
 // review log with the importing collection's preset, not the package's.
 #[test]
 fn an_imported_card_gets_its_memory_state_from_the_importing_preset() {
-    let (mut src_col, src_tempdir) = open_fs_test_collection("src");
-    let (mut target_col, _target_tempdir) = open_fs_test_collection("target");
-    target_col
-        .set_config_bool(BoolKey::Fsrs, true, false)
-        .unwrap();
+    let (mut src_col, src_tempdir, mut target_col, _target_tempdir) = open_fsrs_collections();
     let mut params = fsrs::DEFAULT_PARAMETERS.to_vec();
     for w in &mut params[..4] {
         *w *= 3.0;
@@ -439,7 +429,7 @@ fn an_imported_card_gets_its_memory_state_from_the_importing_preset() {
     });
     let apkg_path = src_tempdir.path().join("studied.apkg");
     add_studied_card(&mut src_col, None);
-    export_with_scheduling(&mut src_col, &apkg_path);
+    export_with_scheduling(&mut src_col, &apkg_path, false);
 
     let card = import_with_scheduling(&mut target_col, &apkg_path);
 
@@ -462,11 +452,7 @@ fn an_imported_card_gets_its_memory_state_from_the_importing_preset() {
 // keeps it as the package holds it.
 #[test]
 fn an_imported_rwkv_curve_card_keeps_its_s90() {
-    let (mut src_col, src_tempdir) = open_fs_test_collection("src");
-    let (mut target_col, _target_tempdir) = open_fs_test_collection("target");
-    target_col
-        .set_config_bool(BoolKey::Fsrs, true, false)
-        .unwrap();
+    let (mut src_col, src_tempdir, mut target_col, _target_tempdir) = open_fsrs_collections();
     target_col.update_default_deck_config(|config| config.rwkv_review_enabled = true);
     let apkg_path = src_tempdir.path().join("curve.apkg");
     let state = FsrsMemoryState {
@@ -476,7 +462,7 @@ fn an_imported_rwkv_curve_card_keeps_its_s90() {
         difficulty: 5.0,
     };
     add_studied_card(&mut src_col, Some(state));
-    export_with_scheduling(&mut src_col, &apkg_path);
+    export_with_scheduling(&mut src_col, &apkg_path, false);
 
     let card = import_with_scheduling(&mut target_col, &apkg_path);
 
