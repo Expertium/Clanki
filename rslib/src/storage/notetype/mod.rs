@@ -47,14 +47,15 @@ fn row_to_existing_card(row: &Row) -> Result<AlreadyGeneratedCardInfo> {
 
 impl SqliteStorage {
     pub(crate) fn get_notetype(&self, ntid: NotetypeId) -> Result<Option<Notetype>> {
-        match self.get_notetype_core(ntid)? {
-            Some(mut nt) => {
-                nt.fields = self.get_notetype_fields(ntid)?;
-                nt.templates = self.get_notetype_templates(ntid)?;
-                Ok(Some(nt))
-            }
-            None => Ok(None),
-        }
+        self.get_notetype_core(ntid)?
+            .map(|nt| self.with_fields_and_templates(nt))
+            .transpose()
+    }
+
+    fn with_fields_and_templates(&self, mut nt: Notetype) -> Result<Notetype> {
+        nt.fields = self.get_notetype_fields(nt.id)?;
+        nt.templates = self.get_notetype_templates(nt.id)?;
+        Ok(nt)
     }
 
     fn get_notetype_core(&self, ntid: NotetypeId) -> Result<Option<Notetype>> {
@@ -111,11 +112,7 @@ impl SqliteStorage {
                 " (SELECT nid FROM search_nids))",
             ))?
             .query_and_then([], |r| {
-                row_to_notetype_core(r).and_then(|mut nt| {
-                    nt.fields = self.get_notetype_fields(nt.id)?;
-                    nt.templates = self.get_notetype_templates(nt.id)?;
-                    Ok(nt)
-                })
+                row_to_notetype_core(r).and_then(|nt| self.with_fields_and_templates(nt))
             })?
             .collect()
     }
@@ -164,9 +161,8 @@ impl SqliteStorage {
             .execute([ntid])?;
         let mut stmt = self.db.prepare_cached(include_str!("update_fields.sql"))?;
         for (ord, field) in fields.iter().enumerate() {
-            let mut config_bytes = vec![];
-            field.config.encode(&mut config_bytes)?;
-            stmt.execute(params![ntid, ord as u32, field.name, config_bytes,])?;
+            let config_bytes = field.config.encode_to_vec();
+            stmt.execute(params![ntid, ord as u32, field.name, config_bytes])?;
         }
 
         Ok(())
@@ -199,9 +195,8 @@ impl SqliteStorage {
     }
 
     pub(crate) fn all_note_ids_by_notetype(&self) -> Result<Vec<(NotetypeId, NoteId)>> {
-        let sql = String::from("select mid, id from notes order by mid, id");
         self.db
-            .prepare(&sql)?
+            .prepare("select mid, id from notes order by mid, id")?
             .query_and_then([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect()
     }
@@ -218,15 +213,13 @@ impl SqliteStorage {
             .db
             .prepare_cached(include_str!("update_templates.sql"))?;
         for (ord, template) in templates.iter().enumerate() {
-            let mut config_bytes = vec![];
-            template.config.encode(&mut config_bytes)?;
             stmt.execute(params![
                 ntid,
                 ord as u32,
                 template.name,
                 template.mtime_secs,
                 template.usn,
-                config_bytes,
+                template.config.encode_to_vec(),
             ])?;
         }
 
@@ -237,8 +230,7 @@ impl SqliteStorage {
     fn update_notetype_core(&self, nt: &Notetype) -> Result<()> {
         require!(nt.id.0 != 0, "notetype with id 0 passed in as existing");
         let mut stmt = self.db.prepare_cached(include_str!("add_or_update.sql"))?;
-        let mut config_bytes = vec![];
-        nt.config.encode(&mut config_bytes)?;
+        let config_bytes = nt.config.encode_to_vec();
         stmt.execute(params![nt.id, nt.name, nt.mtime_secs, nt.usn, config_bytes])?;
 
         Ok(())
@@ -248,14 +240,12 @@ impl SqliteStorage {
         assert_eq!(nt.id.0, 0);
 
         let mut stmt = self.db.prepare_cached(include_str!("add_notetype.sql"))?;
-        let mut config_bytes = vec![];
-        nt.config.encode(&mut config_bytes)?;
         stmt.execute(params![
             TimestampMillis::now(),
             nt.name,
             nt.mtime_secs,
             nt.usn,
-            config_bytes
+            nt.config.encode_to_vec()
         ])?;
         nt.id.0 = self.db.last_insert_rowid();
 

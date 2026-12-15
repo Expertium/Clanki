@@ -77,12 +77,13 @@ pub(crate) struct CardData {
 
 impl CardData {
     pub(crate) fn from_card(card: &Card) -> Self {
+        let memory = card.memory_state.as_ref();
         Self {
             original_position: card.original_position,
-            fsrs_stability: card.memory_state.as_ref().map(|m| m.stability),
-            fsrs_stability_internal: card.memory_state.as_ref().map(|m| m.stability_internal),
-            fsrs_stability_fast: card.memory_state.as_ref().and_then(|m| m.stability_fast),
-            fsrs_difficulty: card.memory_state.as_ref().map(|m| m.difficulty),
+            fsrs_stability: memory.map(|m| m.stability),
+            fsrs_stability_internal: memory.map(|m| m.stability_internal),
+            fsrs_stability_fast: memory.and_then(|m| m.stability_fast),
+            fsrs_difficulty: memory.map(|m| m.difficulty),
             fsrs_desired_retention: card.desired_retention,
             decay: card.decay,
             last_review_time: card.last_review_time,
@@ -95,17 +96,14 @@ impl CardData {
     }
 
     pub(crate) fn memory_state(&self) -> Option<FsrsMemoryState> {
-        if let Some(stability) = self.fsrs_stability {
-            if let Some(difficulty) = self.fsrs_difficulty {
-                return Some(FsrsMemoryState {
-                    stability,
-                    stability_internal: self.fsrs_stability_internal.unwrap_or(stability),
-                    stability_fast: self.fsrs_stability_fast,
-                    difficulty,
-                });
-            }
-        }
-        None
+        let stability = self.fsrs_stability?;
+        let difficulty = self.fsrs_difficulty?;
+        Some(FsrsMemoryState {
+            stability,
+            stability_internal: self.fsrs_stability_internal.unwrap_or(stability),
+            stability_fast: self.fsrs_stability_fast,
+            difficulty,
+        })
     }
 
     pub(crate) fn convert_to_json(&mut self) -> Result<String> {

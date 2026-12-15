@@ -72,13 +72,12 @@ pub(crate) static NONSYNCABLE_FILENAME: LazyLock<Regex> = LazyLock::new(|| {
 
 /// True if character may cause problems on one or more platforms.
 fn disallowed_char(char: char) -> bool {
-    match char {
-        '[' | ']' | '<' | '>' | ':' | '"' | '/' | '?' | '*' | '^' | '\\' | '|' => true,
-        c if c.is_ascii_control() => true,
+    matches!(
+        char,
+        '[' | ']' | '<' | '>' | ':' | '"' | '/' | '?' | '*' | '^' | '\\' | '|'
+    ) || char.is_ascii_control()
         // Macs do not allow invalid Unicode characters like 05F8 to be in a filename.
-        c if GeneralCategory::of(c) == GeneralCategory::Unassigned => true,
-        _ => false,
-    }
+        || GeneralCategory::of(char) == GeneralCategory::Unassigned
 }
 
 fn nonbreaking_space(char: char) -> bool {
@@ -136,7 +135,6 @@ pub(crate) fn normalize_nfc_filename(mut fname: Cow<'_, str>) -> Cow<'_, str> {
 /// On Apple devices, the filename may be stored on disk in NFD encoding,
 /// but can be accessed as NFC. On these devices, if the filename
 /// is otherwise valid, the filename is returned as NFC.
-#[allow(clippy::collapsible_else_if)]
 pub(crate) fn filename_if_normalized(fname: &str) -> Option<Cow<'_, str>> {
     if cfg!(target_vendor = "apple") {
         if !is_nfc(fname) {
@@ -146,19 +144,15 @@ pub(crate) fn filename_if_normalized(fname: &str) -> Option<Cow<'_, str>> {
             } else {
                 None
             }
-        } else {
-            if let Cow::Borrowed(_) = normalize_nfc_filename(fname.into()) {
-                Some(fname.into())
-            } else {
-                None
-            }
-        }
-    } else {
-        if let Cow::Borrowed(_) = normalize_filename(fname) {
+        } else if let Cow::Borrowed(_) = normalize_nfc_filename(fname.into()) {
             Some(fname.into())
         } else {
             None
         }
+    } else if let Cow::Borrowed(_) = normalize_filename(fname) {
+        Some(fname.into())
+    } else {
+        None
     }
 }
 
@@ -247,38 +241,26 @@ fn split_and_truncate_filename(fname: &str, max_bytes: usize) -> (&str, &str) {
     // the code assumes max_bytes will be at least 11
     debug_assert!(max_bytes > 10);
 
-    let mut iter = fname.rsplitn(2, '.');
-    let mut ext = iter.next().unwrap();
-    let mut stem = if let Some(s) = iter.next() {
-        s
-    } else {
-        // no extension, so ext holds the full filename
-        let ext_tmp = ext;
-        ext = "";
-        ext_tmp
-    };
+    let (stem, ext) = fname.rsplit_once('.').unwrap_or((fname, ""));
 
     // cap extension to 10 bytes so stem_len can't be negative
-    ext = truncated_to_char_boundary(ext, 10);
+    let ext = truncated_to_char_boundary(ext, 10);
 
     // cap stem, allowing for the . and a trailing _
     let stem_len = max_bytes - ext.len() - 2;
-    stem = truncated_to_char_boundary(stem, stem_len);
+    let stem = truncated_to_char_boundary(stem, stem_len);
 
     (stem, ext)
 }
 
 /// Return a substring on a valid UTF8 boundary.
 /// Based on a function in the Rust stdlib.
-fn truncated_to_char_boundary(s: &str, mut max: usize) -> &str {
-    if max >= s.len() {
-        s
-    } else {
-        while !s.is_char_boundary(max) {
-            max -= 1;
-        }
-        &s[..max]
+fn truncated_to_char_boundary(s: &str, max: usize) -> &str {
+    let mut end = max.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
     }
+    &s[..end]
 }
 
 /// Return the SHA1 of a file if it exists, or None.
@@ -346,12 +328,10 @@ where
         let dst_path = trash_folder.join(file.as_ref());
 
         // if the file doesn't exist, nothing to do
-        if let Err(e) = fs::metadata(&src_path) {
-            if e.kind() == io::ErrorKind::NotFound {
-                return Ok(());
-            } else {
-                return Err(e.into());
-            }
+        match fs::metadata(&src_path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
         }
 
         // move file to trash, clobbering any existing file with the same name
@@ -376,13 +356,8 @@ pub(super) fn trash_folder(media_folder: &Path) -> Result<PathBuf> {
     let trash_folder = media_folder.with_file_name("media.trash");
     match create_dir(&trash_folder) {
         Ok(()) => Ok(trash_folder),
-        Err(e) => {
-            if e.source.kind() == io::ErrorKind::AlreadyExists {
-                Ok(trash_folder)
-            } else {
-                Err(e.into())
-            }
-        }
+        Err(e) if e.source.kind() == io::ErrorKind::AlreadyExists => Ok(trash_folder),
+        Err(e) => Err(e.into()),
     }
 }
 

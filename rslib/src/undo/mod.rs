@@ -134,20 +134,9 @@ impl UndoManager {
         let target_idx = self
             .undo_steps
             .iter()
-            .enumerate()
-            .filter_map(|(idx, op)| {
-                if op.counter == starting_from {
-                    Some(idx)
-                } else {
-                    None
-                }
-            })
-            .next()
+            .position(|op| op.counter == starting_from)
             .or_invalid("target undo op not found")?;
-        let mut removed = vec![];
-        for _ in 0..target_idx {
-            removed.push(self.undo_steps.pop_front().unwrap());
-        }
+        let removed: Vec<_> = self.undo_steps.drain(..target_idx).collect();
         let target = self.undo_steps.front_mut().unwrap();
         for step in removed.into_iter().rev() {
             target.changes.extend(step.changes);
@@ -178,18 +167,14 @@ impl Collection {
     }
 
     pub fn undo(&mut self) -> Result<OpOutput<UndoOutput>> {
-        if let Some(step) = self.state.undo.undo_steps.pop_front() {
-            self.undo_inner(step, UndoMode::Undoing)
-        } else {
-            Err(AnkiError::UndoEmpty)
-        }
+        let step = self.state.undo.undo_steps.pop_front();
+        let step = step.ok_or(AnkiError::UndoEmpty)?;
+        self.undo_inner(step, UndoMode::Undoing)
     }
     pub fn redo(&mut self) -> Result<OpOutput<UndoOutput>> {
-        if let Some(step) = self.state.undo.redo_steps.pop() {
-            self.undo_inner(step, UndoMode::Redoing)
-        } else {
-            Err(AnkiError::UndoEmpty)
-        }
+        let step = self.state.undo.redo_steps.pop();
+        let step = step.ok_or(AnkiError::UndoEmpty)?;
+        self.undo_inner(step, UndoMode::Redoing)
     }
 
     pub fn undo_status(&self) -> UndoStatus {
@@ -211,9 +196,7 @@ impl Collection {
     pub fn add_custom_undo_step(&mut self, name: String) -> usize {
         self.state.undo.add_custom_step(name)
     }
-}
 
-impl Collection {
     /// If op is None, clears the undo/redo queues.
     pub(crate) fn begin_undoable_operation(&mut self, op: Option<Op>) {
         self.state.undo.begin_step(op);
@@ -256,8 +239,7 @@ impl Collection {
         self.state
             .undo
             .current_op()
-            .map(|op| op.has_changes())
-            .unwrap_or_default()
+            .is_some_and(|op| op.has_changes())
     }
 
     /// Used for coalescing successive note updates.
