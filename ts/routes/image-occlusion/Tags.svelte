@@ -7,16 +7,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import TagEditor from "$lib/tag-editor/TagEditor.svelte";
 
     export let tagsWritable;
-    let globalTags: string[];
 </script>
 
 <Row --cols={1}>
     <TagEditor
         tags={tagsWritable}
-        on:tagsupdate={({ detail }) => {
-            globalTags = detail.tags;
-            tagsWritable.set(globalTags);
-        }}
+        on:tagsupdate={({ detail }) => tagsWritable.set(detail.tags)}
         keyCombination={"Control+T"}
     />
 </Row>

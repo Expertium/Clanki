@@ -12,8 +12,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let container: HTMLDivElement | null = null;
 
-    let adjustedX: number, adjustedY: number;
-
     let shiftLeftAmount = 0;
     $: onXChange(x);
 
@@ -25,18 +23,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
               )
             : 0;
     }
-
-    $: {
-        // move tooltip away from edge as user approaches right side
-        adjustedX = x + 40 - shiftLeftAmount;
-        adjustedY = y + 40;
-    }
 </script>
 
+<!-- move tooltip away from edge as user approaches right side -->
 <div
     bind:this={container}
     class="tooltip"
-    style="left: {adjustedX}px; top: {adjustedY}px; opacity: {show ? 1 : 0}"
+    style="left: {x + 40 - shiftLeftAmount}px; top: {y + 40}px; opacity: {show ? 1 : 0}"
 >
     {@html html}
 </div>
