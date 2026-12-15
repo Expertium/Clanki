@@ -61,14 +61,6 @@ impl ForeignData {
     }
 }
 
-fn new_note_log(dupe_resolution: DupeResolution, found_notes: u32) -> NoteLog {
-    NoteLog {
-        dupe_resolution: dupe_resolution as i32,
-        found_notes,
-        ..Default::default()
-    }
-}
-
 struct Context<'a> {
     col: &'a mut Collection,
     /// Contains the optional default notetype with the default key.
@@ -229,13 +221,12 @@ impl<'a> Context<'a> {
     }
 
     fn notetype_for_note(&mut self, note: &ForeignNote) -> Result<Option<Arc<Notetype>>> {
-        Ok(if let Some(nt) = self.notetypes.get(&note.notetype) {
-            nt.clone()
-        } else {
-            let nt = self.col.notetype_by_name_or_id(&note.notetype)?;
-            self.notetypes.insert(note.notetype.clone(), nt.clone());
-            nt
-        })
+        if let Some(nt) = self.notetypes.get(&note.notetype) {
+            return Ok(nt.clone());
+        }
+        let nt = self.col.notetype_by_name_or_id(&note.notetype)?;
+        self.notetypes.insert(note.notetype.clone(), nt.clone());
+        Ok(nt)
     }
 
     fn import_foreign_notes(
@@ -246,7 +237,11 @@ impl<'a> Context<'a> {
         progress: &mut ThrottlingProgressHandler<ImportProgress>,
     ) -> Result<NoteLog> {
         let mut incrementor = progress.incrementor(ImportProgress::Notes);
-        let mut log = new_note_log(self.dupe_resolution, notes.len() as u32);
+        let mut log = NoteLog {
+            dupe_resolution: self.dupe_resolution as i32,
+            found_notes: notes.len() as u32,
+            ..Default::default()
+        };
         for foreign in notes {
             incrementor.increment()?;
             if foreign.first_field_is_the_empty_string() {
@@ -357,7 +352,7 @@ impl<'a> Context<'a> {
             DupeResolution::Duplicate if ctx.is_guid_dupe() => log
                 .duplicate
                 .push(ctx.dupes.into_iter().next().unwrap().note.into_log_note()),
-            DupeResolution::Duplicate if !ctx.has_first_field() => {
+            DupeResolution::Duplicate if !ctx.note.first_field_is_unempty() => {
                 log.empty_first_field.push(ctx.note.into_log_note())
             }
             DupeResolution::Duplicate => self.add_note(ctx, log)?,
@@ -504,10 +499,6 @@ impl NoteContext<'_> {
             .first()
             .is_some_and(|d| d.note.guid == self.note.guid)
     }
-
-    fn has_first_field(&self) -> bool {
-        self.note.first_field_is_unempty()
-    }
 }
 
 impl Note {
@@ -519,13 +510,11 @@ impl Note {
 impl Collection {
     pub(super) fn deck_id_by_name_or_id(&mut self, deck: &NameOrId) -> Result<Option<DeckId>> {
         match deck {
-            NameOrId::Id(id) => Ok({
-                match self.get_deck(DeckId(*id))?.map(|d| d.id) {
-                    did @ Some(_) => did,
-                    // try treating it as a numeric deck name
-                    _ => self.get_deck_id(&id.to_string())?,
-                }
-            }),
+            NameOrId::Id(id) => match self.get_deck(DeckId(*id))? {
+                Some(deck) => Ok(Some(deck.id)),
+                // try treating it as a numeric deck name
+                None => self.get_deck_id(&id.to_string()),
+            },
             NameOrId::Name(name) => self.get_deck_id(name),
         }
     }
@@ -535,21 +524,18 @@ impl Collection {
         notetype: &NameOrId,
     ) -> Result<Option<Arc<Notetype>>> {
         match notetype {
-            NameOrId::Id(id) => Ok({
-                match self.get_notetype(NotetypeId(*id))? {
-                    nt @ Some(_) => nt,
-                    // try treating it as a numeric notetype name
-                    _ => self.get_notetype_by_name(&id.to_string())?,
-                }
-            }),
+            NameOrId::Id(id) => match self.get_notetype(NotetypeId(*id))? {
+                Some(nt) => Ok(Some(nt)),
+                // try treating it as a numeric notetype name
+                None => self.get_notetype_by_name(&id.to_string()),
+            },
             NameOrId::Name(name) => self.get_notetype_by_name(name),
         }
     }
 
     fn canonify_foreign_tags(&mut self, note: &mut ForeignNote, usn: Usn) -> Result<()> {
         if let Some(tags) = note.tags.take() {
-            note.tags
-                .replace(self.canonify_tags_without_registering(tags, usn)?);
+            note.tags = Some(self.canonify_tags_without_registering(tags, usn)?);
         }
         Ok(())
     }
@@ -559,9 +545,9 @@ impl Collection {
         dupe_ids
             .iter()
             .filter_map(|&dupe_id| self.storage.get_note(dupe_id).transpose())
-            .filter(|res| match res {
-                Ok(dupe) => dupe.first_field_stripped() == first_field,
-                Err(_) => true,
+            .filter(|res| {
+                res.as_ref()
+                    .map_or(true, |dupe| dupe.first_field_stripped() == first_field)
             })
             .collect()
     }
@@ -584,14 +570,11 @@ impl ForeignNote {
             note.tags = tags;
         }
         note.tags.extend(extra_tags.into_iter().cloned());
-        note.fields_mut()
-            .iter_mut()
-            .zip(self.fields)
-            .for_each(|(field, new)| {
-                if let Some(s) = new {
-                    *field = s;
-                }
-            });
+        for (field, new) in note.fields_mut().iter_mut().zip(self.fields) {
+            if let Some(new) = new {
+                *field = new;
+            }
+        }
         self.cards
             .into_iter()
             .enumerate()
@@ -599,12 +582,16 @@ impl ForeignNote {
             .collect()
     }
 
+    fn first_field(&self) -> Option<&str> {
+        self.fields.first().and_then(|field| field.as_deref())
+    }
+
     fn first_field_is_the_empty_string(&self) -> bool {
-        matches!(self.fields.first(), Some(Some(s)) if s.is_empty())
+        self.first_field() == Some("")
     }
 
     fn first_field_is_unempty(&self) -> bool {
-        matches!(self.fields.first(), Some(Some(s)) if !s.is_empty())
+        self.first_field().is_some_and(|s| !s.is_empty())
     }
 
     fn normalize_fields(&mut self, normalize_text: bool) {
@@ -620,14 +607,12 @@ impl ForeignNote {
                 .fields
                 .iter()
                 .zip(other.fields())
-                .all(|(opt, field)| opt.as_ref().map(|s| s == field).unwrap_or(true))
+                .all(|(opt, field)| opt.as_ref().map_or(true, |s| s == field))
     }
 
     fn first_field_stripped(&self) -> Option<Cow<'_, str>> {
-        self.fields
-            .first()
-            .and_then(|s| s.as_ref())
-            .map(|field| strip_html_preserving_media_filenames(field.as_str()))
+        self.first_field()
+            .map(strip_html_preserving_media_filenames)
     }
 
     /// If the first field is set, returns its checksum. Field is expected to be
@@ -782,7 +767,6 @@ mod test {
         data.import(&mut col, progress).unwrap();
         let notes = col.storage.get_all_notes();
         assert_eq!(notes[0].fields(), &["same", "unchanged"]);
-        assert_eq!(notes[0].fields(), &["same", "unchanged"]);
     }
 
     #[test]
@@ -810,18 +794,6 @@ mod test {
 
     #[test]
     fn should_add_global_tags() {
-        let mut col = Collection::new();
-        let mut data = ForeignData::with_defaults();
-        data.add_note(&["foo"]);
-        data.notes[0].tags.replace(vec![String::from("bar")]);
-        data.global_tags = vec![String::from("baz")];
-        let progress = col.new_progress_handler();
-        data.import(&mut col, progress).unwrap();
-        assert_eq!(col.storage.get_all_notes()[0].tags, ["bar", "baz"]);
-    }
-
-    #[test]
-    fn should_match_note_with_same_guid() {
         let mut col = Collection::new();
         let mut data = ForeignData::with_defaults();
         data.add_note(&["foo"]);

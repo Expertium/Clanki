@@ -68,9 +68,9 @@ impl Collection {
         let meta_len = self.parse_meta_lines(&mut reader, &mut metadata)? as u64;
         maybe_set_fallback_delimiter(delimiter, &mut metadata, &mut reader, meta_len)?;
         let records = collect_preview_records(&mut metadata, reader)?;
-        maybe_set_fallback_is_html(&mut metadata, &records, is_html)?;
-        set_preview(&mut metadata, &records)?;
-        maybe_set_fallback_columns(&mut metadata)?;
+        maybe_set_fallback_is_html(&mut metadata, &records, is_html);
+        set_preview(&mut metadata, &records);
+        maybe_set_fallback_columns(&mut metadata);
         self.maybe_set_notetype_and_deck(&mut metadata, notetype_id, deck_id)?;
         self.maybe_init_notetype_map(&mut metadata)?;
 
@@ -110,14 +110,13 @@ impl Collection {
 
     /// True if the line is a comment.
     fn parse_line(&mut self, line: &str, metadata: &mut CsvMetadata) -> bool {
-        if let Some(l) = line.strip_prefix('#') {
-            if let Some((key, value)) = l.split_once(':') {
-                self.parse_meta_value(key, strip_line_ending(value), metadata);
-            }
-            true
-        } else {
-            false
+        let Some(l) = line.strip_prefix('#') else {
+            return false;
+        };
+        if let Some((key, value)) = l.split_once(':') {
+            self.parse_meta_value(key, strip_line_ending(value), metadata);
         }
+        true
     }
 
     fn parse_meta_value(&mut self, key: &str, value: &str, metadata: &mut CsvMetadata) {
@@ -125,15 +124,12 @@ impl Collection {
         // metadata line was mistakenly exported as a record
         // *to allow cases like #separator:,
         // ASSUMPTION: delimiters are not ascii-alphanumeric
-        let trimmed_value = value
-            .char_indices()
-            .nth(1)
-            .and_then(|(i, _)| {
-                value[i..] // SAFETY: char_indices are on char boundaries
-                    .find(|c| !char::is_ascii_alphanumeric(&c))
-                    .map(|j| value.split_at(i + j).0)
-            })
-            .unwrap_or(value);
+        let trimmed_value = value.char_indices().nth(1).map_or(value, |(i, _)| {
+            let tail = &value[i..];
+            &value[..i + tail
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(tail.len())]
+        });
 
         match key.trim().to_ascii_lowercase().as_str() {
             "separator" => {
@@ -355,9 +351,13 @@ impl MatchScopeExt for MatchScope {
 }
 
 fn parse_columns(line: &str, delimiter: Delimiter) -> Result<Vec<String>> {
-    map_single_record(line, delimiter, |record| {
-        record.iter().map(ToString::to_string).collect()
-    })
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter.byte())
+        .from_reader(line.as_bytes());
+    let record = reader.headers().map_err(|_| AnkiError::ImportError {
+        source: ImportError::Corrupt,
+    })?;
+    Ok(record.iter().map(ToString::to_string).collect())
 }
 
 fn collect_preview_records(
@@ -373,7 +373,7 @@ fn collect_preview_records(
         .or_invalid("invalid csv")
 }
 
-fn set_preview(metadata: &mut CsvMetadata, records: &[csv::StringRecord]) -> Result<()> {
+fn set_preview(metadata: &mut CsvMetadata, records: &[csv::StringRecord]) {
     let mut min_len = 1;
     metadata.preview = records
         .iter()
@@ -386,7 +386,6 @@ fn set_preview(metadata: &mut CsvMetadata, records: &[csv::StringRecord]) -> Res
             row
         })
         .collect();
-    Ok(())
 }
 
 fn build_preview_row(
@@ -412,11 +411,8 @@ fn build_preview_row(
     }
 }
 
-pub(super) fn collect_tags(txt: &str) -> Vec<String> {
-    txt.split_whitespace()
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .collect()
+fn collect_tags(txt: &str) -> Vec<String> {
+    txt.split_whitespace().map(ToString::to_string).collect()
 }
 
 fn map_field_columns_by_index(
@@ -424,15 +420,11 @@ fn map_field_columns_by_index(
     column_len: usize,
     meta_columns: &HashSet<usize>,
 ) {
-    let mut field_columns = field_columns.iter_mut();
-    for index in 1..column_len + 1 {
-        if !meta_columns.contains(&index) {
-            if let Some(field_column) = field_columns.next() {
-                *field_column = index as u32;
-            } else {
-                break;
-            }
-        }
+    for (index, field_column) in (1..=column_len)
+        .filter(|i| !meta_columns.contains(i))
+        .zip(field_columns)
+    {
+        *field_column = index as u32;
     }
 }
 
@@ -442,16 +434,15 @@ fn map_field_columns_by_name(
     meta_columns: &HashSet<usize>,
     note_fields: &[NoteField],
 ) {
-    let columns: HashMap<&str, usize> = HashMap::from_iter(
-        column_labels
-            .iter()
-            .enumerate()
-            .map(|(idx, s)| (s.as_str(), idx + 1))
-            .filter(|(_, idx)| !meta_columns.contains(idx)),
-    );
+    let columns: HashMap<&str, usize> = column_labels
+        .iter()
+        .enumerate()
+        .map(|(idx, s)| (s.as_str(), idx + 1))
+        .filter(|(_, idx)| !meta_columns.contains(idx))
+        .collect();
     for (column, field) in field_columns.iter_mut().zip(note_fields) {
-        if let Some(index) = columns.get(field.name.as_str()) {
-            *column = *index as u32;
+        if let Some(&index) = columns.get(field.name.as_str()) {
+            *column = index as u32;
         }
     }
 }
@@ -471,25 +462,23 @@ fn ensure_first_field_is_mapped(
     Ok(())
 }
 
-fn maybe_set_fallback_columns(metadata: &mut CsvMetadata) -> Result<()> {
+fn maybe_set_fallback_columns(metadata: &mut CsvMetadata) {
     if metadata.column_labels.is_empty() {
         metadata.column_labels =
             vec![String::new(); metadata.preview.first().map_or(0, |row| row.vals.len())];
     }
-    Ok(())
 }
 
 fn maybe_set_fallback_is_html(
     metadata: &mut CsvMetadata,
     records: &[csv::StringRecord],
     is_html_option: Option<bool>,
-) -> Result<()> {
+) {
     if let Some(is_html) = is_html_option {
         metadata.is_html = is_html;
     } else if !metadata.force_is_html {
         metadata.is_html = records.iter().flat_map(|record| record.iter()).any(is_html);
     }
-    Ok(())
 }
 
 fn maybe_set_fallback_delimiter(
@@ -522,9 +511,9 @@ fn maybe_set_tags_column(metadata: &mut CsvMetadata, meta_columns: &HashSet<usiz
 }
 
 fn delimiter_from_value(value: &str) -> Option<Delimiter> {
-    let normed = value.to_ascii_lowercase();
     Delimiter::iter().find(|&delimiter| {
-        normed.trim() == delimiter.name() || normed.as_bytes() == [delimiter.byte()]
+        value.trim().eq_ignore_ascii_case(delimiter.name())
+            || value.as_bytes() == [delimiter.byte()]
     })
 }
 
@@ -538,21 +527,6 @@ fn delimiter_from_reader(mut reader: impl Read) -> Result<Delimiter> {
         }
     }
     Ok(Delimiter::Space)
-}
-
-fn map_single_record<T>(
-    line: &str,
-    delimiter: Delimiter,
-    op: impl FnOnce(&csv::StringRecord) -> T,
-) -> Result<T> {
-    csv::ReaderBuilder::new()
-        .delimiter(delimiter.byte())
-        .from_reader(line.as_bytes())
-        .headers()
-        .map_err(|_| AnkiError::ImportError {
-            source: ImportError::Corrupt,
-        })
-        .map(op)
 }
 
 fn strip_line_ending(line: &str) -> &str {
