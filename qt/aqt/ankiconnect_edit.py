@@ -15,7 +15,7 @@ saved window size carries over.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol
 
 import aqt
 import aqt.browser.previewer
@@ -37,30 +37,17 @@ def get_note_by_note_id(note_id: int) -> Any:
     return aqt.mw.col.get_note(NoteId(note_id))
 
 
-def is_card_suspended(card: Any) -> bool:
-    return card.queue == QUEUE_TYPE_SUSPENDED
-
-
-def filter_valid_note_ids(note_ids: list[int]) -> list[int]:
-    return aqt.mw.col.db.list("select id from notes where id in " + ids2str(note_ids))
-
-
 class DecentPreviewer(aqt.browser.previewer.MultiCardPreviewer):
-    class Adapter:
-        def get_current_card(self) -> Any:
-            raise NotImplementedError
+    class Adapter(Protocol):
+        def get_current_card(self) -> Any: ...
 
-        def can_select_previous_card(self) -> bool:
-            raise NotImplementedError
+        def can_select_previous_card(self) -> bool: ...
 
-        def can_select_next_card(self) -> bool:
-            raise NotImplementedError
+        def can_select_next_card(self) -> bool: ...
 
-        def select_previous_card(self) -> None:
-            raise NotImplementedError
+        def select_previous_card(self) -> None: ...
 
-        def select_next_card(self) -> None:
-            raise NotImplementedError
+        def select_next_card(self) -> None: ...
 
     def __init__(self, adapter: Adapter) -> None:
         super().__init__(parent=None, mw=aqt.mw, on_close=lambda: None)  # type: ignore[arg-type]
@@ -89,29 +76,17 @@ class DecentPreviewer(aqt.browser.previewer.MultiCardPreviewer):
             self.render_card()
 
     def _should_enable_prev(self) -> bool:
-        return (
-            self.showing_answer_and_can_show_question()
-            or self.adapter.can_select_previous_card()
-        )
+        return super()._should_enable_prev() or self.adapter.can_select_previous_card()
 
     def _should_enable_next(self) -> bool:
-        return (
-            self.showing_question_and_can_show_answer()
-            or self.adapter.can_select_next_card()
-        )
+        return super()._should_enable_next() or self.adapter.can_select_next_card()
 
     def _render_scheduled(self) -> None:
         super()._render_scheduled()
         self._updateButtons()
 
-    def showing_answer_and_can_show_question(self) -> bool:
-        return self._state == "answer" and not self._show_both_sides
 
-    def showing_question_and_can_show_answer(self) -> bool:
-        return self._state == "question"
-
-
-class ReadyCardsAdapter(DecentPreviewer.Adapter):
+class ReadyCardsAdapter:
     def __init__(self, cards: list[Any]) -> None:
         self.cards = cards
         self.current = 0
@@ -147,10 +122,10 @@ class History:
         self.note_ids = self.note_ids[-self.number_of_notes_to_keep_in_history :]
 
     def has_note_to_left_of(self, note: Any) -> bool:
-        return note.id in self.note_ids and note.id != self.note_ids[0]
+        return note.id in self.note_ids[1:]
 
     def has_note_to_right_of(self, note: Any) -> bool:
-        return note.id in self.note_ids and note.id != self.note_ids[-1]
+        return note.id in self.note_ids[:-1]
 
     def get_note_to_left_of(self, note: Any) -> Any:
         note_id = self.note_ids[self.note_ids.index(note.id) - 1]
@@ -164,7 +139,9 @@ class History:
         return get_note_by_note_id(self.note_ids[-1])
 
     def remove_invalid_notes(self) -> None:
-        self.note_ids = filter_valid_note_ids(self.note_ids)
+        self.note_ids = aqt.mw.col.db.list(
+            "select id from notes where id in " + ids2str(self.note_ids)
+        )
 
 
 history = History()
@@ -259,7 +236,7 @@ class Edit(aqt.editcurrent.EditCurrent):
         self.editor.set_note(note)
         self.editor.card = cards[0] if cards else None
 
-        if any(is_card_suspended(card) for card in cards):
+        if any(card.queue == QUEUE_TYPE_SUSPENDED for card in cards):
             tooltip(
                 "Some of the cards associated with this note have been suspended",
                 parent=self,
@@ -300,13 +277,12 @@ class Edit(aqt.editcurrent.EditCurrent):
         browser.search_for(self.dialog_search_tag)
 
     def show_preview(self, *_: Any) -> Any:
-        if cards := self.note.cards():
-            previewer = DecentPreviewer(ReadyCardsAdapter(cards))
-            previewer.open()
-            return previewer
-        else:
+        if not (cards := self.note.cards()):
             tooltip("No cards found", parent=self)
             return None
+        previewer = DecentPreviewer(ReadyCardsAdapter(cards))
+        previewer.open()
+        return previewer
 
     def show_previous(self, *_: Any) -> None:
         if history.has_note_to_left_of(self.note):
@@ -369,11 +345,7 @@ class Edit(aqt.editcurrent.EditCurrent):
                 label=f"&nbsp;&nbsp;{label}&nbsp;&nbsp;",
                 tip=f"{tip} ({keys})",
                 keys=keys,
-            )
-
-            button_html = button_html.replace(
-                'class="', f'class="{extra_button_class} '
-            )
+            ).replace('class="', f'class="{extra_button_class} ')
             buttons.append(button_html)
 
         add("browse", self.show_browser, "Browse", "Browse", "Ctrl+F")
@@ -389,8 +361,8 @@ class Edit(aqt.editcurrent.EditCurrent):
         def to_js(boolean: bool) -> str:
             return "true" if boolean else "false"
 
-        disable_previous = not (history.has_note_to_left_of(self.note))
-        disable_next = not (history.has_note_to_right_of(self.note))
+        disable_previous = not history.has_note_to_left_of(self.note)
+        disable_next = not history.has_note_to_right_of(self.note)
 
         self.run_javascript_after_toolbar_ready(
             f"""
