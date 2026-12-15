@@ -14,6 +14,7 @@ from aqt.qt import QWidget
 from aqt.utils import tooltip, tr
 
 _T = TypeVar("_T")
+_Changes = TypeVar("_Changes", bound=OpChanges | OpChangesWithCount)
 
 
 def _run_preserving_rwkv_state(
@@ -31,40 +32,44 @@ def _run_preserving_rwkv_state(
     )
 
 
+def _preserving_rwkv_state_op(
+    parent: QWidget,
+    mutation: Callable[[Collection], _Changes],
+    *,
+    note_ids: Sequence[NoteId] = (),
+) -> CollectionOp[_Changes]:
+    return CollectionOp(
+        parent,
+        lambda col: _run_preserving_rwkv_state(
+            col,
+            lambda: mutation(col),
+            note_ids=note_ids,
+        ),
+    )
+
+
 def add_note(
     *,
     parent: QWidget,
     note: Note,
     target_deck_id: DeckId,
 ) -> CollectionOp[OpChangesWithCount]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.add_note(note, target_deck_id),
-        ),
+    return _preserving_rwkv_state_op(
+        parent, lambda col: col.add_note(note, target_deck_id)
     )
 
 
 def update_note(*, parent: QWidget, note: Note) -> CollectionOp[OpChanges]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.update_note(note),
-            note_ids=[note.id],
-        ),
+    return _preserving_rwkv_state_op(
+        parent, lambda col: col.update_note(note), note_ids=[note.id]
     )
 
 
 def update_notes(*, parent: QWidget, notes: Sequence[Note]) -> CollectionOp[OpChanges]:
-    return CollectionOp(
+    return _preserving_rwkv_state_op(
         parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.update_notes(notes),
-            note_ids=[note.id for note in notes],
-        ),
+        lambda col: col.update_notes(notes),
+        note_ids=[note.id for note in notes],
     ).success(lambda _: tooltip(tr.browsing_cards_updated(count=len(notes))))
 
 
@@ -87,13 +92,8 @@ def remove_notes(
             on_success()
         tooltip(tr.browsing_cards_deleted(count=out.count))
 
-    op = CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.remove_notes(note_ids),
-            note_ids=note_ids,
-        ),
+    op = _preserving_rwkv_state_op(
+        parent, lambda col: col.remove_notes(note_ids), note_ids=note_ids
     ).success(succeeded)
     return op if waiting_window else op.without_waiting_window()
 
@@ -108,20 +108,17 @@ def find_and_replace(
     field_name: str | None,
     match_case: bool,
 ) -> CollectionOp[OpChangesWithCount]:
-    return CollectionOp(
+    return _preserving_rwkv_state_op(
         parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.find_and_replace(
-                note_ids=note_ids,
-                search=search,
-                replacement=replacement,
-                regex=regex,
-                field_name=field_name,
-                match_case=match_case,
-            ),
+        lambda col: col.find_and_replace(
             note_ids=note_ids,
+            search=search,
+            replacement=replacement,
+            regex=regex,
+            field_name=field_name,
+            match_case=match_case,
         ),
+        note_ids=note_ids,
     ).success(
         lambda out: tooltip(
             tr.findreplace_notes_updated(changed=out.count, total=len(note_ids)),
