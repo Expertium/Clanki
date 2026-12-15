@@ -48,17 +48,6 @@ impl super::SqliteStorage {
             .collect()
     }
 
-    pub fn get_note_without_fields(&self, nid: NoteId) -> Result<Option<Note>> {
-        self.db
-            .prepare_cached(concat!(
-                include_str!("get_without_fields.sql"),
-                " where id = ?"
-            ))?
-            .query_and_then(params![nid], row_to_note)?
-            .next()
-            .transpose()
-    }
-
     pub fn get_all_note_ids(&self) -> Result<HashSet<NoteId>> {
         self.db
             .prepare_cached("SELECT id FROM notes")?

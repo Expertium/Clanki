@@ -310,18 +310,6 @@ impl Collection {
         );
         RowContext::new(self, id, notes_mode, card_render_required(&columns))?.browser_row(&columns)
     }
-
-    fn get_note_maybe_with_fields(&self, id: NoteId, _with_fields: bool) -> Result<Note> {
-        // todo: After note.sort_field has been modified so it can be displayed in the
-        // browser, we can update note_field_str() and only load the note with
-        // fields if a card render is necessary (see #1082).
-        if true {
-            self.storage.get_note(id)?
-        } else {
-            self.storage.get_note_without_fields(id)?
-        }
-        .or_not_found(id)
-    }
 }
 
 impl RenderContext {
@@ -381,7 +369,9 @@ impl RowContext {
         let note;
         if notes_mode {
             note = col
-                .get_note_maybe_with_fields(NoteId(id), with_card_render)
+                .storage
+                .get_note(NoteId(id))?
+                .or_not_found(NoteId(id))
                 .map_err(|e| match e {
                     AnkiError::NotFound { .. } => AnkiError::Deleted,
                     _ => e,
@@ -395,7 +385,10 @@ impl RowContext {
                 .storage
                 .get_card(CardId(id))?
                 .ok_or(AnkiError::Deleted)?];
-            note = col.get_note_maybe_with_fields(cards[0].note_id, with_card_render)?;
+            note = col
+                .storage
+                .get_note(cards[0].note_id)?
+                .or_not_found(cards[0].note_id)?;
         }
         let notetype = col
             .get_notetype(note.notetype_id)?
