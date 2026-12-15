@@ -216,10 +216,26 @@ pub fn html_to_text_line(html: &str, preserve_media_filenames: bool) -> Cow<'_, 
     } else {
         (strip_html, "")
     };
-    PERSISTENT_HTML_SPACERS
-        .replace_all(html, " ")
-        .map_cow(|s| TYPE_TAG.replace_all(s, ""))
-        .map_cow(|s| SOUND_TAG.replace_all(s, sound_rep))
+    let spaced = if html.contains('<') || html.contains('\n') {
+        PERSISTENT_HTML_SPACERS.replace_all(html, " ")
+    } else {
+        html.into()
+    };
+    spaced
+        .map_cow(|s| {
+            if s.contains("[[type:") {
+                TYPE_TAG.replace_all(s, "")
+            } else {
+                s.into()
+            }
+        })
+        .map_cow(|s| {
+            if s.contains("[sound:") {
+                SOUND_TAG.replace_all(s, sound_rep)
+            } else {
+                s.into()
+            }
+        })
         .map_cow(html_stripper)
         .trim()
 }
@@ -488,6 +504,9 @@ pub(crate) fn to_re(txt: &str) -> Cow<'_, str> {
 
 /// Convert Anki style to RegEx using the provided wildcard.
 pub(crate) fn to_custom_re<'a>(txt: &'a str, wildcard: &str) -> Cow<'a, str> {
+    if txt.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ') {
+        return txt.into();
+    }
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\?.").unwrap());
     RE.replace_all(txt, |caps: &Captures| {
         let s = &caps[0];
@@ -503,6 +522,9 @@ pub(crate) fn to_custom_re<'a>(txt: &'a str, wildcard: &str) -> Cow<'a, str> {
 
 /// Convert to SQL respecting Anki wildcards.
 pub(crate) fn to_sql(txt: &str) -> Cow<'_, str> {
+    if memchr::memchr3(b'\\', b'*', b'%', txt.as_bytes()).is_none() {
+        return txt.into();
+    }
     // escape sequences and unescaped special characters which need conversion
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[\\*]|[*%]").unwrap());
     RE.replace_all(txt, |caps: &Captures| {
@@ -519,12 +541,18 @@ pub(crate) fn to_sql(txt: &str) -> Cow<'_, str> {
 
 /// Unescape everything.
 pub(crate) fn to_text(txt: &str) -> Cow<'_, str> {
+    if !txt.contains('\\') {
+        return txt.into();
+    }
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(.)").unwrap());
     RE.replace_all(txt, "$1")
 }
 
 /// Escape Anki wildcards and the backslash for escaping them: \*_
 pub(crate) fn escape_anki_wildcards(txt: &str) -> String {
+    if memchr::memchr3(b'\\', b'*', b'_', txt.as_bytes()).is_none() {
+        return txt.to_string();
+    }
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\\*_]").unwrap());
     RE.replace_all(txt, r"\$0").into()
 }
@@ -729,6 +757,95 @@ mod test {
         let mut s = "日本語".to_string();
         truncate_to_char_boundary(&mut s, 1);
         assert_eq!(&s, "");
+    }
+
+    fn old_to_sql(txt: &str) -> Cow<'_, str> {
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[\\*]|[*%]").unwrap());
+        RE.replace_all(txt, |caps: &Captures| match &caps[0] {
+            r"\\" => r"\\",
+            r"\*" => "*",
+            "*" => "%",
+            "%" => r"\%",
+            _ => unreachable!(),
+        })
+    }
+
+    fn old_to_text(txt: &str) -> Cow<'_, str> {
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(.)").unwrap());
+        RE.replace_all(txt, "$1")
+    }
+
+    fn old_escape_anki_wildcards(txt: &str) -> String {
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\\*_]").unwrap());
+        RE.replace_all(txt, r"\$0").into()
+    }
+
+    fn old_to_custom_re<'a>(txt: &'a str, wildcard: &str) -> Cow<'a, str> {
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\?.").unwrap());
+        RE.replace_all(txt, |caps: &Captures| match &caps[0] {
+            r"\\" | r"\*" => caps[0].to_string(),
+            r"\_" => "_".to_string(),
+            "*" => format!("{wildcard}*"),
+            "_" => wildcard.to_string(),
+            s => regex::escape(s),
+        })
+    }
+
+    fn old_html_to_text_line(html: &str, preserve_media_filenames: bool) -> Cow<'_, str> {
+        let (html_stripper, sound_rep): (fn(&str) -> Cow<'_, str>, _) = if preserve_media_filenames
+        {
+            (strip_html_preserving_media_filenames, "$1")
+        } else {
+            (strip_html, "")
+        };
+        PERSISTENT_HTML_SPACERS
+            .replace_all(html, " ")
+            .map_cow(|s| TYPE_TAG.replace_all(s, ""))
+            .map_cow(|s| SOUND_TAG.replace_all(s, sound_rep))
+            .map_cow(html_stripper)
+            .trim()
+    }
+
+    #[test]
+    fn fast_paths_match_regex_reference() {
+        let inputs = [
+            "",
+            "plain text 123",
+            "TEXT with Mixed Case",
+            "Tom &amp; Jerry",
+            "f_o*",
+            r"[te\*st]",
+            r"\*\_*_",
+            "%f_o*",
+            r"a\b*c_d%e",
+            "line\nbreak",
+            "<div>hello</div>",
+            "<BR />x<br>y</br>",
+            "[[type:cloze]]x[sound:a.mp3]",
+            "[[TYPE:cloze]] [SOUND:a.mp3]",
+            "café 日本語 _*",
+        ];
+        for input in inputs {
+            assert_eq!(to_sql(input), old_to_sql(input), "to_sql {input:?}");
+            assert_eq!(to_text(input), old_to_text(input), "to_text {input:?}");
+            assert_eq!(
+                escape_anki_wildcards(input),
+                old_escape_anki_wildcards(input),
+                "escape {input:?}"
+            );
+            assert_eq!(
+                to_custom_re(input, r"\d"),
+                old_to_custom_re(input, r"\d"),
+                "re {input:?}"
+            );
+            for preserve in [false, true] {
+                assert_eq!(
+                    html_to_text_line(input, preserve),
+                    old_html_to_text_line(input, preserve),
+                    "html {input:?}"
+                );
+            }
+        }
     }
 
     #[test]

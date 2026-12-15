@@ -85,6 +85,7 @@ dependencies = [
  "inflections",
  "itertools 0.14.0",
  "libc",
+ "memchr",
  "nom",
  "num_cpus",
  "num_enum",
