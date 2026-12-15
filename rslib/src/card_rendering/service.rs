@@ -13,7 +13,6 @@ use crate::error::OrInvalid;
 use crate::error::Result;
 use crate::latex::extract_latex;
 use crate::latex::extract_latex_expanding_clozes;
-use crate::latex::ExtractedLatex;
 use crate::markdown::render_markdown;
 use crate::notetype::CardTemplateSchema11;
 use crate::notetype::RenderCardOutput;
@@ -56,12 +55,10 @@ impl crate::services::CardRenderingService for Collection {
             text: text.into_owned(),
             latex: extracted
                 .into_iter()
-                .map(
-                    |e: ExtractedLatex| anki_proto::card_rendering::ExtractedLatex {
-                        filename: e.fname,
-                        latex_body: e.latex,
-                    },
-                )
+                .map(|e| anki_proto::card_rendering::ExtractedLatex {
+                    filename: e.fname,
+                    latex_body: e.latex,
+                })
                 .collect(),
         })
     }

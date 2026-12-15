@@ -65,9 +65,7 @@ impl Collection {
         })
     }
 
-    pub(crate) fn set_scheduling_preferences(&mut self, settings: Scheduling) -> Result<()> {
-        let s = settings;
-
+    pub(crate) fn set_scheduling_preferences(&mut self, s: Scheduling) -> Result<()> {
         self.set_config_bool_inner(BoolKey::ShowDayLearningCardsFirst, s.day_learn_first)?;
         self.set_learn_ahead_secs(s.learn_ahead_secs)?;
         self.set_config_bool_inner(BoolKey::ApplyAllParentLimits, s.apply_all_parent_limits)?;
@@ -117,8 +115,7 @@ impl Collection {
         })
     }
 
-    pub(crate) fn set_reviewing_preferences(&mut self, settings: Reviewing) -> Result<()> {
-        let s = settings;
+    pub(crate) fn set_reviewing_preferences(&mut self, s: Reviewing) -> Result<()> {
         self.set_config_bool_inner(BoolKey::HideAudioPlayButtons, s.hide_audio_play_buttons)?;
         self.set_config_bool_inner(
             BoolKey::InterruptAudioWhenAnswering,
@@ -160,8 +157,7 @@ impl Collection {
         })
     }
 
-    pub(crate) fn set_editing_preferences(&mut self, settings: Editing) -> Result<()> {
-        let s = settings;
+    pub(crate) fn set_editing_preferences(&mut self, s: Editing) -> Result<()> {
         self.set_config_bool_inner(
             BoolKey::AddingDefaultsToCurrentDeck,
             s.adding_defaults_to_current_deck,

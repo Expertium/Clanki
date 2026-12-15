@@ -2,7 +2,6 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use anki_io::metadata;
@@ -25,11 +24,10 @@ static IMG_SRC: LazyLock<Regex> =
 
 impl Collection {
     pub fn get_image_for_occlusion(&mut self, path: &str) -> Result<GetImageForOcclusionResponse> {
-        let mut metadata = GetImageForOcclusionResponse {
+        Ok(GetImageForOcclusionResponse {
+            data: read_file(path)?,
             ..Default::default()
-        };
-        metadata.data = read_file(path)?;
-        Ok(metadata)
+        })
     }
 
     pub fn add_image_occlusion_note(
@@ -37,13 +35,9 @@ impl Collection {
         req: AddImageOcclusionNoteRequest,
     ) -> Result<OpOutput<()>> {
         // image file
-        let image_bytes = read_file(&req.image_path)?;
-        let image_filename = Path::new(&req.image_path)
-            .file_name()
-            .or_not_found("expected filename")?
-            .to_str()
-            .unwrap()
-            .to_string();
+        let image_path = Path::new(&req.image_path);
+        let image_bytes = read_file(image_path)?;
+        let image_filename = filename_string(image_path)?;
 
         let mgr = MediaManager::new(&self.media_folder, &self.media_db)?;
         let actual_image_name_after_adding = mgr.add_file(&image_filename, &image_bytes)?;
@@ -113,21 +107,15 @@ impl Collection {
         cloze_note
             .back_extra
             .clone_from(&fields[idxs.back_extra as usize]);
-        cloze_note.image_data = "".into();
         cloze_note.tags.clone_from(&note.tags);
 
         let image_file_name = &fields[idxs.image as usize];
-        let src = Self::extract_img_src(image_file_name).unwrap_or_else(|| "".to_owned());
+        let src = Self::extract_img_src(image_file_name).unwrap_or_default();
         let final_path = self.media_folder.join(src);
 
         if self.is_image_file(&final_path)? {
             cloze_note.image_data = read_file(&final_path)?;
-            cloze_note.image_file_name = final_path
-                .file_name()
-                .or_not_found("expected filename")?
-                .to_str()
-                .unwrap()
-                .to_string();
+            cloze_note.image_file_name = filename_string(&final_path)?;
         }
 
         Ok(cloze_note)
@@ -163,25 +151,24 @@ impl Collection {
         IMG_SRC.captures(html).map(|cap| cap[1].to_owned())
     }
 
-    fn is_image_file(&mut self, path: &PathBuf) -> Result<bool> {
-        let file_path = Path::new(&path);
-        let supported_extensions = ["jpg", "jpeg", "png", "gif", "svg", "webp", "ico", "avif"];
-
-        if file_path.exists() {
-            let meta = metadata(file_path)?;
-            if meta.is_file() {
-                if let Some(ext_osstr) = file_path.extension() {
-                    if let Some(ext_str) = ext_osstr.to_str() {
-                        if supported_extensions.contains(&ext_str.to_lowercase().as_str()) {
-                            return Ok(true);
-                        }
-                    }
-                }
-            }
+    fn is_image_file(&self, path: &Path) -> Result<bool> {
+        if !path.exists() {
+            return Ok(false);
         }
-
-        Ok(false)
+        if !metadata(path)?.is_file() {
+            return Ok(false);
+        }
+        let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+            return Ok(false);
+        };
+        let supported_extensions = ["jpg", "jpeg", "png", "gif", "svg", "webp", "ico", "avif"];
+        Ok(supported_extensions.contains(&ext.to_lowercase().as_str()))
     }
+}
+
+fn filename_string(path: &Path) -> Result<String> {
+    let name = path.file_name().or_not_found("expected filename")?;
+    Ok(name.to_str().unwrap().to_string())
 }
 
 impl Notetype {
@@ -212,9 +199,8 @@ fn get_field_indexes_by_tag(nt: &Notetype) -> Result<ImageOcclusionFieldIndexes>
 fn get_field_index(nt: &Notetype, field: ImageOcclusionField) -> Result<u32> {
     nt.fields
         .iter()
-        .enumerate()
-        .find(|(_idx, f)| f.config.tag == Some(field as u32))
-        .map(|(idx, _)| idx as u32)
+        .position(|f| f.config.tag == Some(field as u32))
+        .map(|idx| idx as u32)
         .ok_or(AnkiError::DatabaseCheckRequired)
 }
 

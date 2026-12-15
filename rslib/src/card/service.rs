@@ -85,8 +85,8 @@ impl crate::services::CardsService for Collection {
         &mut self,
         input: anki_proto::cards::SetFlagRequest,
     ) -> error::Result<anki_proto::collection::OpChangesWithCount> {
-        self.set_card_flag(&to_card_ids(input.card_ids), input.flag)
-            .map(Into::into)
+        let cids: Vec<_> = input.card_ids.into_iter().map(CardId).collect();
+        self.set_card_flag(&cids, input.flag).map(Into::into)
     }
 }
 
@@ -152,10 +152,6 @@ impl From<Card> for anki_proto::cards::Card {
             custom_data: c.custom_data,
         }
     }
-}
-
-fn to_card_ids(v: Vec<i64>) -> Vec<CardId> {
-    v.into_iter().map(CardId).collect()
 }
 
 impl From<anki_proto::cards::CardId> for CardId {

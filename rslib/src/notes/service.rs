@@ -102,25 +102,13 @@ impl crate::services::NotesService for Collection {
         &mut self,
         input: anki_proto::notes::RemoveNotesRequest,
     ) -> error::Result<anki_proto::collection::OpChangesWithCount> {
-        if !input.note_ids.is_empty() {
-            self.remove_notes(
-                &input
-                    .note_ids
-                    .into_iter()
-                    .map(Into::into)
-                    .collect::<Vec<_>>(),
-            )
+        let nids: Vec<NoteId> = if input.note_ids.is_empty() {
+            let cids: Vec<_> = input.card_ids.into_iter().map(Into::into).collect();
+            self.storage.note_ids_of_cards(&cids)?.into_iter().collect()
         } else {
-            let nids = self.storage.note_ids_of_cards(
-                &input
-                    .card_ids
-                    .into_iter()
-                    .map(Into::into)
-                    .collect::<Vec<_>>(),
-            )?;
-            self.remove_notes(&nids.into_iter().collect::<Vec<_>>())
-        }
-        .map(Into::into)
+            to_note_ids(input.note_ids)
+        };
+        self.remove_notes(&nids).map(Into::into)
     }
 
     fn cloze_numbers_in_note(
@@ -149,7 +137,7 @@ impl crate::services::NotesService for Collection {
         &mut self,
         input: anki_proto::notes::FieldNamesForNotesRequest,
     ) -> error::Result<anki_proto::notes::FieldNamesForNotesResponse> {
-        let nids: Vec<_> = input.nids.into_iter().map(NoteId).collect();
+        let nids = to_note_ids(input.nids);
         self.storage
             .field_names_for_notes(&nids)
             .map(|fields| anki_proto::notes::FieldNamesForNotesResponse { fields })
@@ -170,7 +158,7 @@ impl crate::services::NotesService for Collection {
         input: anki_proto::notes::NoteId,
     ) -> error::Result<anki_proto::cards::CardIds> {
         self.storage
-            .all_card_ids_of_note_in_template_order(NoteId(input.nid))
+            .all_card_ids_of_note_in_template_order(input.into())
             .map(|v| anki_proto::cards::CardIds {
                 cids: v.into_iter().map(Into::into).collect(),
             })
