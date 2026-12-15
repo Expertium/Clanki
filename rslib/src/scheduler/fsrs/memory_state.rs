@@ -579,6 +579,8 @@ pub(crate) struct UpdateMemoryStateEntry {
     pub total_presets: u32,
 }
 
+const CARD_BATCH_SIZE: usize = 1000;
+
 trait ChunkIntoVecs<T> {
     fn chunk_into_vecs(&mut self, chunk_size: usize) -> impl Iterator<Item = Vec<T>>;
 }
@@ -1118,31 +1120,42 @@ impl Collection {
         self.storage.update_card(card)
     }
 
+    fn cards_by_id(&mut self, card_ids: &[CardId]) -> Result<HashMap<CardId, Card>> {
+        Ok(self
+            .all_cards_for_ids(card_ids, false)?
+            .into_iter()
+            .map(|card| (card.id, card))
+            .collect())
+    }
+
     /// Cards whose merged review log holds no real review. Their memory state
     /// cannot be derived, so it is cleared - unless both devices already held
     /// the same state, which the conflict then gives no reason to touch (spec
     /// `sync.fsrs-reconcile-after-sync`).
     fn reconcile_itemless_cards_after_sync(
         &mut self,
-        cards: Vec<CardId>,
+        mut cards: Vec<CardId>,
         conflicts: &HashMap<CardId, FsrsSyncConflict>,
         last_revlog_info: &HashMap<CardId, LastRevlogInfo>,
         mut set_decay_and_desired_retention: impl FnMut(&mut Card),
         usn: Usn,
     ) -> Result<()> {
-        for card_id in cards {
-            let conflict = conflicts.get(&card_id).copied().unwrap_or_default();
-            let mut card = self.storage.get_card(card_id)?.or_not_found(card_id)?;
-            set_decay_and_desired_retention(&mut card);
-            if !conflict.memory_state_agreed {
-                card.memory_state = None;
+        for chunk in cards.chunk_into_vecs(CARD_BATCH_SIZE) {
+            let mut cards = self.cards_by_id(&chunk)?;
+            for card_id in chunk {
+                let conflict = conflicts.get(&card_id).copied().unwrap_or_default();
+                let mut card = cards.remove(&card_id).or_not_found(card_id)?;
+                set_decay_and_desired_retention(&mut card);
+                if !conflict.memory_state_agreed {
+                    card.memory_state = None;
+                }
+                if !conflict.last_review_time_agreed {
+                    card.last_review_time = last_revlog_info
+                        .get(&card_id)
+                        .and_then(|info| info.last_reviewed_at);
+                }
+                self.update_reconciled_card_after_sync(&mut card, usn)?;
             }
-            if !conflict.last_review_time_agreed {
-                card.last_review_time = last_revlog_info
-                    .get(&card_id)
-                    .and_then(|info| info.last_reviewed_at);
-            }
-            self.update_reconciled_card_after_sync(&mut card, usn)?;
         }
         Ok(())
     }
@@ -1159,8 +1172,6 @@ impl Collection {
         mut set_decay_and_desired_retention: impl FnMut(&mut Card),
         usn: Usn,
     ) -> Result<()> {
-        const FSRS_BATCH_SIZE: usize = 1000;
-
         let mut to_update = Vec::new();
         let mut fsrs_items = Vec::new();
         let mut starting_states = Vec::new();
@@ -1177,15 +1188,16 @@ impl Collection {
         p.apply_slice_in_place(&mut starting_states);
 
         for ((to_update, fsrs_items), starting_states) in to_update
-            .chunk_into_vecs(FSRS_BATCH_SIZE)
-            .zip_eq(fsrs_items.chunk_into_vecs(FSRS_BATCH_SIZE))
-            .zip_eq(starting_states.chunk_into_vecs(FSRS_BATCH_SIZE))
+            .chunk_into_vecs(CARD_BATCH_SIZE)
+            .zip_eq(fsrs_items.chunk_into_vecs(CARD_BATCH_SIZE))
+            .zip_eq(starting_states.chunk_into_vecs(CARD_BATCH_SIZE))
         {
             let memory_states = fsrs.memory_state_batch(fsrs_items, starting_states)?;
 
+            let mut cards = self.cards_by_id(&to_update)?;
             for (card_id, memory_state) in to_update.into_iter().zip_eq(memory_states) {
                 let conflict = conflicts.get(&card_id).copied().unwrap_or_default();
-                let mut card = self.storage.get_card(card_id)?.or_not_found(card_id)?;
+                let mut card = cards.remove(&card_id).or_not_found(card_id)?;
                 set_decay_and_desired_retention(&mut card);
                 card.memory_state = Some(fsrs_memory_state_for_fsrs(fsrs, memory_state));
                 let last_info = last_revlog_info.get(&card_id);
@@ -1275,30 +1287,37 @@ impl Collection {
         usn: Usn,
         mut on_updated_card: impl FnMut() -> Result<()>,
     ) -> Result<()> {
-        for card_id in cards {
-            let mut card = self.storage.get_card(card_id)?.or_not_found(card_id)?;
-            let original = card.clone();
-            card.clear_fsrs_data();
-            self.update_card_inner(&mut card, original, usn)?;
-            on_updated_card()?
+        let mut cards = cards.collect_vec();
+        for chunk in cards.chunk_into_vecs(CARD_BATCH_SIZE) {
+            let mut cards = self.cards_by_id(&chunk)?;
+            for card_id in chunk {
+                let mut card = cards.remove(&card_id).or_not_found(card_id)?;
+                let original = card.clone();
+                card.clear_fsrs_data();
+                self.update_card_inner(&mut card, original, usn)?;
+                on_updated_card()?
+            }
         }
         Ok(())
     }
 
     fn update_memory_state_for_itemless_cards(
         &mut self,
-        cards: Vec<CardId>,
+        mut cards: Vec<CardId>,
         mut set_decay_and_desired_retention: impl FnMut(&mut Card),
         usn: Usn,
         mut on_updated_card: impl FnMut() -> Result<()>,
     ) -> Result<()> {
-        for card_id in cards {
-            let mut card = self.storage.get_card(card_id)?.or_not_found(card_id)?;
-            let original = card.clone();
-            set_decay_and_desired_retention(&mut card);
-            card.memory_state = None;
-            self.update_card_inner(&mut card, original, usn)?;
-            on_updated_card()?;
+        for chunk in cards.chunk_into_vecs(CARD_BATCH_SIZE) {
+            let mut cards = self.cards_by_id(&chunk)?;
+            for card_id in chunk {
+                let mut card = cards.remove(&card_id).or_not_found(card_id)?;
+                let original = card.clone();
+                set_decay_and_desired_retention(&mut card);
+                card.memory_state = None;
+                self.update_card_inner(&mut card, original, usn)?;
+                on_updated_card()?;
+            }
         }
         Ok(())
     }
@@ -1314,8 +1333,6 @@ impl Collection {
         usn: Usn,
         mut on_updated_card: impl FnMut() -> Result<()>,
     ) -> Result<()> {
-        const FSRS_BATCH_SIZE: usize = 1000;
-
         let mut to_update = Vec::new();
         let mut fsrs_items = Vec::new();
         let mut starting_states = Vec::new();
@@ -1337,8 +1354,8 @@ impl Collection {
         // Each card's state depends on its own reviews only, so the batches
         // are computed in parallel, each batch as before.
         let memory_states: Vec<Vec<FsrsMemoryState>> = fsrs_items
-            .chunk_into_vecs(FSRS_BATCH_SIZE)
-            .zip_eq(starting_states.chunk_into_vecs(FSRS_BATCH_SIZE))
+            .chunk_into_vecs(CARD_BATCH_SIZE)
+            .zip_eq(starting_states.chunk_into_vecs(CARD_BATCH_SIZE))
             .collect_vec()
             .into_par_iter()
             .map(
@@ -1353,15 +1370,11 @@ impl Collection {
             .collect::<Result<_>>()?;
 
         for (to_update, memory_states) in to_update
-            .chunk_into_vecs(FSRS_BATCH_SIZE)
+            .chunk_into_vecs(CARD_BATCH_SIZE)
             .zip_eq(memory_states)
         {
             // the batch's cards in one read, not one read per card
-            let mut cards: HashMap<CardId, Card> = self
-                .all_cards_for_ids(&to_update, false)?
-                .into_iter()
-                .map(|card| (card.id, card))
-                .collect();
+            let mut cards = self.cards_by_id(&to_update)?;
             for (card_id, mut memory_state) in to_update.into_iter().zip_eq(memory_states) {
                 let mut card = cards.remove(&card_id).or_not_found(card_id)?;
                 let original = card.clone();
