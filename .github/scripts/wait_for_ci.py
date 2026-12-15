@@ -23,7 +23,9 @@ def resolve_commit(repo: str | None, commit: str) -> str:
     if FULL_COMMIT_SHA.fullmatch(commit):
         return commit.lower()
     if not repo:
-        raise ValueError("--repo is required when --commit is a branch, tag, or short SHA")
+        raise ValueError(
+            "--repo is required when --commit is a branch, tag, or short SHA"
+        )
 
     encoded_commit = quote(commit, safe="")
     result = subprocess.run(
@@ -39,11 +41,7 @@ def resolve_commit(repo: str | None, commit: str) -> str:
 
 
 def select_ci_run(runs: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
-    for run in runs:
-        if run.get("event") in RELEVANT_EVENTS:
-            return run
-
-    return None
+    return next((run for run in runs if run.get("event") in RELEVANT_EVENTS), None)
 
 
 def run_has_passed(run: dict[str, Any] | None) -> bool:

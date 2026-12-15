@@ -9,7 +9,7 @@ def test_flags():
     n = col.newNote()
     n["Front"] = "one"
     n["Back"] = "two"
-    cnt = col.addNote(n)
+    col.addNote(n)
     c = n.cards()[0]
     # make sure higher bits are preserved
     origBits = 0b101 << 3

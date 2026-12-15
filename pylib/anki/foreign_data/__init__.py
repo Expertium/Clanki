@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Union
 
 from anki.consts import STARTING_FACTOR_FRACTION
 from anki.decks import DeckId
