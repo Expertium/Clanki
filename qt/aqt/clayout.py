@@ -11,7 +11,6 @@ from typing import Any, Match, cast
 
 import aqt
 import aqt.forms
-import aqt.operations
 from anki import stdmodels
 from anki.collection import OpChanges
 from anki.consts import *
@@ -163,10 +162,8 @@ class CardLayout(QDialog):
         chars_allowed = 30
         field_names: list[str] = []
         for m in matches:
-            # strip off mustache
-            m = re.sub(r"[{}]", "", m)
-            # strip off modifiers
-            m = m.split(":")[-1]
+            # strip off mustache and modifiers
+            m = re.sub(r"[{}]", "", m).split(":")[-1]
             # don't show 'FrontSide'
             if m == "FrontSide":
                 continue
@@ -182,42 +179,24 @@ class CardLayout(QDialog):
         return s
 
     def setupShortcuts(self) -> None:
-        self.tform.front_button.setToolTip(shortcut("Ctrl+1"))
-        self.tform.back_button.setToolTip(shortcut("Ctrl+2"))
-        self.tform.style_button.setToolTip(shortcut("Ctrl+3"))
-        QShortcut(  # type: ignore
-            QKeySequence("Ctrl+1"),
-            self,
-            activated=self.tform.front_button.click,
-        )
-        QShortcut(  # type: ignore
-            QKeySequence("Ctrl+2"),
-            self,
-            activated=self.tform.back_button.click,
-        )
-        QShortcut(  # type: ignore
-            QKeySequence("Ctrl+3"),
-            self,
-            activated=self.tform.style_button.click,
-        )
-        QShortcut(  # type: ignore
-            QKeySequence("F3"),
-            self,
-            activated=lambda: (
+        for button, key in (
+            (self.tform.front_button, "Ctrl+1"),
+            (self.tform.back_button, "Ctrl+2"),
+            (self.tform.style_button, "Ctrl+3"),
+        ):
+            button.setToolTip(shortcut(key))
+            QShortcut(QKeySequence(key), self, activated=button.click)  # type: ignore
+
+        def previous() -> None:
+            if self.ord > 0:
                 self.update_current_ordinal_and_redraw(self.ord - 1)
-                if self.ord - 1 > -1
-                else None
-            ),
-        )
-        QShortcut(  # type: ignore
-            QKeySequence("F4"),
-            self,
-            activated=lambda: (
+
+        def following() -> None:
+            if self.ord + 1 < len(self.templates):
                 self.update_current_ordinal_and_redraw(self.ord + 1)
-                if self.ord + 1 < len(self.templates)
-                else None
-            ),
-        )
+
+        QShortcut(QKeySequence("F3"), self, activated=previous)  # type: ignore
+        QShortcut(QKeySequence("F4"), self, activated=following)  # type: ignore
         for i in range(min(len(self.cloze_numbers), 9)):
             QShortcut(  # type: ignore
                 QKeySequence(f"Alt+{i + 1}"),
@@ -240,8 +219,7 @@ class CardLayout(QDialog):
         split.setCollapsible(0, False)
 
         right = QWidget()
-        self.pform = aqt.forms.preview.Ui_Form()
-        pform = self.pform
+        pform = self.pform = aqt.forms.preview.Ui_Form()
         pform.setupUi(right)
         pform.preview_front.setText(tr.card_templates_front_preview())
         pform.preview_back.setText(tr.card_templates_back_preview())
@@ -316,14 +294,11 @@ class CardLayout(QDialog):
         self._renderPreview()
 
     def on_editor_toggled(self) -> None:
-        if self.tform.front_button.isChecked():
-            self.current_editor_index = 0
-            self.pform.preview_front.setChecked(True)
-            self.on_preview_toggled()
-            self.add_field_button.setHidden(False)
-        elif self.tform.back_button.isChecked():
-            self.current_editor_index = 1
-            self.pform.preview_back.setChecked(True)
+        front = self.tform.front_button.isChecked()
+        if front or self.tform.back_button.isChecked():
+            self.current_editor_index = 0 if front else 1
+            preview = self.pform.preview_front if front else self.pform.preview_back
+            preview.setChecked(True)
             self.on_preview_toggled()
             self.add_field_button.setHidden(False)
         else:
@@ -351,7 +326,6 @@ class CardLayout(QDialog):
         self.preview_web = AnkiWebView(kind=AnkiWebViewKind.CARD_LAYOUT)
         pform.verticalLayout.addWidget(self.preview_web)
         pform.verticalLayout.setStretch(1, 99)
-        pform.preview_front.isChecked()
         qconnect(pform.preview_front.clicked, self.on_preview_toggled)
         qconnect(pform.preview_back.clicked, self.on_preview_toggled)
         pform.preview_settings.setText(
@@ -449,31 +423,23 @@ class CardLayout(QDialog):
 
     def setupButtons(self) -> None:
         l = self.buttons = QHBoxLayout()
-        help = QPushButton(tr.actions_help())
-        help.setAutoDefault(False)
-        l.addWidget(help)
-        qconnect(help.clicked, self.onHelp)
-        l.addStretch()
-        self.add_field_button = QPushButton(tr.fields_add_field())
-        self.add_field_button.setAutoDefault(False)
-        l.addWidget(self.add_field_button)
-        qconnect(self.add_field_button.clicked, self.onAddField)
-        if not self._isCloze():
-            flip = QPushButton(tr.card_templates_flip())
-            flip.setAutoDefault(False)
-            l.addWidget(flip)
-            qconnect(flip.clicked, self.onFlip)
-        l.addStretch()
-        save = QPushButton(tr.actions_save())
-        save.setAutoDefault(False)
-        save.setShortcut(QKeySequence("Ctrl+Return"))
-        l.addWidget(save)
-        qconnect(save.clicked, self.accept)
 
-        close = QPushButton(tr.actions_cancel())
-        close.setAutoDefault(False)
-        l.addWidget(close)
-        qconnect(close.clicked, self.reject)
+        def add_button(text: str, slot: Callable[[], None]) -> QPushButton:
+            button = QPushButton(text)
+            button.setAutoDefault(False)
+            l.addWidget(button)
+            qconnect(button.clicked, slot)
+            return button
+
+        add_button(tr.actions_help(), self.onHelp)
+        l.addStretch()
+        self.add_field_button = add_button(tr.fields_add_field(), self.onAddField)
+        if not self._isCloze():
+            add_button(tr.card_templates_flip(), self.onFlip)
+        l.addStretch()
+        save = add_button(tr.actions_save(), self.accept)
+        save.setShortcut(QKeySequence("Ctrl+Return"))
+        add_button(tr.actions_cancel(), self.reject)
 
     # Reading/writing question/answer/css
     ##########################################################################
@@ -483,18 +449,17 @@ class CardLayout(QDialog):
             return self.templates[0]
         return self.templates[self.ord]
 
-    def fill_fields_from_template(self) -> None:
-        t = self.current_template()
-        self.ignore_change_signals = True
-
+    def _editor_target(self) -> tuple[dict, str]:
         if self.current_editor_index == 0:
-            text = t["qfmt"]
-        elif self.current_editor_index == 1:
-            text = t["afmt"]
-        else:
-            text = self.model["css"]
+            return self.current_template(), "qfmt"
+        if self.current_editor_index == 1:
+            return self.current_template(), "afmt"
+        return self.model, "css"
 
-        self.tform.edit_area.setPlainText(text)
+    def fill_fields_from_template(self) -> None:
+        target, key = self._editor_target()
+        self.ignore_change_signals = True
+        self.tform.edit_area.setPlainText(target[key])
         self.ignore_change_signals = False
 
     def write_edits_to_template_and_redraw(self) -> None:
@@ -502,16 +467,8 @@ class CardLayout(QDialog):
             return
 
         self.change_tracker.mark_basic()
-
-        text = self.tform.edit_area.toPlainText()
-
-        if self.current_editor_index == 0:
-            self.current_template()["qfmt"] = text
-        elif self.current_editor_index == 1:
-            self.current_template()["afmt"] = text
-        else:
-            self.model["css"] = text
-
+        target, key = self._editor_target()
+        target[key] = self.tform.edit_area.toPlainText()
         self.renderPreview()
 
     # Preview
@@ -542,19 +499,18 @@ class CardLayout(QDialog):
         )
 
         ti = self.maybeTextInput
+        is_front = self.pform.preview_front.isChecked()
 
         bodyclass = theme_manager.body_classes_for_card_ord(
             c.ord, self.night_mode_is_enabled
         )
 
-        if self.pform.preview_front.isChecked():
-            q = ti(self.mw.prepare_card_text_for_display(c.question()))
-            q = gui_hooks.card_will_show(q, c, "clayoutQuestion")
-            text = q
+        if is_front:
+            text = ti(self.mw.prepare_card_text_for_display(c.question()))
+            text = gui_hooks.card_will_show(text, c, "clayoutQuestion")
         else:
-            a = ti(self.mw.prepare_card_text_for_display(c.answer()), type="a")
-            a = gui_hooks.card_will_show(a, c, "clayoutAnswer")
-            text = a
+            text = ti(self.mw.prepare_card_text_for_display(c.answer()), type="a")
+            text = gui_hooks.card_will_show(text, c, "clayoutAnswer")
 
         # use _showAnswer to avoid the longer delay
         self.preview_web.eval(f"_showAnswer({json.dumps(text)},'{bodyclass}');")
@@ -567,14 +523,11 @@ class CardLayout(QDialog):
 
             if c.autoplay():
                 self.preview_web.setPlaybackRequiresGesture(False)
-                if self.pform.preview_front.isChecked():
-                    audio = c.question_av_tags()
-                else:
-                    audio = c.answer_av_tags()
+                audio = c.question_av_tags() if is_front else c.answer_av_tags()
             else:
                 audio = []
                 self.preview_web.setPlaybackRequiresGesture(True)
-            side = "question" if self.pform.preview_front.isChecked() else "answer"
+            side = "question" if is_front else "answer"
             gui_hooks.av_player_will_play_tags(
                 audio,
                 side,
@@ -646,10 +599,7 @@ class CardLayout(QDialog):
         self.mm.remove_template(self.model, template)
 
         # ensure current ordinal is within bounds
-        idx = self.ord
-        if idx >= len(self.templates):
-            self.ord = len(self.templates) - 1
-
+        self.ord = min(self.ord, len(self.templates) - 1)
         self.redraw_everything()
 
     def onRename(self) -> None:
@@ -677,9 +627,7 @@ class CardLayout(QDialog):
             pos = int(pos_txt)
         except ValueError:
             return
-        if pos < 1 or pos > n:
-            return
-        if pos == current_pos:
+        if pos < 1 or pos > n or pos == current_pos:
             return
         new_idx = pos - 1
         if not self.change_tracker.mark_schema():
@@ -783,50 +731,30 @@ class CardLayout(QDialog):
     def onMore(self) -> None:
         m = QMenu(self)
 
-        a = m.addAction(
-            tr.actions_with_ellipsis(action=tr.card_templates_restore_to_default())
-        )
-        assert a is not None
-        qconnect(
-            a.triggered,
+        def add_action(text: str, handler: Callable[[], None]) -> None:
+            action = m.addAction(text)
+            assert action is not None
+            qconnect(action.triggered, handler)
+
+        add_action(
+            tr.actions_with_ellipsis(action=tr.card_templates_restore_to_default()),
             lambda: self.on_restore_to_default(),  # noqa: PLW0108
         )
 
         if not self._isCloze():
-            a = m.addAction(tr.card_templates_add_card_type())
-            assert a is not None
-            qconnect(a.triggered, self.onAddCard)
-
-            a = m.addAction(tr.card_templates_remove_card_type())
-            assert a is not None
-            qconnect(a.triggered, self.onRemove)
-
-            a = m.addAction(tr.card_templates_rename_card_type())
-            assert a is not None
-            qconnect(a.triggered, self.onRename)
-
-            a = m.addAction(tr.card_templates_reposition_card_type())
-            assert a is not None
-            qconnect(a.triggered, self.onReorder)
+            add_action(tr.card_templates_add_card_type(), self.onAddCard)
+            add_action(tr.card_templates_remove_card_type(), self.onRemove)
+            add_action(tr.card_templates_rename_card_type(), self.onRename)
+            add_action(tr.card_templates_reposition_card_type(), self.onReorder)
 
             m.addSeparator()
 
             t = self.current_template()
-            if t["did"]:
-                s = tr.card_templates_on()
-            else:
-                s = tr.card_templates_off()
-            a = m.addAction(tr.card_templates_deck_override() + s)
-            assert a is not None
-            qconnect(a.triggered, self.onTargetDeck)
+            s = tr.card_templates_on() if t["did"] else tr.card_templates_off()
+            add_action(tr.card_templates_deck_override() + s, self.onTargetDeck)
 
-        a = m.addAction(tr.card_templates_copy_info())
-        assert a is not None
-        qconnect(a.triggered, self.onCopyMarkdown)
-
-        a = m.addAction(tr.card_templates_browser_appearance())
-        assert a is not None
-        qconnect(a.triggered, self.onBrowserDisplay)
+        add_action(tr.card_templates_copy_info(), self.onCopyMarkdown)
+        add_action(tr.card_templates_browser_appearance(), self.onBrowserDisplay)
 
         m.popup(self.topAreaForm.templateOptions.mapToGlobal(QPoint(0, 0)))
 
@@ -854,9 +782,8 @@ class CardLayout(QDialog):
             t["bfont"] = f.font.currentFont().family()
             t["bsize"] = f.fontSize.value()
         else:
-            for key in ("bfont", "bsize"):
-                if key in t:
-                    del t[key]
+            t.pop("bfont", None)
+            t.pop("bsize", None)
 
     def onTargetDeck(self) -> None:
         from aqt.tagedit import TagEdit
@@ -867,10 +794,7 @@ class CardLayout(QDialog):
         disable_help_button(d)
         d.setMinimumWidth(400)
         l = QVBoxLayout()
-        lab = QLabel(
-            tr.card_templates_enter_deck_to_place_new(val="%s")
-            % self.current_template()["name"]
-        )
+        lab = QLabel(tr.card_templates_enter_deck_to_place_new(val="%s") % t["name"])
         lab.setWordWrap(True)
         l.addWidget(lab)
         te = TagEdit(d, type=1)
@@ -902,10 +826,7 @@ class CardLayout(QDialog):
         form.fields.setCurrentRow(0)
         form.font.setCurrentFont(QFont("Arial"))
         form.size.setValue(20)
-        if not diag.exec():
-            return
-        row = form.fields.currentIndex().row()
-        if row >= 0:
+        if diag.exec() and (row := form.fields.currentIndex().row()) >= 0:
             self._addField(
                 fields[row],
                 form.font.currentFont().family(),
@@ -997,20 +918,15 @@ class SelectStockNotetype(QDialog):
         disable_help_button(self)
         stock_types = stdmodels.get_stock_notetypes(mw.col)
 
-        for name, func in stock_types:
+        for name, _ in stock_types:
             item = QListWidgetItem(name)
             self.dialog.models.addItem(item)
         self.dialog.models.setCurrentRow(0)
         # the list widget will swallow the enter key
         s = QShortcut(QKeySequence("Return"), self)
         qconnect(s.activated, self.accept)
-        # help
-        # self.dialog.buttonBox.standardButton(QDialogButtonBox.StandardButton.Help).
         self.on_success = on_success
         self.show()
-
-    def reject(self) -> None:
-        QDialog.reject(self)
 
     def accept(self) -> None:
         kind = cast(StockNotetype.Kind.ValueType, self.dialog.models.currentRow())
