@@ -94,14 +94,11 @@ export function hasCalibration(series: ReviewMetricsProgress_Series): boolean {
 export function chooserOptions(
     progress: ReviewMetricsProgress | null,
 ): { algorithm: SchedulingAlgorithm; label: string; available: boolean }[] {
-    if (!progress) {
-        return [];
-    }
-    return progress.series.map((series) => ({
+    return progress?.series.map((series) => ({
         algorithm: series.algorithm,
         label: algorithmName(series.algorithm),
         available: hasCalibration(series),
-    }));
+    })) ?? [];
 }
 
 /**
@@ -113,10 +110,7 @@ export function chosenAlgorithm(
     progress: ReviewMetricsProgress | null,
     chosen: SchedulingAlgorithm | null,
 ): SchedulingAlgorithm | null {
-    if (!progress) {
-        return null;
-    }
-    const drawable = progress.series.filter(hasCalibration);
+    const drawable = progress?.series.filter(hasCalibration) ?? [];
     if (chosen !== null && drawable.some((series) => series.algorithm === chosen)) {
         return chosen;
     }
@@ -128,14 +122,14 @@ export function calibrationSeries(
     chosen: SchedulingAlgorithm | null,
 ): CalibrationSeries | null {
     const algorithm = chosenAlgorithm(progress, chosen);
-    if (algorithm === null || !progress) {
+    const series = progress?.series.find((one) => one.algorithm === algorithm);
+    if (!series) {
         return null;
     }
-    const series = progress.series.find((one) => one.algorithm === algorithm)!;
     return {
-        algorithm,
-        label: algorithmName(algorithm),
-        colour: ALGORITHM_COLOURS[algorithm] ?? COUNT_COLOUR,
+        algorithm: series.algorithm,
+        label: algorithmName(series.algorithm),
+        colour: ALGORITHM_COLOURS[series.algorithm] ?? COUNT_COLOUR,
         points: binPoints(series.bins),
         reviews: series.reviews,
         averagePredicted: series.averagePredicted,

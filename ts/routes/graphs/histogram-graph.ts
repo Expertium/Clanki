@@ -42,9 +42,8 @@ export function histogramGraph(
     if (!data) {
         setDataAvailable(svg, false);
         return;
-    } else {
-        setDataAvailable(svg, true);
     }
+    setDataAvailable(svg, true);
 
     const binValue = data.binValue ?? ((bin: Bin<any, any>) => bin.length);
 
@@ -81,19 +80,17 @@ export function histogramGraph(
     // x bars
 
     function barWidth(d: Bin<number, number>): number {
-        const width = Math.max(0, x(d.x1!) - x(d.x0!) - 1);
-        return width ?? 0;
+        return Math.max(0, x(d.x1!) - x(d.x0!) - 1);
     }
 
-    const updateBar = (sel: any): any => {
-        return sel
+    const updateBar = (sel: any): any =>
+        sel
             .attr("width", barWidth)
             .transition(trans)
             .attr("x", (d: any) => x(d.x0))
             .attr("y", (d: any) => y(binValue(d))!)
             .attr("height", (d: any) => y(0)! - y(binValue(d))!)
             .attr("fill", (d: any) => data.colourScale(d.x1));
-    };
 
     svg.select("g.bars")
         .selectAll("rect")
@@ -113,12 +110,10 @@ export function histogramGraph(
 
     // cumulative area
 
-    const areaCounts = data.bins.map((d) => binValue(d));
-    areaCounts.unshift(0);
-    const areaData = cumsum(areaCounts);
+    const areaData = cumsum([0, ...data.bins.map(binValue)]);
     const yAreaScale = y.copy().domain([0, data.total]).nice();
 
-    if (data.showArea && data.bins.length && areaData.slice(-1)[0]) {
+    if (data.showArea && data.bins.length && areaData[areaData.length - 1]) {
         svg.select<SVGGElement>(".y2-ticks")
             .call((selection) =>
                 selection.transition(trans).call(
@@ -136,13 +131,7 @@ export function histogramGraph(
                 "d",
                 area()
                     .curve(curveBasis)
-                    .x((_d, idx) => {
-                        if (idx === 0) {
-                            return x(data.bins[0].x0!)!;
-                        } else {
-                            return x(data.bins[idx - 1].x1!)!;
-                        }
-                    })
+                    .x((_d, idx) => idx === 0 ? x(data.bins[0].x0!)! : x(data.bins[idx - 1].x1!)!)
                     .y0(bounds.height - bounds.marginBottom)
                     .y1((d: any) => yAreaScale(d)!) as any,
             );

@@ -61,23 +61,7 @@ export class HandlerList<T> {
 
         return new TriggerItem(
             (callback: Handler<T>, doClear: Callback): void => {
-                const handlerAccess = {
-                    callback(args: T): Promise<void> {
-                        const result = callback(args);
-                        if (once) {
-                            doClear();
-                        }
-                        return result;
-                    },
-                    clear(): void {
-                        if (once) {
-                            doClear();
-                        }
-                    },
-                };
-
-                this.#list.push(handlerAccess);
-                handler = handlerAccess.callback;
+                handler = this.addHandler(callback, once, doClear).callback;
             },
             () => {
                 if (handler) {
@@ -104,32 +88,35 @@ export class HandlerList<T> {
             }
         };
 
-        const handlerAccess = {
-            callback: (args: T): Promise<void> => {
+        offHandler = this.addHandler(handler, once, off).callback;
+        return off;
+    }
+
+    private addHandler(
+        handler: Handler<T>,
+        once: boolean,
+        onClear: Callback,
+    ): HandlerAccess<T> {
+        const handlerAccess: HandlerAccess<T> = {
+            callback(args: T): Promise<void> {
                 const result = handler(args);
                 if (once) {
-                    off();
+                    onClear();
                 }
                 return result;
             },
             clear(): void {
                 if (once) {
-                    off();
+                    onClear();
                 }
             },
         };
-
-        offHandler = handlerAccess.callback;
-
         this.#list.push(handlerAccess);
-        return off;
+        return handlerAccess;
     }
 
     private off(handler: Handler<T>): void {
-        const index = this.#list.findIndex(
-            (value: HandlerAccess<T>): boolean => value.callback === handler,
-        );
-
+        const index = this.#list.findIndex((value) => value.callback === handler);
         if (index >= 0) {
             this.#list.splice(index, 1);
         }
@@ -140,13 +127,9 @@ export class HandlerList<T> {
     }
 
     dispatch(args: T): Promise<void> {
-        const promises: Promise<void>[] = [];
-
-        for (const { callback } of [...this]) {
-            promises.push(callback(args));
-        }
-
-        return Promise.all(promises) as unknown as Promise<void>;
+        return Promise.all(
+            [...this].map(({ callback }) => callback(args)),
+        ) as unknown as Promise<void>;
     }
 
     clear(): void {

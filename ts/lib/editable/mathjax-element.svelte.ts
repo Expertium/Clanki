@@ -22,6 +22,11 @@ function trimBreaks(text: string): string {
         .replace(/\n*$/, "");
 }
 
+function wrapMathjax(text: string, block: boolean): string {
+    const blockAttribute = block ? ` block="true"` : "";
+    return `<${Mathjax.tagName}${blockAttribute}>${trimBreaks(text)}</${Mathjax.tagName}>`;
+}
+
 export const mathjaxConfig = $state({
     enabled: true,
 });
@@ -36,7 +41,7 @@ export const Mathjax: DecoratedElementConstructor = class Mathjax extends HTMLEl
     static tagName = "anki-mathjax";
 
     static toStored(undecorated: string): string {
-        const stored = undecorated.replace(
+        return undecorated.replace(
             mathjaxTagPattern,
             (_match: string, block: string | undefined, text: string) => {
                 const trimmed = trimBreaks(text);
@@ -45,8 +50,6 @@ export const Mathjax: DecoratedElementConstructor = class Mathjax extends HTMLEl
                     : `\\(${trimmed}\\)`;
             },
         );
-
-        return stored;
     }
 
     static toUndecorated(stored: string): string {
@@ -54,14 +57,8 @@ export const Mathjax: DecoratedElementConstructor = class Mathjax extends HTMLEl
             return stored;
         }
         return stored
-            .replace(mathjaxBlockDelimiterPattern, (_match: string, text: string) => {
-                const trimmed = trimBreaks(text);
-                return `<${Mathjax.tagName} block="true">${trimmed}</${Mathjax.tagName}>`;
-            })
-            .replace(mathjaxInlineDelimiterPattern, (_match: string, text: string) => {
-                const trimmed = trimBreaks(text);
-                return `<${Mathjax.tagName}>${trimmed}</${Mathjax.tagName}>`;
-            });
+            .replace(mathjaxBlockDelimiterPattern, (_match: string, text: string) => wrapMathjax(text, true))
+            .replace(mathjaxInlineDelimiterPattern, (_match: string, text: string) => wrapMathjax(text, false));
     }
 
     block = false;
@@ -87,19 +84,12 @@ export const Mathjax: DecoratedElementConstructor = class Mathjax extends HTMLEl
             return;
         }
 
-        switch (name) {
-            case "block":
-                this.block = newValue !== "false";
-                if (this.props) { this.props.block = this.block; }
-                this.frame?.setAttribute("block", String(this.block));
-                break;
-
-            case "data-mathjax":
-                if (typeof newValue !== "string") {
-                    return;
-                }
-                if (this.props) { this.props.mathjax = newValue; }
-                break;
+        if (name === "block") {
+            this.block = newValue !== "false";
+            if (this.props) { this.props.block = this.block; }
+            this.frame?.setAttribute("block", String(this.block));
+        } else if (name === "data-mathjax" && typeof newValue === "string" && this.props) {
+            this.props.mathjax = newValue;
         }
     }
 
@@ -137,13 +127,10 @@ export const Mathjax: DecoratedElementConstructor = class Mathjax extends HTMLEl
         this.props = props;
 
         if (this.hasAttribute("focusonmount")) {
-            let position: [number, number] | undefined = undefined;
-
-            if (this.getAttribute("focusonmount")!.length > 0) {
-                position = this.getAttribute("focusonmount")!
-                    .split(",")
-                    .map(Number) as [number, number];
-            }
+            const attribute = this.getAttribute("focusonmount")!;
+            const position = attribute.length > 0
+                ? attribute.split(",").map(Number) as [number, number]
+                : undefined;
 
             tick().then(() => {
                 this.component?.moveCaretAfter(position);

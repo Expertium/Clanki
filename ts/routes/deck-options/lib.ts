@@ -267,21 +267,16 @@ export class DeckOptionsState {
     }
 
     incompatibleFsrsParamPresetNames(): string[] {
-        return this.configs.flatMap(({ config }) => {
-            const inner = config.config;
-            if (!inner || fsrsParamDiagnostics(inner.fsrsParams7).valid) {
-                return [];
-            }
-
-            return [config.name];
-        });
+        return this.configs
+            .filter(({ config }) => this.hasInvalidFsrsParams(config.config))
+            .map(({ config }) => config.name);
     }
 
     clearIncompatibleFsrsParams(): number {
         let cleared = 0;
         for (const config of this.configs.map((c) => c.config)) {
             const inner = config.config;
-            if (!inner || fsrsParamDiagnostics(inner.fsrsParams7).valid) {
+            if (!this.hasInvalidFsrsParams(inner)) {
                 continue;
             }
 
@@ -297,6 +292,12 @@ export class DeckOptionsState {
         }
 
         return cleared;
+    }
+
+    private hasInvalidFsrsParams(
+        inner: DeckConfig_Config | undefined,
+    ): inner is DeckConfig_Config {
+        return !!inner && !fsrsParamDiagnostics(inner.fsrsParams7).valid;
     }
 
     /**
@@ -394,12 +395,10 @@ export class DeckOptionsState {
         const algorithm = get(this.schedulingAlgorithm);
         const modifiedConfigsExcludingCurrent = this.configs
             .map((c) => c.config)
-            .filter((c, idx) => {
-                return (
-                    idx !== this.selectedIdx
-                    && (c.id === 0n || this.modifiedConfigs.has(c.id))
-                );
-            });
+            .filter((c, idx) =>
+                idx !== this.selectedIdx
+                && (c.id === 0n || this.modifiedConfigs.has(c.id))
+            );
         const configs = [
             ...modifiedConfigsExcludingCurrent,
             // current must come last, even if unmodified
@@ -410,18 +409,7 @@ export class DeckOptionsState {
             removedConfigIds: this.removedConfigs,
             configs,
             mode,
-            // the collection-wide settings are not sent: they are Preferences
-            // settings (spec deck-options.collection-wide-in-preferences)
-            limits: get(this.deckLimits),
-            newCardsIgnoreReviewLimit: get(this.newCardsIgnoreReviewLimit),
-            loadBalancerEnabled: get(this.loadBalancerEnabled),
-            fsrs: get(this.fsrs),
-            fsrsShortTermWithStepsEnabled: get(this.fsrsShortTermWithStepsEnabled),
-            reviewFuzzEnabled: get(this.reviewFuzzEnabled),
-            reviewFuzzBase: get(this.reviewFuzzBase),
-            reviewFuzzFactorShort: get(this.reviewFuzzFactorShort),
-            reviewFuzzFactorMid: get(this.reviewFuzzFactorMid),
-            reviewFuzzFactorLong: get(this.reviewFuzzFactorLong),
+            ...this.settingsSnapshot(),
             // only a change is sent: it asks whether to reschedule
             schedulingAlgorithm: algorithm !== this.savedSchedulingAlgorithm ? algorithm : undefined,
         };
@@ -464,11 +452,7 @@ export class DeckOptionsState {
 
     private ensureNewNameUnique(name: string): string {
         const idx = this.configs.findIndex((e) => e.config.name === name);
-        if (idx !== -1) {
-            return name + (new Date().getTime() / 1000).toFixed(0);
-        } else {
-            return name;
-        }
+        return idx === -1 ? name : name + (new Date().getTime() / 1000).toFixed(0);
     }
 
     private updateCurrentConfig(): void {
@@ -501,21 +485,17 @@ export class DeckOptionsState {
     }
 
     private getConfigList(): ConfigListEntry[] {
-        const list: ConfigListEntry[] = this.configs.map((c, idx) => {
-            const useCount = c.useCount + (idx === this.selectedIdx ? 1 : 0);
-            return {
-                name: c.config.name,
-                current: idx === this.selectedIdx,
-                idx,
-                useCount,
-            };
-        });
-        return list;
+        return this.configs.map((c, idx) => ({
+            name: c.config.name,
+            current: idx === this.selectedIdx,
+            idx,
+            useCount: c.useCount + (idx === this.selectedIdx ? 1 : 0),
+        }));
     }
 
-    private getAllConfigs(): AllConfigs {
-        return cloneDeep({
-            configs: this.configs.map((c) => c.config),
+    /** The collection-wide settings (spec deck-options.collection-wide-in-preferences). */
+    private settingsSnapshot() {
+        return {
             limits: get(this.deckLimits),
             newCardsIgnoreReviewLimit: get(this.newCardsIgnoreReviewLimit),
             loadBalancerEnabled: get(this.loadBalancerEnabled),
@@ -526,6 +506,13 @@ export class DeckOptionsState {
             reviewFuzzFactorShort: get(this.reviewFuzzFactorShort),
             reviewFuzzFactorMid: get(this.reviewFuzzFactorMid),
             reviewFuzzFactorLong: get(this.reviewFuzzFactorLong),
+        };
+    }
+
+    private getAllConfigs(): AllConfigs {
+        return cloneDeep({
+            configs: this.configs.map((c) => c.config),
+            ...this.settingsSnapshot(),
             currentConfig: get(this.currentConfig),
         });
     }
