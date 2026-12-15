@@ -111,6 +111,43 @@ pub(crate) const STALE_PRESETS_PART_ROWS: usize = 8_192;
 /// read in one piece instead.
 const STALE_PRESETS_READ_ATTEMPTS: usize = 3;
 
+/// Uncovered reviews counted a part at a time while the collection stays at
+/// `stamp` (taken when the first part is read if not given), added up into
+/// one count. None when the collection changed between two parts.
+type UncoveredPart = ((u64, u64), HashMap<DeckId, UncoveredReviews>);
+
+fn uncovered_reviews_in_parts<F>(
+    stamp: Option<(u64, u64)>,
+    hold: &mut RwkvCollectionHold,
+    mut part: F,
+) -> Result<Option<UncoveredPart>>
+where
+    F: FnMut(&mut Collection, i64) -> Result<(Vec<(DeckId, UncoveredReviews)>, Option<i64>)>,
+{
+    let mut stamp = stamp;
+    let mut uncovered: HashMap<DeckId, UncoveredReviews> = HashMap::new();
+    let mut after = Some(i64::MIN);
+    let mut unchanged = true;
+    while let (Some(from), true) = (after, unchanged) {
+        hold(&mut |col| {
+            let now = col.storage.change_stamp();
+            unchanged = *stamp.get_or_insert(now) == now;
+            if unchanged {
+                let (rows, next) = part(col, from)?;
+                for (deck, reviews) in rows {
+                    uncovered.entry(deck).or_default().add(reviews);
+                }
+                after = next;
+            }
+            Ok(())
+        })?;
+    }
+    match (unchanged, stamp) {
+        (true, Some(stamp)) => Ok(Some((stamp, uncovered))),
+        _ => Ok(None),
+    }
+}
+
 /// `Collection::presets_with_stale_fsrs_review_predictions`, with the
 /// collection held for one part of the review log at a time (spec
 /// ui.stats-fsrs-predictions-ready). In one piece it held the collection
@@ -124,32 +161,16 @@ pub(crate) fn presets_with_stale_fsrs_review_predictions_in_parts(
     hold: &mut RwkvCollectionHold,
 ) -> Result<Vec<DeckConfigId>> {
     for _ in 0..STALE_PRESETS_READ_ATTEMPTS {
-        let mut uncovered: HashMap<DeckId, UncoveredReviews> = HashMap::new();
-        let mut stamp = None;
-        let mut after = Some(i64::MIN);
-        let mut unchanged = true;
-        while let (Some(from), true) = (after, unchanged) {
-            hold(&mut |col| {
-                let now = col.storage.change_stamp();
-                unchanged = *stamp.get_or_insert(now) == now;
-                if unchanged {
-                    let (part, next) = col
-                        .storage
-                        .decks_with_uncovered_fsrs_review_predictions_part(from, Some(part_rows))?;
-                    for (deck, reviews) in part {
-                        uncovered.entry(deck).or_default().add(reviews);
-                    }
-                    after = next;
-                }
-                Ok(())
-            })?;
-        }
-        if !unchanged {
+        let Some((stamp, mut uncovered)) = uncovered_reviews_in_parts(None, hold, |col, from| {
+            col.storage
+                .decks_with_uncovered_fsrs_review_predictions_part(from, Some(part_rows))
+        })?
+        else {
             continue;
-        }
+        };
         let mut stale = None;
         hold(&mut |col| {
-            if Some(col.storage.change_stamp()) == stamp {
+            if col.storage.change_stamp() == stamp {
                 let uncovered = std::mem::take(&mut uncovered).into_iter().collect();
                 stale = Some(col.presets_of_uncovered_decks(uncovered)?);
             }
@@ -323,32 +344,17 @@ pub(crate) fn record_fsrs_prediction_coverage_in_parts(
         if !current {
             return Ok(());
         }
-        let mut uncovered: HashMap<DeckId, UncoveredReviews> = HashMap::new();
-        let mut after = Some(i64::MIN);
-        let mut unchanged = true;
-        while let (Some(from), true) = (after, unchanged) {
-            hold(&mut |col| {
-                unchanged = col.storage.change_stamp() == stamp;
-                if unchanged {
-                    let (part, next) = col
-                        .storage
-                        .uncovered_fsrs_review_predictions_of_decks_part(
-                            decks,
-                            coverage.newest_review,
-                            from,
-                            part_cards,
-                        )?;
-                    for (deck, reviews) in part {
-                        uncovered.entry(deck).or_default().add(reviews);
-                    }
-                    after = next;
-                }
-                Ok(())
-            })?;
-        }
-        if !unchanged {
+        let Some((_, uncovered)) = uncovered_reviews_in_parts(Some(stamp), hold, |col, from| {
+            col.storage.uncovered_fsrs_review_predictions_of_decks_part(
+                decks,
+                coverage.newest_review,
+                from,
+                part_cards,
+            )
+        })?
+        else {
             continue;
-        }
+        };
         let mut uncovered: Vec<_> = uncovered.into_iter().collect();
         uncovered.sort_unstable_by_key(|(deck, _)| *deck);
         let mut recorded = false;
@@ -494,7 +500,6 @@ struct FsrsReviewPredictionJobKey {
 /// and its reviews, in card order. The rest of the job is built from it
 /// without the collection.
 pub(crate) struct FsrsReviewPredictionRead {
-    key: FsrsReviewPredictionJobKey,
     coverage: FsrsPredictionCoverageJob,
     params: Vec<f32>,
     revlogs: Vec<RevlogEntry>,
@@ -517,7 +522,7 @@ impl FsrsReviewPredictionRead {
             true,
         )?;
         Some(FsrsReviewPredictionJob {
-            key: self.key,
+            key: self.coverage.key,
             params: self.params,
             context,
             own_reviews: self.own_reviews,
@@ -783,11 +788,10 @@ impl Collection {
                 })?;
         Ok(FsrsReviewPredictionRead {
             coverage: FsrsPredictionCoverageJob {
-                key: key.clone(),
+                key,
                 selection: coverage_selection(&config),
                 newest_review,
             },
-            key,
             params: config.fsrs_params().to_vec(),
             revlogs,
             own_reviews,
@@ -868,20 +872,12 @@ impl Collection {
         &mut self,
         config: &DeckConfig,
     ) -> Result<FsrsReviewPredictionJobKey> {
-        let mut decks: Vec<DeckId> = self
-            .storage
-            .get_all_decks()?
-            .into_iter()
-            .filter(|deck| deck.config_id() == Some(config.id))
-            .map(|deck| deck.id)
-            .collect();
-        decks.sort_unstable();
         Ok(FsrsReviewPredictionJobKey {
             collection: self.state.open_id,
             preset: config.id,
             preset_mtime: config.mtime_secs,
             params: config.fsrs_params().iter().map(|p| p.to_bits()).collect(),
-            decks,
+            decks: self.decks_of_presets(&[config.id])?,
         })
     }
 }
@@ -896,6 +892,19 @@ mod test {
     use crate::storage::FsrsReviewRetrievabilitySampleRole;
     use crate::tests::DeckAdder;
     use crate::tests::NoteAdder;
+
+    fn fold_row(
+        revlog_id: RevlogId,
+        prediction: f32,
+        fold_index: i32,
+    ) -> FsrsReviewRetrievabilityCacheRow {
+        FsrsReviewRetrievabilityCacheRow {
+            revlog_id,
+            prediction,
+            sample_role: FsrsReviewRetrievabilitySampleRole::ValidationFold,
+            fold_index,
+        }
+    }
 
     fn rated_card(col: &mut Collection, days_ago: i64) -> RevlogId {
         rated_card_in(col, DeckId(1), days_ago)
@@ -943,15 +952,8 @@ mod test {
         );
 
         // a validation fold over one of them is not enough
-        col.storage.set_fsrs_review_retrievability_predictions(
-            &[FsrsReviewRetrievabilityCacheRow {
-                revlog_id: first,
-                prediction: 0.9,
-                sample_role: FsrsReviewRetrievabilitySampleRole::ValidationFold,
-                fold_index: 0,
-            }],
-            "test",
-        )?;
+        col.storage
+            .set_fsrs_review_retrievability_predictions(&[fold_row(first, 0.9, 0)], "test")?;
         assert_eq!(
             col.presets_with_stale_fsrs_review_predictions()?,
             vec![DeckConfigId(1)]
@@ -975,15 +977,8 @@ mod test {
         );
 
         // both reviews covered by folds: nothing left to do
-        col.storage.set_fsrs_review_retrievability_predictions(
-            &[FsrsReviewRetrievabilityCacheRow {
-                revlog_id: second,
-                prediction: 0.8,
-                sample_role: FsrsReviewRetrievabilitySampleRole::ValidationFold,
-                fold_index: 0,
-            }],
-            "test",
-        )?;
+        col.storage
+            .set_fsrs_review_retrievability_predictions(&[fold_row(second, 0.8, 0)], "test")?;
         assert!(col.presets_with_stale_fsrs_review_predictions()?.is_empty());
         Ok(())
     }
@@ -1158,12 +1153,7 @@ mod test {
             .add(&mut col);
         let other_review = rated_card_in(&mut col, other_deck.id, 15);
         col.storage.set_fsrs_review_retrievability_predictions(
-            &[FsrsReviewRetrievabilityCacheRow {
-                revlog_id: other_review,
-                prediction: 0.7,
-                sample_role: FsrsReviewRetrievabilitySampleRole::ValidationFold,
-                fold_index: 0,
-            }],
+            &[fold_row(other_review, 0.7, 0)],
             FSRS_PREDICTION_PASS_SOURCE,
         )?;
         assert_eq!(fold_rows(&col), 1);
@@ -1255,12 +1245,7 @@ mod test {
         // them and a take-back would delete them
         let own: Vec<FsrsReviewRetrievabilityCacheRow> = rows[..4]
             .iter()
-            .map(|row| FsrsReviewRetrievabilityCacheRow {
-                revlog_id: row.revlog_id,
-                prediction: 0.125,
-                sample_role: FsrsReviewRetrievabilitySampleRole::ValidationFold,
-                fold_index: row.fold_index,
-            })
+            .map(|row| fold_row(row.revlog_id, 0.125, row.fold_index))
             .collect();
         let mut open = Some(first);
         let mut second_before = vec![];
@@ -1299,15 +1284,8 @@ mod test {
     }
 
     fn cover(col: &mut Collection, review: RevlogId) -> Result<()> {
-        col.storage.set_fsrs_review_retrievability_predictions(
-            &[FsrsReviewRetrievabilityCacheRow {
-                revlog_id: review,
-                prediction: 0.9,
-                sample_role: FsrsReviewRetrievabilitySampleRole::ValidationFold,
-                fold_index: 0,
-            }],
-            "test",
-        )?;
+        col.storage
+            .set_fsrs_review_retrievability_predictions(&[fold_row(review, 0.9, 0)], "test")?;
         Ok(())
     }
 
@@ -1803,6 +1781,18 @@ mod test {
         Ok(())
     }
 
+    /// The preset with the most reviews, and how many it has.
+    fn preset_with_most_reviews(col: &mut Collection) -> Result<(usize, DeckConfigId)> {
+        let mut biggest = (0, DeckConfigId(1));
+        for config in col.storage.all_deck_config()? {
+            let reviews = col
+                .revlog_for_srs(preset_search(&config.name).as_str())?
+                .len();
+            biggest = biggest.max((reviews, config.id));
+        }
+        Ok(biggest)
+    }
+
     /// A measurement harness, not a test: how long the stale-preset read
     /// holds the collection with the query it replaced, in one piece, and
     /// read in parts, at most in one hold, in alternating pairs. One CSV line
@@ -1899,15 +1889,8 @@ mod test {
             .map_or(100, |pairs| pairs.parse().unwrap());
         let mut col = crate::collection::CollectionBuilder::new(path).build()?;
         let ms = |duration: std::time::Duration| duration.as_secs_f64() * 1000.0;
-        let mut biggest = (0, DeckConfigId(1));
-        for config in col.storage.all_deck_config()? {
-            let reviews = col
-                .revlog_for_srs(preset_search(&config.name).as_str())?
-                .len();
-            biggest = biggest.max((reviews, config.id));
-        }
-        let preset = biggest.1;
-        println!("preset {} with {} reviews", preset.0, biggest.0);
+        let (reviews, preset) = preset_with_most_reviews(&mut col)?;
+        println!("preset {} with {} reviews", preset.0, reviews);
         // the path before this change, all of it with the collection held
         let old = |col: &mut Collection| -> Result<_> {
             let at = Instant::now();
@@ -1969,19 +1952,13 @@ mod test {
             .map_or(100, |pairs| pairs.parse().unwrap());
         let mut col = crate::collection::CollectionBuilder::new(path).build()?;
         let ms = |duration: std::time::Duration| duration.as_secs_f64() * 1000.0;
-        let mut biggest = (0, DeckConfigId(1));
-        for config in col.storage.all_deck_config()? {
-            let reviews = col
-                .revlog_for_srs(preset_search(&config.name).as_str())?
-                .len();
-            biggest = biggest.max((reviews, config.id));
-        }
+        let (_, preset) = preset_with_most_reviews(&mut col)?;
         let job = col
-            .fsrs_review_prediction_read(biggest.1)?
+            .fsrs_review_prediction_read(preset)?
             .and_then(FsrsReviewPredictionRead::job)
             .expect("a job");
         let rows = job.rows()?;
-        println!("preset {} with {} rows", biggest.1 .0, rows.len());
+        println!("preset {} with {} rows", preset.0, rows.len());
         let write = |col: &mut Collection, batch: usize| -> Result<(f64, f64)> {
             let mut longest = 0f64;
             let at = Instant::now();
@@ -2091,7 +2068,6 @@ mod test {
     /// The fields of a read of a preset, for comparing two reads.
     type ReadFields<'a> = (
         &'a FsrsReviewPredictionJobKey,
-        &'a FsrsReviewPredictionJobKey,
         &'a str,
         i64,
         &'a [f32],
@@ -2103,7 +2079,6 @@ mod test {
 
     fn read_fields(read: &FsrsReviewPredictionRead) -> ReadFields<'_> {
         (
-            &read.key,
             &read.coverage.key,
             read.coverage.selection.as_str(),
             read.coverage.newest_review,
@@ -2329,16 +2304,7 @@ mod test {
         let mut col = crate::collection::CollectionBuilder::new(path).build()?;
         let preset = match std::env::var("ANKI_BENCH_PRESET") {
             Ok(id) => DeckConfigId(id.parse().unwrap()),
-            Err(_) => {
-                let mut biggest = (0, DeckConfigId(1));
-                for config in col.storage.all_deck_config()? {
-                    let reviews = col
-                        .revlog_for_srs(preset_search(&config.name).as_str())?
-                        .len();
-                    biggest = biggest.max((reviews, config.id));
-                }
-                biggest.1
-            }
+            Err(_) => preset_with_most_reviews(&mut col)?.1,
         };
         for round in 0..3 {
             let mut holds: Vec<f64> = vec![];
