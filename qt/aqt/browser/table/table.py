@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from itertools import chain
 from typing import Any
 
 import aqt
@@ -11,7 +12,6 @@ import aqt.browser
 import aqt.forms
 from anki.cards import Card, CardId
 from anki.collection import Collection, Config, OpChanges
-from anki.consts import *
 from anki.notes import Note, NoteId
 from aqt import gui_hooks
 from aqt.browser.table import Columns, ItemId, SearchContext
@@ -242,23 +242,15 @@ class Table:
         Return previously selected note ids.
         """
         nids = self.get_selected_note_ids()
-
-        bottom = max(r.row() for r in self._selected()) + 1
-        for row in range(bottom, self.len()):
+        selected = self._selected()
+        bottom = max(r.row() for r in selected) + 1
+        top = min(r.row() for r in selected) - 1
+        for row in chain(range(bottom, self.len()), range(top, -1, -1)):
             index = self._model.index(row, 0)
-            if self._model.get_row(index).is_disabled:
-                continue
-            if self._model.get_note_id(index) in nids:
-                continue
-            self._move_current_to_row(row)
-            return nids
-
-        top = min(r.row() for r in self._selected()) - 1
-        for row in range(top, -1, -1):
-            index = self._model.index(row, 0)
-            if self._model.get_row(index).is_disabled:
-                continue
-            if self._model.get_note_id(index) in nids:
+            if (
+                self._model.get_row(index).is_disabled
+                or self._model.get_note_id(index) in nids
+            ):
                 continue
             self._move_current_to_row(row)
             return nids
@@ -373,11 +365,8 @@ class Table:
     def _update_font(self) -> None:
         # we can't choose different line heights efficiently, so we need
         # to pick a line height big enough for any card template
-        curmax = 16
-        for m in self.col.models.all():
-            for t in m["tmpls"]:
-                bsize = t.get("bsize", 0)
-                curmax = max(curmax, bsize)
+        sizes = [t.get("bsize", 0) for m in self.col.models.all() for t in m["tmpls"]]
+        curmax = max([16, *sizes])
 
         assert self._view is not None
         vh = self._view.verticalHeader()
@@ -412,7 +401,8 @@ class Table:
         # `selection.indexes()` calls `flags()` for all the selection's indexes,
         # whereas `selectedRows()` calls it for the indexes of the resulting selection.
         # Both may be slow, so we try to optimise.
-        if KeyboardModifiersPressed().shift or KeyboardModifiersPressed().control:
+        modifiers = KeyboardModifiersPressed()
+        if modifiers.shift or modifiers.control:
             # Current selection is modified. The number of added/removed rows is
             # usually smaller than the number of rows in the resulting selection.
             # (Ctrl+A is the exception, so the cells are counted from the ranges.)
@@ -427,15 +417,16 @@ class Table:
         self.browser.on_all_or_selected_rows_changed()
 
     def _on_row_state_will_change(self, index: QModelIndex, was_restored: bool) -> None:
-        if not was_restored:
-            if self._selection_model().isSelected(index):
-                self._len_selection -= 1
-                self._selected_rows = None
-                self.browser.on_all_or_selected_rows_changed()
-            if index.row() == self._current().row():
-                # avoid focus on deleted (disabled) rows
-                self.clear_current()
-                self.browser.on_current_row_changed()
+        if was_restored:
+            return
+        if self._selection_model().isSelected(index):
+            self._len_selection -= 1
+            self._selected_rows = None
+            self.browser.on_all_or_selected_rows_changed()
+        if index.row() == self._current().row():
+            # avoid focus on deleted (disabled) rows
+            self.clear_current()
+            self.browser.on_current_row_changed()
 
     def _on_row_state_changed(self, index: QModelIndex, was_restored: bool) -> None:
         if was_restored:
@@ -458,21 +449,16 @@ class Table:
 
     def _on_context_menu(self, _point: QPoint) -> None:
         menu = QMenu()
-        if self.is_notes_mode():
-            main = self.browser.form.menu_Notes
-            other = self.browser.form.menu_Cards
-            other_name = tr.qt_accel_cards()
-        else:
-            main = self.browser.form.menu_Cards
-            other = self.browser.form.menu_Notes
-            other_name = tr.qt_accel_notes()
-        for action in main.actions():
-            menu.addAction(action)
+        notes_mode = self.is_notes_mode()
+        form = self.browser.form
+        main = form.menu_Notes if notes_mode else form.menu_Cards
+        other = form.menu_Cards if notes_mode else form.menu_Notes
+        other_name = tr.qt_accel_cards() if notes_mode else tr.qt_accel_notes()
+        menu.addActions(main.actions())
         menu.addSeparator()
         sub_menu = menu.addMenu(other_name)
         assert sub_menu is not None
-        for action in other.actions():
-            sub_menu.addAction(action)
+        sub_menu.addActions(other.actions())
         gui_hooks.browser_will_show_context_menu(self.browser, menu)
         qtMenuShortcutWorkaround(menu)
         menu.exec(QCursor.pos())
@@ -519,18 +505,17 @@ class Table:
             showInfo(tr.browsing_sorting_on_this_column_is_not())
             self._set_sort_indicator()
             return
+        descending = order == Qt.SortOrder.DescendingOrder
         if self._state.sort_column != column.key:
             self._state.sort_column = column.key
             # numeric fields default to descending
             if sorting is Columns.SORTING_DESCENDING:
-                order = Qt.SortOrder.DescendingOrder
-            self._state.sort_backwards = order == Qt.SortOrder.DescendingOrder
+                descending = True
+            self._state.sort_backwards = descending
             self.browser.search()
-        else:
-            descending = order == Qt.SortOrder.DescendingOrder
-            if self._state.sort_backwards != descending:
-                self._state.sort_backwards = descending
-                self._reverse()
+        elif self._state.sort_backwards != descending:
+            self._state.sort_backwards = descending
+            self._reverse()
         self._set_sort_indicator()
 
     def _reverse(self) -> None:
@@ -567,13 +552,13 @@ class Table:
 
     def _qualify_selected_rows(self, rows: list[int], current: int | None) -> list[int]:
         """Return between 1 and SELECTION_LIMIT rows, as far as possible from rows or current."""
-        if rows:
-            if len(rows) < self.SELECTION_LIMIT:
-                return rows
-            if current and current in rows:
-                return [current]
-            return rows[0:1]
-        return [current if current else 0]
+        if not rows:
+            return [current or 0]
+        if len(rows) < self.SELECTION_LIMIT:
+            return rows
+        if current and current in rows:
+            return [current]
+        return rows[:1]
 
     def _intersected_selection(self) -> tuple[list[int], int | None]:
         """Return all rows of items that were in the saved selection and the row of the saved
@@ -602,9 +587,10 @@ class Table:
         new_items = self._state.get_new_items(self._selected_items)
         selected_rows = self._model.get_item_rows(new_items)
         current_row = None
-        if self._current_item:
-            if new_current := self._state.get_new_items([self._current_item]):
-                current_row = self._item_row(new_current[0], new_items, selected_rows)
+        if self._current_item and (
+            new_current := self._state.get_new_items([self._current_item])
+        ):
+            current_row = self._item_row(new_current[0], new_items, selected_rows)
         return selected_rows, current_row
 
     # Move
