@@ -44,8 +44,7 @@ pub(super) fn copy_or_move(mode: CopyOrMove, args: CopyOrMoveArgs) -> anyhow::Re
             continue;
         }
 
-        let entry = string::get_entry(&ftl_path, old_key);
-        if let Some(entry) = entry {
+        if let Some(entry) = string::get_entry(&ftl_path, old_key) {
             entries.insert(lang.file_name().unwrap(), entry);
         } else {
             // the key might be missing from some languages, but it should not be missing

@@ -34,7 +34,7 @@ pub async fn retrieve_url(url: &str) -> Result<(String, Vec<u8>)> {
         .to_string();
 
     filename = match percent_decode_str(&filename).decode_utf8() {
-        Ok(decoded) => decoded.to_string(),
+        Ok(decoded) => decoded.into_owned(),
         Err(e) => invalid_input!("Failed to decode filename: {}", e),
     };
 
@@ -46,7 +46,7 @@ pub async fn retrieve_url(url: &str) -> Result<(String, Vec<u8>)> {
         filename = add_extension_based_on_mime(&filename, &mime_type);
     }
 
-    Ok((filename.to_string(), file_contents))
+    Ok((filename, file_contents))
 }
 
 async fn download_local_file(url: &str) -> Result<(Vec<u8>, Option<String>)> {

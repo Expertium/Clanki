@@ -15,7 +15,5 @@ fn main() -> Result<()> {
     let pool = rust::write_rust_protos(descriptors_path)?;
     let (_, services) = get_services(&pool);
     python::write_python_interface(&services)?;
-    typescript::write_ts_interface(&services)?;
-
-    Ok(())
+    typescript::write_ts_interface(&services)
 }

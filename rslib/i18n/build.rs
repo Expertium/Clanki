@@ -31,13 +31,11 @@ fn main() -> Result<()> {
     python::write_py_interface(&modules)?;
 
     // write strings.json file to requested path
-    if let Some(path) = option_env!("STRINGS_JSON") {
-        if !path.is_empty() {
-            let path = PathBuf::from(path);
-            let meta_json = serde_json::to_string_pretty(&modules).unwrap();
-            create_dir_all(path.parent().unwrap())?;
-            write_file_if_changed(path, meta_json)?;
-        }
+    if let Some(path) = option_env!("STRINGS_JSON").filter(|p| !p.is_empty()) {
+        let path = PathBuf::from(path);
+        let meta_json = serde_json::to_string_pretty(&modules).unwrap();
+        create_dir_all(path.parent().unwrap())?;
+        write_file_if_changed(path, meta_json)?;
     }
 
     Ok(())

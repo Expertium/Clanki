@@ -57,13 +57,8 @@ fn get_appender(path: &str) -> Result<NonBlocking> {
 fn maybe_rotate_log(path: &str) -> io::Result<()> {
     let current_bytes = match fs::metadata(path) {
         Ok(meta) => meta.len(),
-        Err(e) => {
-            if e.kind() == io::ErrorKind::NotFound {
-                0
-            } else {
-                return Err(e);
-            }
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e),
     };
     if current_bytes < LOG_ROTATE_BYTES {
         return Ok(());

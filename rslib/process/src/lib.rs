@@ -115,15 +115,14 @@ impl CommandExt for Command {
             cmdline: cmdline.clone(),
         })?;
 
-        ensure!(
-            output.status.success(),
-            ReturnedWithOutputSnafu {
+        if !output.status.success() {
+            return Err(Error::ReturnedWithOutputError {
                 cmdline,
                 code: CodeDisplay::from(output.status.code()),
-                stdout: stdout.clone(),
-                stderr: stderr.clone(),
-            }
-        );
+                stdout,
+                stderr,
+            });
+        }
 
         Ok(Utf8Output { stdout, stderr })
     }

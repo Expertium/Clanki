@@ -16,7 +16,6 @@ fn main() -> Result<()> {
 
     let descriptors_path = descriptors_path();
     println!("cargo:rerun-if-changed={}", descriptors_path.display());
-    let pool = DescriptorPool::decode(std::fs::read(descriptors_path)?.as_ref())?;
-    rust_interface::write_rust_interface(&pool)?;
-    Ok(())
+    let pool = DescriptorPool::decode(fs::read(descriptors_path)?.as_ref())?;
+    rust_interface::write_rust_interface(&pool)
 }

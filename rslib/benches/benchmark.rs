@@ -21,6 +21,17 @@ const S_MIN: f32 = 0.0001;
 const S_MAX: f32 = 36_500.0;
 const BISECTION_ITERS: usize = 50;
 
+fn default_memory_state(stability: f32) -> MemoryState {
+    MemoryState {
+        stability: black_box(stability),
+        difficulty: black_box(5.0),
+    }
+}
+
+fn default_fsrs() -> FSRS {
+    FSRS::new(&DEFAULT_PARAMETERS).expect("default FSRS parameters are valid")
+}
+
 fn fsrs7_forgetting_curve_without_lut(t: f32, stability: f32) -> f32 {
     let w = &DEFAULT_PARAMETERS;
     let stability = stability.max(S_MIN);
@@ -49,7 +60,7 @@ fn fsrs7_retrievability_scalar(stability: f32, elapsed_days: f32) -> f32 {
 fn fsrs7_s90_without_lut(stability: f32) -> f32 {
     let stability = stability.max(S_MIN);
     let mut low = 0.0;
-    let mut high = stability.max(1.0).clamp(0.0, S_MAX).max(S_MIN);
+    let mut high = stability.max(1.0).clamp(S_MIN, S_MAX);
 
     while fsrs7_forgetting_curve_without_lut(high, stability) > TARGET_RETRIEVABILITY
         && high < S_MAX
@@ -76,15 +87,12 @@ fn fsrs7_s90_without_lut(stability: f32) -> f32 {
 pub fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("anki_tag_parse", |b| b.iter(|| anki_directive_benchmark()));
 
-    let fsrs = FSRS::new(&DEFAULT_PARAMETERS).expect("default FSRS parameters are valid");
+    let fsrs = default_fsrs();
 
     c.bench_function("fsrs_s90_from_stability", |b| {
         b.iter(|| {
             fsrs.interval_at_retrievability(
-                MemoryState {
-                    stability: black_box(30.0),
-                    difficulty: black_box(5.0),
-                },
+                default_memory_state(30.0),
                 black_box(TARGET_RETRIEVABILITY),
             )
         })
@@ -98,10 +106,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
                 .iter()
                 .map(|stability| {
                     fsrs.interval_at_retrievability(
-                        MemoryState {
-                            stability: black_box(*stability),
-                            difficulty: black_box(5.0),
-                        },
+                        default_memory_state(*stability),
                         black_box(TARGET_RETRIEVABILITY),
                     )
                 })
@@ -113,15 +118,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
     group.finish();
 
     c.bench_function("fsrs_retrievability_from_stability_elapsed", |b| {
-        b.iter(|| {
-            fsrs.current_retrievability(
-                MemoryState {
-                    stability: black_box(30.0),
-                    difficulty: black_box(5.0),
-                },
-                black_box(21.0),
-            )
-        })
+        b.iter(|| fsrs.current_retrievability(default_memory_state(30.0), black_box(21.0)))
     });
 
     c.bench_function("fsrs_retrievability_scalar_from_stability_elapsed", |b| {
@@ -130,24 +127,13 @@ pub fn criterion_benchmark(c: &mut Criterion) {
 
     c.bench_function("fsrs_retrievability_with_model_build", |b| {
         b.iter(|| {
-            FSRS::new(&DEFAULT_PARAMETERS)
-                .expect("default FSRS parameters are valid")
-                .current_retrievability(
-                    MemoryState {
-                        stability: black_box(30.0),
-                        difficulty: black_box(5.0),
-                    },
-                    black_box(21.0),
-                )
+            default_fsrs().current_retrievability(default_memory_state(30.0), black_box(21.0))
         })
     });
 
     c.bench_function("fsrs_r_and_s90_reuse_model", |b| {
         b.iter(|| {
-            let memory_state = MemoryState {
-                stability: black_box(30.0),
-                difficulty: black_box(5.0),
-            };
+            let memory_state = default_memory_state(30.0);
             let retrievability = fsrs.current_retrievability(memory_state, black_box(21.0));
             let s90 =
                 fsrs.interval_at_retrievability(memory_state, black_box(TARGET_RETRIEVABILITY));
@@ -158,10 +144,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
 
     c.bench_function("fsrs_r_scalar_and_s90_reuse_model", |b| {
         b.iter(|| {
-            let memory_state = MemoryState {
-                stability: black_box(30.0),
-                difficulty: black_box(5.0),
-            };
+            let memory_state = default_memory_state(30.0);
             let retrievability =
                 fsrs7_retrievability_scalar(memory_state.stability, black_box(21.0));
             let s90 =
@@ -173,15 +156,10 @@ pub fn criterion_benchmark(c: &mut Criterion) {
 
     c.bench_function("fsrs_r_and_s90_build_model_per_metric", |b| {
         b.iter(|| {
-            let memory_state = MemoryState {
-                stability: black_box(30.0),
-                difficulty: black_box(5.0),
-            };
-            let retrievability = FSRS::new(&DEFAULT_PARAMETERS)
-                .expect("default FSRS parameters are valid")
-                .current_retrievability(memory_state, black_box(21.0));
-            let s90 = FSRS::new(&DEFAULT_PARAMETERS)
-                .expect("default FSRS parameters are valid")
+            let memory_state = default_memory_state(30.0);
+            let retrievability =
+                default_fsrs().current_retrievability(memory_state, black_box(21.0));
+            let s90 = default_fsrs()
                 .interval_at_retrievability(memory_state, black_box(TARGET_RETRIEVABILITY));
 
             black_box((retrievability, s90))
@@ -190,10 +168,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
 
     c.bench_function("fsrs_r_and_s90_without_lut", |b| {
         b.iter(|| {
-            let memory_state = MemoryState {
-                stability: black_box(30.0),
-                difficulty: black_box(5.0),
-            };
+            let memory_state = default_memory_state(30.0);
             let retrievability = fsrs.current_retrievability(memory_state, black_box(21.0));
             let s90 = fsrs7_s90_without_lut(memory_state.stability);
 
@@ -217,10 +192,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
                 .iter()
                 .map(|(stability, elapsed_days)| {
                     fsrs.current_retrievability(
-                        MemoryState {
-                            stability: black_box(*stability),
-                            difficulty: black_box(5.0),
-                        },
+                        default_memory_state(*stability),
                         black_box(*elapsed_days),
                     )
                 })
@@ -250,10 +222,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
             let total_metrics: f32 = retrievability_samples
                 .iter()
                 .map(|(stability, elapsed_days)| {
-                    let memory_state = MemoryState {
-                        stability: black_box(*stability),
-                        difficulty: black_box(5.0),
-                    };
+                    let memory_state = default_memory_state(*stability);
                     fsrs.current_retrievability(memory_state, black_box(*elapsed_days))
                         + fsrs.interval_at_retrievability(
                             memory_state,
@@ -270,10 +239,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
             let total_metrics: f32 = retrievability_samples
                 .iter()
                 .map(|(stability, elapsed_days)| {
-                    let memory_state = MemoryState {
-                        stability: black_box(*stability),
-                        difficulty: black_box(5.0),
-                    };
+                    let memory_state = default_memory_state(*stability);
                     fsrs7_retrievability_scalar(memory_state.stability, black_box(*elapsed_days))
                         + fsrs.interval_at_retrievability(
                             memory_state,
@@ -290,19 +256,12 @@ pub fn criterion_benchmark(c: &mut Criterion) {
             let total_metrics: f32 = retrievability_samples
                 .iter()
                 .map(|(stability, elapsed_days)| {
-                    let memory_state = MemoryState {
-                        stability: black_box(*stability),
-                        difficulty: black_box(5.0),
-                    };
-                    FSRS::new(&DEFAULT_PARAMETERS)
-                        .expect("default FSRS parameters are valid")
-                        .current_retrievability(memory_state, black_box(*elapsed_days))
-                        + FSRS::new(&DEFAULT_PARAMETERS)
-                            .expect("default FSRS parameters are valid")
-                            .interval_at_retrievability(
-                                memory_state,
-                                black_box(TARGET_RETRIEVABILITY),
-                            )
+                    let memory_state = default_memory_state(*stability);
+                    default_fsrs().current_retrievability(memory_state, black_box(*elapsed_days))
+                        + default_fsrs().interval_at_retrievability(
+                            memory_state,
+                            black_box(TARGET_RETRIEVABILITY),
+                        )
                 })
                 .sum();
 
@@ -314,10 +273,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
             let total_metrics: f32 = retrievability_samples
                 .iter()
                 .map(|(stability, elapsed_days)| {
-                    let memory_state = MemoryState {
-                        stability: black_box(*stability),
-                        difficulty: black_box(5.0),
-                    };
+                    let memory_state = default_memory_state(*stability);
                     fsrs.current_retrievability(memory_state, black_box(*elapsed_days))
                         + fsrs7_s90_without_lut(memory_state.stability)
                 })

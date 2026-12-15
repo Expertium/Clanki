@@ -48,16 +48,11 @@ fn render_methods(modules: &[Module], ts_out: &mut String) {
             let func_name = key.replace('-', "_").to_camel_case();
             let arg_types = get_arg_types(&translation.variables);
             let args = get_args(&translation.variables);
-            let maybe_args = if translation.variables.is_empty() {
-                "".to_string()
-            } else {
-                arg_types
-            };
             writeln!(
                 ts_out,
                 r#"
 /** {text} */
-export function {func_name}({maybe_args}) {{
+export function {func_name}({arg_types}) {{
     return translate("{key}", {args})
 }}"#,
             )
@@ -76,11 +71,13 @@ fn get_args(variables: &[Variable]) -> String {
         // can use as-is
         "args".into()
     } else {
-        let out = variables
-            .iter()
-            .map(|v| format!("\"{}\": args.{}", v.name, typescript_arg_name(&v.name)))
-            .join(", ");
-        format!("{{{out}}}")
+        format!(
+            "{{{}}}",
+            variables
+                .iter()
+                .map(|v| format!("\"{}\": args.{}", v.name, typescript_arg_name(&v.name)))
+                .join(", ")
+        )
     }
 }
 
