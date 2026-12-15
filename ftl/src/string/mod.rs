@@ -5,7 +5,6 @@ mod copy;
 mod transform;
 
 use std::fs;
-use std::path::Path;
 
 use anki_io::read_to_string;
 use anki_io::write_file_if_changed;
@@ -58,15 +57,11 @@ fn additional_template_folder(dst_folder: &Utf8Path) -> Option<Utf8PathBuf> {
             .into_iter()
             .chain(dst_folder.components().skip(2)),
     );
-    if adjusted_path.exists() {
-        Some(adjusted_path)
-    } else {
-        None
-    }
+    adjusted_path.exists().then_some(adjusted_path)
 }
 
 fn all_langs(lang_folder: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
-    std::fs::read_dir(lang_folder)
+    fs::read_dir(lang_folder)
         .with_context(|| format!("reading {lang_folder:?}"))?
         .filter_map(Result::ok)
         .map(|e| Ok(e.path().utf8()?))
@@ -106,9 +101,8 @@ fn parse_file(ftl_path: &Utf8Path) -> Result<Resource<String>> {
 
 /// True if changed.
 fn serialize_file(path: &Utf8Path, resource: &Resource<String>) -> Result<bool> {
-    let mut text = serialize::serialize(resource);
     // escape leading dots
-    text = text.replace(" +.", " +{\".\"}");
+    let text = serialize::serialize(resource).replace(" +.", " +{\".\"}");
     // ensure the resulting serialized file is valid by parsing again
     let _ = parser::parse(text.clone()).unwrap();
     // it's ok, write it out
@@ -117,19 +111,14 @@ fn serialize_file(path: &Utf8Path, resource: &Resource<String>) -> Result<bool> 
 
 fn get_entry(fname: &Utf8Path, key: &str) -> Option<Entry<String>> {
     let resource = parse_file(fname).unwrap();
-    for entry in resource.body {
-        if let Entry::Message(message) = entry {
-            if message.id.name == key {
-                return Some(Entry::Message(message));
-            }
-        }
-    }
-
-    None
+    resource
+        .body
+        .into_iter()
+        .find(|entry| matches!(entry, Entry::Message(message) if message.id.name == key))
 }
 
 fn write_entry(path: &Utf8Path, key: &str, entry: Entry<String>) -> Result<()> {
-    let content = if Path::new(path).exists() {
+    let content = if path.exists() {
         fs::read_to_string(path).unwrap()
     } else {
         String::new()
@@ -137,8 +126,7 @@ fn write_entry(path: &Utf8Path, key: &str, entry: Entry<String>) -> Result<()> {
     let mut resource = parser::parse(content).unwrap();
     insert_entry(&mut resource, key, entry);
 
-    serialize_file(path, &resource)?;
-    Ok(())
+    serialize_file(path, &resource).map(|_| ())
 }
 
 fn insert_entry(resource: &mut Resource<String>, key: &str, mut entry: Entry<String>) {
@@ -156,19 +144,9 @@ fn insert_entry(resource: &mut Resource<String>, key: &str, mut entry: Entry<Str
 
 fn delete_entry(path: &Utf8Path, key: &str) -> Result<bool> {
     let mut resource = parse_file(path)?;
-    let mut did_change = false;
-    resource.body.retain(|entry| {
-        !if let Entry::Message(message) = entry {
-            if message.id.name == key {
-                did_change = true;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    });
+    resource
+        .body
+        .retain(|entry| !matches!(entry, Entry::Message(message) if message.id.name == key));
     serialize_file(path, &resource)
 }
 
@@ -267,5 +245,22 @@ sample-a = Existing value
             serialize(&resource),
             "sample-b = New value\n\n# Comment.\n\n"
         );
+    }
+
+    #[test]
+    fn delete_entry_removes_only_matching_message() {
+        let path = Utf8PathBuf::try_from(
+            std::env::temp_dir().join(format!("ftl-delete-{}.ftl", std::process::id())),
+        )
+        .unwrap();
+        fs::write(&path, "sample-a = A\nsample-b = B\n").unwrap();
+
+        assert!(delete_entry(&path, "sample-a").unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "sample-b = B\n");
+
+        assert!(!delete_entry(&path, "missing").unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "sample-b = B\n");
+
+        fs::remove_file(&path).unwrap();
     }
 }

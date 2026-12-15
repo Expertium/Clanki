@@ -50,18 +50,15 @@ use std::borrow::Cow;
             let func = translation.key.to_snake_case();
             let key = &translation.key;
             let doc = translation.text.replace('\n', " ");
-            let in_args;
-            let out_args;
-            let var_build;
-            if translation.variables.is_empty() {
-                in_args = "".to_string();
-                out_args = ", None".to_string();
-                var_build = "".to_string();
+            let (in_args, out_args, var_build) = if translation.variables.is_empty() {
+                (String::new(), ", None".to_string(), String::new())
             } else {
-                in_args = build_in_args(translation);
-                var_build = build_vars(translation);
-                out_args = ", Some(args)".to_string();
-            }
+                (
+                    build_in_args(translation),
+                    ", Some(args)".to_string(),
+                    build_vars(translation),
+                )
+            };
 
             writeln!(
                 buf,
@@ -81,49 +78,39 @@ use std::borrow::Cow;
 }
 
 fn build_vars(translation: &Translation) -> String {
-    if translation.variables.is_empty() {
-        "let args = None;\n".into()
-    } else {
-        let mut buf = String::from(
-            r#"
+    let mut buf = String::from(
+        r#"
         let mut args = FluentArgs::new();
 "#,
-        );
-        for v in &translation.variables {
-            let fluent_name = &v.name;
-            let rust_name = v.name.to_snake_case();
-            let trailer = match v.kind {
-                VariableKind::Any => "",
-                VariableKind::Int | VariableKind::Float => ".round().into()",
-                VariableKind::String => ".into()",
-            };
-            writeln!(
-                buf,
-                r#"        args.set("{fluent_name}", {rust_name}{trailer});"#,
-            )
-            .unwrap();
-        }
-
-        buf
+    );
+    for v in &translation.variables {
+        let fluent_name = &v.name;
+        let rust_name = v.name.to_snake_case();
+        let trailer = match v.kind {
+            VariableKind::Any => "",
+            VariableKind::Int | VariableKind::Float => ".round().into()",
+            VariableKind::String => ".into()",
+        };
+        writeln!(
+            buf,
+            r#"        args.set("{fluent_name}", {rust_name}{trailer});"#,
+        )
+        .unwrap();
     }
+
+    buf
 }
 
 fn build_in_args(translation: &Translation) -> String {
-    let v: Vec<_> = translation
-        .variables
-        .iter()
-        .map(|var| {
-            let kind = match var.kind {
-                VariableKind::Int => "impl Number",
-                VariableKind::Float => "impl Number",
-                VariableKind::String => "impl Into<String>",
-                // VariableKind::Any => "&str",
-                _ => "impl Into<FluentValue<'a>>",
-            };
-            format!("{}: {}", var.name.to_snake_case(), kind)
-        })
-        .collect();
-    format!(", {}", v.join(", "))
+    let mut args = translation.variables.iter().map(|var| {
+        let kind = match var.kind {
+            VariableKind::Int | VariableKind::Float => "impl Number",
+            VariableKind::String => "impl Into<String>",
+            VariableKind::Any => "impl Into<FluentValue<'a>>",
+        };
+        format!("{}: {}", var.name.to_snake_case(), kind)
+    });
+    format!(", {}", args.join(", "))
 }
 
 fn write_translation_key_index(modules: &[Module], buf: &mut String) {

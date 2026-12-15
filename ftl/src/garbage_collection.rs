@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::BufReader;
-use std::iter::FromIterator;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -50,8 +49,9 @@ const DEPCRATION_WARNING: &str =
 /// Designer files in the `roots`, convert them to kebab case and write them as
 /// a json to the target file.
 pub fn write_ftl_json(args: WriteJsonArgs) -> Result<()> {
-    let refs = gather_ftl_references(&args.source_roots);
-    let mut refs = Vec::from_iter(refs);
+    let mut refs: Vec<_> = gather_ftl_references(&args.source_roots)
+        .into_iter()
+        .collect();
     refs.sort();
     serde_json::to_writer_pretty(create_file(args.target_filename)?, &refs)
         .context("writing json")?;
@@ -207,18 +207,11 @@ fn extract_references_from_file(refs: &mut HashSet<String>, entry: &DirEntry) {
     let file_name = entry.file_name().to_str().expect("non-unicode filename");
 
     let (regex, case_conversion): (&Regex, fn(&str) -> String) =
-        if file_name.ends_with(".rs") || file_name.ends_with(".py") {
-            (&SNAKECASE_TR, snake_to_kebab_case)
-        } else if file_name.ends_with(".ts")
-            || file_name.ends_with(".svelte")
-            || file_name.ends_with(".swift")
-            || file_name.ends_with(".kt")
-        {
-            (&CAMELCASE_TR, camel_to_kebab_case)
-        } else if file_name.ends_with(".ui") {
-            (&DESIGNER_STYLE_TR, snake_to_kebab_case)
-        } else {
-            return;
+        match file_name.rsplit_once('.').map(|(_, extension)| extension) {
+            Some("rs" | "py") => (&SNAKECASE_TR, snake_to_kebab_case),
+            Some("ts" | "svelte" | "swift" | "kt") => (&CAMELCASE_TR, camel_to_kebab_case),
+            Some("ui") => (&DESIGNER_STYLE_TR, snake_to_kebab_case),
+            _ => return,
         };
 
     let source = fs::read_to_string(entry.path()).expect("file not readable");
