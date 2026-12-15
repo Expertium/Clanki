@@ -107,7 +107,6 @@ impl From<Error> for HttpError {
 }
 
 fn simple_session_id() -> String {
-    let table = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\
-0123456789";
+    let table = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     notes::to_base_n(rand::random::<u32>() as u64, table)
 }

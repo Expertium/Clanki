@@ -34,8 +34,7 @@ impl Backend {
                 .error_for_status()?
                 .bytes()
                 .await?;
-            let out: O = O::decode(&out[..])?;
-            Ok(out)
+            Ok(O::decode(&out[..])?)
         })
     }
 }

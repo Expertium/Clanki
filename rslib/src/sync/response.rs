@@ -51,8 +51,7 @@ impl SyncResponse<UploadResponse> {
     // Unfortunately the sync protocol sends this as a bare string
     // instead of JSON.
     pub fn upload_response(&self) -> UploadResponse {
-        let resp = String::from_utf8_lossy(&self.data);
-        match resp.as_ref() {
+        match String::from_utf8_lossy(&self.data).as_ref() {
             "OK" => UploadResponse::Ok,
             other => UploadResponse::Err(other.into()),
         }

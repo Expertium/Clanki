@@ -65,10 +65,10 @@ impl From<StringKeyProto> for StringKey {
 
 impl crate::services::ConfigService for Collection {
     fn get_config_json(&mut self, input: generic::String) -> Result<generic::Json> {
-        let val: Option<Value> = self.get_config_optional(input.val.as_str());
-        val.or_not_found(input.val)
-            .and_then(|v| serde_json::to_vec(&v).map_err(Into::into))
-            .map(Into::into)
+        let val: Value = self
+            .get_config_optional(input.val.as_str())
+            .or_not_found(input.val)?;
+        Ok(serde_json::to_vec(&val)?.into())
     }
 
     fn set_config_json(
@@ -96,10 +96,7 @@ impl crate::services::ConfigService for Collection {
     }
 
     fn get_all_config(&mut self) -> Result<generic::Json> {
-        let conf = self.storage.get_all_config()?;
-        serde_json::to_vec(&conf)
-            .map_err(Into::into)
-            .map(Into::into)
+        Ok(serde_json::to_vec(&self.storage.get_all_config()?)?.into())
     }
 
     fn get_config_bool(
