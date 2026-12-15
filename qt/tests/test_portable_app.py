@@ -23,6 +23,14 @@ def portable_module(root: Path, layout: str = "macos") -> Path:
     return root / "app" / "anki" / "app.pyc"
 
 
+def marked_module(module: ModuleType, root: Path, layout: str = "macos") -> Path:
+    module_file = portable_module(root, layout)
+    resources = module_file.parents[2]
+    resources.mkdir(parents=True, exist_ok=True)
+    (resources / module.PORTABLE_MARKER).touch()
+    return module_file
+
+
 def test_unmarked_app_does_not_change_environment(tmp_path: Path) -> None:
     module = load_portable_app_module()
     module_file = portable_module(tmp_path)
@@ -36,10 +44,7 @@ def test_unmarked_app_does_not_change_environment(tmp_path: Path) -> None:
 @pytest.mark.parametrize("layout", ["macos", "windows", "linux"])
 def test_portable_app_uses_adjacent_isolated_data(tmp_path: Path, layout: str) -> None:
     module = load_portable_app_module()
-    module_file = portable_module(tmp_path, layout)
-    resources = module_file.parents[2]
-    resources.mkdir(parents=True, exist_ok=True)
-    (resources / module.PORTABLE_MARKER).touch()
+    module_file = marked_module(module, tmp_path, layout)
     environ = {
         "ANKI_BASE": "/main/Anki2",
         "ANKI_SINGLE_INSTANCE_KEY": "anki-main",
@@ -63,10 +68,7 @@ def test_each_portable_folder_gets_a_distinct_instance_key(tmp_path: Path) -> No
     module = load_portable_app_module()
     keys = []
     for folder in (tmp_path / "one", tmp_path / "two"):
-        module_file = portable_module(folder, "linux")
-        resources = module_file.parents[2]
-        resources.mkdir(parents=True)
-        (resources / module.PORTABLE_MARKER).touch()
+        module_file = marked_module(module, folder, "linux")
         environ: dict[str, str] = {}
         module.configure_portable_environment(module_file, environ)
         keys.append(environ["ANKI_SINGLE_INSTANCE_KEY"])
@@ -78,10 +80,7 @@ def test_unwritable_portable_location_has_actionable_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = load_portable_app_module()
-    module_file = portable_module(tmp_path)
-    resources = module_file.parents[2]
-    resources.mkdir(parents=True)
-    (resources / module.PORTABLE_MARKER).touch()
+    module_file = marked_module(module, tmp_path)
     environ = {"ANKI_BASE": "/main/Anki2"}
 
     def fail_to_create_temp_dir(*_args: object, **_kwargs: object) -> None:

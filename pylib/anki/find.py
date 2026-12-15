@@ -61,7 +61,5 @@ def fieldNames(col: Collection, downcase: bool = True) -> list[str]:
     fields: set[str] = set()
     for m in col.models.all():
         for f in m["flds"]:
-            name = f["name"].lower() if downcase else f["name"]
-            if name not in fields:  # slower w/o
-                fields.add(name)
+            fields.add(f["name"].lower() if downcase else f["name"])
     return list(fields)

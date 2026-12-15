@@ -53,10 +53,9 @@ def runFilter(hook: str, arg: Any, *args: Any) -> Any:
 
 def addHook(hook: str, func: Callable) -> None:
     "Add a function to hook. Ignore if already on hook."
-    if not _hooks.get(hook, None):
-        _hooks[hook] = []
-    if func not in _hooks[hook]:
-        _hooks[hook].append(func)
+    hook_funcs = _hooks[hook] = _hooks.get(hook) or []
+    if func not in hook_funcs:
+        hook_funcs.append(func)
 
 
 def remHook(hook: Any, func: Any) -> None:
@@ -78,14 +77,13 @@ def wrap(old: Any, new: Any, pos: str = "after") -> Callable:
     "Override an existing function."
 
     def repl(*args: Any, **kwargs: Any) -> Any:
+        if pos == "before":
+            new(*args, **kwargs)
+            return old(*args, **kwargs)
         if pos == "after":
             old(*args, **kwargs)
             return new(*args, **kwargs)
-        elif pos == "before":
-            new(*args, **kwargs)
-            return old(*args, **kwargs)
-        else:
-            return new(_old=old, *args, **kwargs)
+        return new(_old=old, *args, **kwargs)
 
     def decorator_wrapper(f: Any, *args: Any, **kwargs: Any) -> Any:
         return repl(*args, **kwargs)

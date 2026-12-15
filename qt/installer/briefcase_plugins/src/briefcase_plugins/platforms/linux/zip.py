@@ -133,24 +133,22 @@ class LinuxZipBuildCommand(LinuxZipMixin, BuildCommand):
                     f"Error building bootstrap binary for {app.app_name}."
                 ) from e
 
-        if app.license_files:
-            with self.console.wait_bar("Installing license..."):
-                separator = "-" * 75
-                parts = []
-                for license_path_str in app.license_files:
-                    parts.append(
-                        (self.base_path / license_path_str).read_text(encoding="utf-8")
-                    )
-                (self.project_path(app) / "LICENSE").write_text(
-                    f"\n{separator}\n".join(parts), encoding="utf-8"
-                )
-        else:
+        if not app.license_files:
             raise BriefcaseCommandError("""\
 Your project does not include any license files.
 
 Ensure your `pyproject.toml` is in PEP 639 format and specifies at least
 one file in the `license-files` setting.
  """)
+        with self.console.wait_bar("Installing license..."):
+            separator = "-" * 75
+            parts = [
+                (self.base_path / license_path).read_text(encoding="utf-8")
+                for license_path in app.license_files
+            ]
+            (self.project_path(app) / "LICENSE").write_text(
+                f"\n{separator}\n".join(parts), encoding="utf-8"
+            )
         with self.console.wait_bar("Stripping binary..."):
             self.tools.subprocess.check_output(["strip", self.binary_path(app)])
 

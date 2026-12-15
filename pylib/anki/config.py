@@ -60,18 +60,13 @@ class ConfigManager:
 
     def __getitem__(self, key: str) -> Any:
         val = self.get_immutable(key)
-        if isinstance(val, list):
+        if isinstance(val, (list, dict)):
             print(
                 f"conf key {key} should be fetched with col.get_config(), and saved with col.set_config()"
             )
-            return WrappedList(weakref.ref(self), key, val)
-        elif isinstance(val, dict):
-            print(
-                f"conf key {key} should be fetched with col.get_config(), and saved with col.set_config()"
-            )
-            return WrappedDict(weakref.ref(self), key, val)
-        else:
-            return val
+            wrapper = WrappedList if isinstance(val, list) else WrappedDict
+            return wrapper(weakref.ref(self), key, val)
+        return val
 
     def __setitem__(self, key: str, value: Any) -> None:
         self.set(key, value)

@@ -20,8 +20,7 @@ lines = []
 for icon in icons:
     base = os.path.basename(icon)
     path = os.path.relpath(icon, start=os.path.dirname(qrc_file))
-    line = f'{indent}<file alias="icons/{base}">{path}</file>'
-    lines.append(line)
+    lines.append(f'{indent}<file alias="icons/{base}">{path}</file>')
 
 with open(qrc_file, "w") as file:
     file.write(file_skeleton.replace("FILES", "\n".join(lines)))
