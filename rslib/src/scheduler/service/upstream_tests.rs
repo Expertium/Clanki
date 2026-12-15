@@ -1,9 +1,17 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryMode;
 use anki_proto::scheduler::card_answer::Rating;
+use anki_proto::scheduler::schedule_cards_as_new_request::Context as AsNewContext;
+use anki_proto::scheduler::unbury_deck_request::Mode as UnburyMode;
+use anki_proto::scheduler::BuryOrSuspendCardsRequest;
 use anki_proto::scheduler::CardAnswer;
 use anki_proto::scheduler::GetQueuedCardsRequest;
+use anki_proto::scheduler::ScheduleCardsAsNewDefaultsRequest;
+use anki_proto::scheduler::ScheduleCardsAsNewRequest;
+use anki_proto::scheduler::SortCardsRequest;
+use anki_proto::scheduler::UnburyDeckRequest;
 
 use crate::card::CardQueue;
 use crate::card::CardType;
@@ -14,6 +22,95 @@ use crate::tests::NoteAdder;
 fn add_basic_card(col: &mut Collection) -> CardId {
     let note = NoteAdder::basic(col).add(col);
     col.storage.card_ids_of_notes(&[note.id]).unwrap()[0]
+}
+
+fn new_col_with_card() -> Collection {
+    let mut col = Collection::new();
+    NoteAdder::basic(&mut col).add(&mut col);
+    col
+}
+
+fn stored_card(col: &Collection, cid: CardId) -> Card {
+    col.storage.get_card(cid).unwrap().unwrap()
+}
+
+fn bury_or_suspend_card(col: &mut Collection, cid: CardId, mode: BuryMode) -> u32 {
+    SchedulerService::bury_or_suspend_cards(
+        col,
+        BuryOrSuspendCardsRequest {
+            card_ids: vec![cid.0],
+            note_ids: vec![],
+            mode: mode as i32,
+        },
+    )
+    .unwrap()
+    .count
+}
+
+fn unbury_default_deck(col: &mut Collection, mode: UnburyMode) {
+    let _ = SchedulerService::unbury_deck(
+        col,
+        UnburyDeckRequest {
+            deck_id: 1,
+            mode: mode as i32,
+        },
+    )
+    .unwrap();
+}
+
+fn default_deck_counts(col: &mut Collection) -> anki_proto::scheduler::CountsForDeckTodayResponse {
+    SchedulerService::counts_for_deck_today(col, anki_proto::decks::DeckId { did: 1 }).unwrap()
+}
+
+fn sort_cards(col: &mut Collection, request: SortCardsRequest) -> u32 {
+    SchedulerService::sort_cards(col, request).unwrap().count
+}
+
+fn col_with_sched_and_user_buried_cards() -> (Collection, CardId, CardId) {
+    let mut col = Collection::new();
+    let cid_sched = add_basic_card(&mut col);
+    let cid_user = add_basic_card(&mut col);
+    bury_or_suspend_card(&mut col, cid_sched, BuryMode::BurySched);
+    bury_or_suspend_card(&mut col, cid_user, BuryMode::BuryUser);
+    assert_eq!(col.counts(), [0, 0, 0], "precondition: both cards buried");
+    (col, cid_sched, cid_user)
+}
+
+fn assert_schedule_as_new_context_independent(stored: AsNewContext, other: AsNewContext) {
+    let mut col = new_col_with_card();
+    let card_id = answer_top_card(&mut col, Rating::Easy);
+
+    let _ = SchedulerService::schedule_cards_as_new(
+        &mut col,
+        ScheduleCardsAsNewRequest {
+            card_ids: vec![card_id],
+            log: false,
+            restore_position: false,
+            reset_counts: true,
+            context: Some(stored as i32),
+        },
+    )
+    .unwrap();
+
+    let selected = SchedulerService::schedule_cards_as_new_defaults(
+        &mut col,
+        ScheduleCardsAsNewDefaultsRequest {
+            context: stored as i32,
+        },
+    )
+    .unwrap();
+    let untouched = SchedulerService::schedule_cards_as_new_defaults(
+        &mut col,
+        ScheduleCardsAsNewDefaultsRequest {
+            context: other as i32,
+        },
+    )
+    .unwrap();
+
+    assert!(!selected.restore_position);
+    assert!(selected.reset_counts);
+    assert!(untouched.restore_position);
+    assert!(!untouched.reset_counts);
 }
 
 /// Answers the top queued card through the SchedulerService trait with the
@@ -56,12 +153,10 @@ fn answer_top_card(col: &mut Collection, rating: Rating) -> i64 {
 
 #[test]
 fn answer_again_moves_new_card_to_learn_queue() {
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
-
+    let mut col = new_col_with_card();
     let card_id = answer_top_card(&mut col, Rating::Again);
 
-    let card = col.storage.get_card(CardId(card_id)).unwrap().unwrap();
+    let card = stored_card(&col, CardId(card_id));
     assert_eq!(
         card.queue,
         CardQueue::Learn,
@@ -75,40 +170,33 @@ fn answer_hard_keeps_new_card_in_learning_with_longer_delay_than_again() {
     // Hard stays on the same learning step but applies a longer delay than
     // Again: for the default steps [1min, 10min], Again uses step-1 (60s)
     // while Hard uses the average of step-1 and step-2 (330s).
-    let (due_again, queue_again, ctype_again) = {
-        let mut col = Collection::new();
-        NoteAdder::basic(&mut col).add(&mut col);
-        let cid = CardId(answer_top_card(&mut col, Rating::Again));
-        let card = col.storage.get_card(cid).unwrap().unwrap();
-        (card.due, card.queue, card.ctype)
+    let answer = |rating| {
+        let mut col = new_col_with_card();
+        let cid = CardId(answer_top_card(&mut col, rating));
+        stored_card(&col, cid)
     };
+    let again = answer(Rating::Again);
+    let hard = answer(Rating::Hard);
 
-    let (due_hard, queue_hard, ctype_hard) = {
-        let mut col = Collection::new();
-        NoteAdder::basic(&mut col).add(&mut col);
-        let cid = CardId(answer_top_card(&mut col, Rating::Hard));
-        let card = col.storage.get_card(cid).unwrap().unwrap();
-        (card.due, card.queue, card.ctype)
-    };
-
-    assert_eq!(queue_again, CardQueue::Learn);
-    assert_eq!(ctype_again, CardType::Learn);
-    assert_eq!(queue_hard, CardQueue::Learn);
-    assert_eq!(ctype_hard, CardType::Learn);
+    assert_eq!(again.queue, CardQueue::Learn);
+    assert_eq!(again.ctype, CardType::Learn);
+    assert_eq!(hard.queue, CardQueue::Learn);
+    assert_eq!(hard.ctype, CardType::Learn);
     assert!(
-        due_hard > due_again,
-        "Hard delay ({due_hard}s) should be longer than Again delay ({due_again}s)"
+        hard.due > again.due,
+        "Hard delay ({}s) should be longer than Again delay ({}s)",
+        hard.due,
+        again.due
     );
 }
 
 #[test]
 fn answer_good_repeatedly_graduates_card_through_learning_steps() {
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
+    let mut col = new_col_with_card();
 
     // First Good: new -> learning (advances one step, stays in Learn).
     let card_id = answer_top_card(&mut col, Rating::Good);
-    let card = col.storage.get_card(CardId(card_id)).unwrap().unwrap();
+    let card = stored_card(&col, CardId(card_id));
     assert_eq!(
         card.queue,
         CardQueue::Learn,
@@ -125,7 +213,7 @@ fn answer_good_repeatedly_graduates_card_through_learning_steps() {
     col.clear_study_queues();
 
     answer_top_card(&mut col, Rating::Good);
-    let card = col.storage.get_card(CardId(card_id)).unwrap().unwrap();
+    let card = stored_card(&col, CardId(card_id));
     assert_eq!(
         card.queue,
         CardQueue::Review,
@@ -136,12 +224,10 @@ fn answer_good_repeatedly_graduates_card_through_learning_steps() {
 
 #[test]
 fn answer_easy_graduates_new_card_to_review_queue() {
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
-
+    let mut col = new_col_with_card();
     let card_id = answer_top_card(&mut col, Rating::Easy);
 
-    let card = col.storage.get_card(CardId(card_id)).unwrap().unwrap();
+    let card = stored_card(&col, CardId(card_id));
     assert_eq!(
         card.queue,
         CardQueue::Review,
@@ -157,7 +243,7 @@ fn answer_easy_graduates_new_card_to_review_queue() {
 #[test]
 fn new_card_appears_in_new_queue() {
     let mut col = Collection::new();
-    let note = NoteAdder::basic(&mut col).add(&mut col);
+    let expected_cid = add_basic_card(&mut col);
 
     let queued = SchedulerService::get_queued_cards(
         &mut col,
@@ -176,9 +262,8 @@ fn new_card_appears_in_new_queue() {
     assert_eq!(queued.learning_count, 0);
     assert_eq!(queued.review_count, 0);
     assert_eq!(queued.cards.len(), 1);
-    // the queued card belongs to the note we just added
+    // the queued card is the one we just added
     let queued_card = queued.cards[0].card.as_ref().unwrap();
-    let expected_cid = col.storage.card_ids_of_notes(&[note.id]).unwrap()[0];
     assert_eq!(queued_card.id, expected_cid.0);
 }
 
@@ -204,23 +289,13 @@ fn get_scheduling_states_returns_all_rating_states_for_new_card() {
 
 #[test]
 fn bury_user_removes_card_from_queue() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode;
     let mut col = Collection::new();
     let cid = add_basic_card(&mut col);
 
-    let out = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: Mode::BuryUser as i32,
-        },
-    )
-    .unwrap();
-    assert_eq!(out.count, 1, "one card should have been buried");
+    let count = bury_or_suspend_card(&mut col, cid, BuryMode::BuryUser);
+    assert_eq!(count, 1, "one card should have been buried");
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
-    assert_eq!(card.queue, CardQueue::UserBuried);
+    assert_eq!(stored_card(&col, cid).queue, CardQueue::UserBuried);
     // a buried card must not appear in the study queue
     assert_eq!(
         col.counts(),
@@ -231,32 +306,20 @@ fn bury_user_removes_card_from_queue() {
 
 #[test]
 fn restore_buried_brings_card_back_to_queue() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode;
     let mut col = Collection::new();
     let cid = add_basic_card(&mut col);
 
-    // bury first
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: Mode::BuryUser as i32,
-        },
-    )
-    .unwrap();
+    bury_or_suspend_card(&mut col, cid, BuryMode::BuryUser);
     assert_eq!(col.counts(), [0, 0, 0], "precondition: card is buried");
 
-    // restore it
     let _ = SchedulerService::restore_buried_and_suspended_cards(
         &mut col,
         anki_proto::cards::CardIds { cids: vec![cid.0] },
     )
     .unwrap();
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
     assert_eq!(
-        card.queue,
+        stored_card(&col, cid).queue,
         CardQueue::New,
         "restored card returns to the new queue"
     );
@@ -265,82 +328,38 @@ fn restore_buried_brings_card_back_to_queue() {
 
 #[test]
 fn unbury_deck_unburies_cards_in_that_deck() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryMode;
-    use anki_proto::scheduler::unbury_deck_request::Mode as UnburyMode;
     let mut col = Collection::new();
     let cid = add_basic_card(&mut col);
 
     // bury the card (it lives in the default deck, id 1)
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: BuryMode::BuryUser as i32,
-        },
-    )
-    .unwrap();
+    bury_or_suspend_card(&mut col, cid, BuryMode::BuryUser);
     assert_eq!(col.counts(), [0, 0, 0], "precondition: card is buried");
 
     // unbury the whole default deck
-    let _ = SchedulerService::unbury_deck(
-        &mut col,
-        anki_proto::scheduler::UnburyDeckRequest {
-            deck_id: 1,
-            mode: UnburyMode::All as i32,
-        },
-    )
-    .unwrap();
+    unbury_default_deck(&mut col, UnburyMode::All);
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
-    assert_eq!(card.queue, CardQueue::New, "card in the deck is unburied");
+    assert_eq!(
+        stored_card(&col, cid).queue,
+        CardQueue::New,
+        "card in the deck is unburied"
+    );
     assert_eq!(col.counts(), [1, 0, 0]);
 }
 
 #[test]
 fn unbury_deck_sched_only_leaves_user_buried_cards_alone() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryMode;
-    use anki_proto::scheduler::unbury_deck_request::Mode as UnburyMode;
-    let mut col = Collection::new();
-    let cid_sched = add_basic_card(&mut col);
-    let cid_user = add_basic_card(&mut col);
-
-    // Bury one card via the scheduler (sibling auto-bury) and one by the user.
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid_sched.0],
-            note_ids: vec![],
-            mode: BuryMode::BurySched as i32,
-        },
-    )
-    .unwrap();
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid_user.0],
-            note_ids: vec![],
-            mode: BuryMode::BuryUser as i32,
-        },
-    )
-    .unwrap();
-    assert_eq!(col.counts(), [0, 0, 0], "precondition: both cards buried");
+    let (mut col, cid_sched, cid_user) = col_with_sched_and_user_buried_cards();
 
     // SchedOnly must restore only the sched-buried card.
-    let _ = SchedulerService::unbury_deck(
-        &mut col,
-        anki_proto::scheduler::UnburyDeckRequest {
-            deck_id: 1,
-            mode: UnburyMode::SchedOnly as i32,
-        },
-    )
-    .unwrap();
+    unbury_default_deck(&mut col, UnburyMode::SchedOnly);
 
-    let sched = col.storage.get_card(cid_sched).unwrap().unwrap();
-    let user = col.storage.get_card(cid_user).unwrap().unwrap();
-    assert_eq!(sched.queue, CardQueue::New, "sched-buried card is restored");
     assert_eq!(
-        user.queue,
+        stored_card(&col, cid_sched).queue,
+        CardQueue::New,
+        "sched-buried card is restored"
+    );
+    assert_eq!(
+        stored_card(&col, cid_user).queue,
         CardQueue::UserBuried,
         "user-buried card remains buried"
     );
@@ -349,78 +368,38 @@ fn unbury_deck_sched_only_leaves_user_buried_cards_alone() {
 
 #[test]
 fn unbury_deck_user_only_leaves_sched_buried_cards_alone() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryMode;
-    use anki_proto::scheduler::unbury_deck_request::Mode as UnburyMode;
-    let mut col = Collection::new();
-    let cid_sched = add_basic_card(&mut col);
-    let cid_user = add_basic_card(&mut col);
-
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid_sched.0],
-            note_ids: vec![],
-            mode: BuryMode::BurySched as i32,
-        },
-    )
-    .unwrap();
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid_user.0],
-            note_ids: vec![],
-            mode: BuryMode::BuryUser as i32,
-        },
-    )
-    .unwrap();
-    assert_eq!(col.counts(), [0, 0, 0], "precondition: both cards buried");
+    let (mut col, cid_sched, cid_user) = col_with_sched_and_user_buried_cards();
 
     // UserOnly must restore only the user-buried card.
-    let _ = SchedulerService::unbury_deck(
-        &mut col,
-        anki_proto::scheduler::UnburyDeckRequest {
-            deck_id: 1,
-            mode: UnburyMode::UserOnly as i32,
-        },
-    )
-    .unwrap();
+    unbury_default_deck(&mut col, UnburyMode::UserOnly);
 
-    let sched = col.storage.get_card(cid_sched).unwrap().unwrap();
-    let user = col.storage.get_card(cid_user).unwrap().unwrap();
     assert_eq!(
-        sched.queue,
+        stored_card(&col, cid_sched).queue,
         CardQueue::SchedBuried,
         "sched-buried card remains buried"
     );
-    assert_eq!(user.queue, CardQueue::New, "user-buried card is restored");
+    assert_eq!(
+        stored_card(&col, cid_user).queue,
+        CardQueue::New,
+        "user-buried card is restored"
+    );
     assert_eq!(col.counts(), [1, 0, 0]);
 }
 
 #[test]
 fn suspend_marks_card_as_suspended_and_removes_from_queue() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode;
     let mut col = Collection::new();
     let cid = add_basic_card(&mut col);
 
-    let out = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: Mode::Suspend as i32,
-        },
-    )
-    .unwrap();
-    assert_eq!(out.count, 1);
+    let count = bury_or_suspend_card(&mut col, cid, BuryMode::Suspend);
+    assert_eq!(count, 1);
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
-    assert_eq!(card.queue, CardQueue::Suspended);
+    assert_eq!(stored_card(&col, cid).queue, CardQueue::Suspended);
     assert_eq!(col.counts(), [0, 0, 0], "suspended card leaves the queue");
 }
 
 #[test]
 fn bury_via_note_ids_resolves_cards_from_notes() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode;
     let mut col = Collection::new();
     let note = NoteAdder::basic(&mut col).add(&mut col);
     let cid = col.storage.card_ids_of_notes(&[note.id]).unwrap()[0];
@@ -429,41 +408,30 @@ fn bury_via_note_ids_resolves_cards_from_notes() {
     // card_ids_of_notes resolution branch in the service method
     let out = SchedulerService::bury_or_suspend_cards(
         &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
+        BuryOrSuspendCardsRequest {
             card_ids: vec![],
             note_ids: vec![note.id.0],
-            mode: Mode::BuryUser as i32,
+            mode: BuryMode::BuryUser as i32,
         },
     )
     .unwrap();
     assert_eq!(out.count, 1, "the note's card should be buried");
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
-    assert_eq!(card.queue, CardQueue::UserBuried);
+    assert_eq!(stored_card(&col, cid).queue, CardQueue::UserBuried);
 }
 
 #[test]
 fn bury_sched_marks_card_as_sched_buried_not_user_buried() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode;
     let mut col = Collection::new();
     let cid = add_basic_card(&mut col);
 
-    let out = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: Mode::BurySched as i32,
-        },
-    )
-    .unwrap();
-    assert_eq!(out.count, 1);
+    let count = bury_or_suspend_card(&mut col, cid, BuryMode::BurySched);
+    assert_eq!(count, 1);
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
     // SchedBuried (-2) is the sibling-auto-bury queue; it must not be
     // conflated with UserBuried (-3) because they have separate recovery
     // paths (unbury_deck SchedOnly vs UserOnly).
-    assert_eq!(card.queue, CardQueue::SchedBuried);
+    assert_eq!(stored_card(&col, cid).queue, CardQueue::SchedBuried);
     assert_eq!(
         col.counts(),
         [0, 0, 0],
@@ -478,22 +446,13 @@ fn bury_sched_marks_card_as_sched_buried_not_user_buried() {
 
 #[test]
 fn bury_leaves_suspended_card_untouched() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode;
     let mut col = Collection::new();
     let cid = add_basic_card(&mut col);
 
     // Suspend the card first.
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: Mode::Suspend as i32,
-        },
-    )
-    .unwrap();
+    bury_or_suspend_card(&mut col, cid, BuryMode::Suspend);
     assert_eq!(
-        col.storage.get_card(cid).unwrap().unwrap().queue,
+        stored_card(&col, cid).queue,
         CardQueue::Suspended,
         "precondition: card is suspended"
     );
@@ -502,19 +461,10 @@ fn bury_leaves_suspended_card_untouched() {
     // suspended card would silently convert it to SchedBuried/UserBuried,
     // causing it to auto-unbury on the next day rollover and losing the
     // explicit suspension.
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: Mode::BuryUser as i32,
-        },
-    )
-    .unwrap();
+    bury_or_suspend_card(&mut col, cid, BuryMode::BuryUser);
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
     assert_eq!(
-        card.queue,
+        stored_card(&col, cid).queue,
         CardQueue::Suspended,
         "suspended card must remain suspended after a bury request"
     );
@@ -522,18 +472,17 @@ fn bury_leaves_suspended_card_untouched() {
 
 #[test]
 fn schedule_cards_as_new_resets_graduated_card() {
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
+    let mut col = new_col_with_card();
 
     // graduate the card to review first
     let card_id = answer_top_card(&mut col, Rating::Easy);
-    let card = col.storage.get_card(CardId(card_id)).unwrap().unwrap();
+    let card = stored_card(&col, CardId(card_id));
     assert_eq!(card.ctype, CardType::Review, "precondition: card graduated");
 
     // reset it back to new
     let _ = SchedulerService::schedule_cards_as_new(
         &mut col,
-        anki_proto::scheduler::ScheduleCardsAsNewRequest {
+        ScheduleCardsAsNewRequest {
             card_ids: vec![card_id],
             log: true,
             restore_position: true,
@@ -543,102 +492,19 @@ fn schedule_cards_as_new_resets_graduated_card() {
     )
     .unwrap();
 
-    let card = col.storage.get_card(CardId(card_id)).unwrap().unwrap();
+    let card = stored_card(&col, CardId(card_id));
     assert_eq!(card.ctype, CardType::New, "card should be reset to new");
     assert_eq!(card.queue, CardQueue::New);
 }
 
 #[test]
 fn schedule_cards_as_new_reviewer_context_stores_independently_of_browser() {
-    use anki_proto::scheduler::schedule_cards_as_new_request::Context;
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
-
-    let card_id = answer_top_card(&mut col, Rating::Easy);
-
-    // Write non-default values via the Reviewer context.
-    let _ = SchedulerService::schedule_cards_as_new(
-        &mut col,
-        anki_proto::scheduler::ScheduleCardsAsNewRequest {
-            card_ids: vec![card_id],
-            log: false,
-            restore_position: false,
-            reset_counts: true,
-            context: Some(Context::Reviewer as i32),
-        },
-    )
-    .unwrap();
-
-    let reviewer = SchedulerService::schedule_cards_as_new_defaults(
-        &mut col,
-        anki_proto::scheduler::ScheduleCardsAsNewDefaultsRequest {
-            context: Context::Reviewer as i32,
-        },
-    )
-    .unwrap();
-
-    let browser = SchedulerService::schedule_cards_as_new_defaults(
-        &mut col,
-        anki_proto::scheduler::ScheduleCardsAsNewDefaultsRequest {
-            context: Context::Browser as i32,
-        },
-    )
-    .unwrap();
-
-    // Reviewer picked up the values we stored.
-    assert!(!reviewer.restore_position);
-    assert!(reviewer.reset_counts);
-
-    // Browser config is independent and still at its defaults.
-    assert!(browser.restore_position);
-    assert!(!browser.reset_counts);
+    assert_schedule_as_new_context_independent(AsNewContext::Reviewer, AsNewContext::Browser);
 }
 
 #[test]
 fn schedule_cards_as_new_defaults_are_stored_and_read_back_per_context() {
-    use anki_proto::scheduler::schedule_cards_as_new_request::Context;
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
-
-    // Graduate the card so we have something to reschedule.
-    let card_id = answer_top_card(&mut col, Rating::Easy);
-
-    // Persist non-default values for the Browser context only.
-    let _ = SchedulerService::schedule_cards_as_new(
-        &mut col,
-        anki_proto::scheduler::ScheduleCardsAsNewRequest {
-            card_ids: vec![card_id],
-            log: false,
-            restore_position: false,
-            reset_counts: true,
-            context: Some(Context::Browser as i32),
-        },
-    )
-    .unwrap();
-
-    let browser = SchedulerService::schedule_cards_as_new_defaults(
-        &mut col,
-        anki_proto::scheduler::ScheduleCardsAsNewDefaultsRequest {
-            context: Context::Browser as i32,
-        },
-    )
-    .unwrap();
-
-    let reviewer = SchedulerService::schedule_cards_as_new_defaults(
-        &mut col,
-        anki_proto::scheduler::ScheduleCardsAsNewDefaultsRequest {
-            context: Context::Reviewer as i32,
-        },
-    )
-    .unwrap();
-
-    // Browser picked up the values we just stored.
-    assert!(!browser.restore_position);
-    assert!(browser.reset_counts);
-
-    // Reviewer config is independent and still at its defaults.
-    assert!(reviewer.restore_position);
-    assert!(!reviewer.reset_counts);
+    assert_schedule_as_new_context_independent(AsNewContext::Browser, AsNewContext::Reviewer);
 }
 
 #[test]
@@ -657,7 +523,7 @@ fn set_due_date_moves_card_to_review_with_given_offset() {
     )
     .unwrap();
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
+    let card = stored_card(&col, cid);
     assert_eq!(
         card.ctype,
         CardType::Review,
@@ -691,7 +557,7 @@ fn set_due_date_with_config_key_persists_the_history() {
     )
     .unwrap();
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
+    let card = stored_card(&col, cid);
     assert_eq!(card.ctype, CardType::Review);
     assert_eq!(card.interval, 5, "the requested offset is applied");
 
@@ -720,7 +586,7 @@ fn grade_now_easy_graduates_card_by_id() {
     )
     .unwrap();
 
-    let card = col.storage.get_card(cid).unwrap().unwrap();
+    let card = stored_card(&col, cid);
     assert_eq!(
         card.ctype,
         CardType::Review,
@@ -739,24 +605,21 @@ fn sort_cards_repositions_new_cards_from_starting_offset() {
 
     // reposition the two new cards starting at position 5, step 1, preserving
     // order
-    let out = SchedulerService::sort_cards(
+    let count = sort_cards(
         &mut col,
-        anki_proto::scheduler::SortCardsRequest {
+        SortCardsRequest {
             card_ids: vec![cid1.0, cid2.0],
             starting_from: 5,
             step_size: 1,
             randomize: false,
             shift_existing: false,
         },
-    )
-    .unwrap();
-    assert_eq!(out.count, 2, "both cards should be repositioned");
+    );
+    assert_eq!(count, 2, "both cards should be repositioned");
 
     // new card position is stored in `due`; order preserved => 5 then 6
-    let card1 = col.storage.get_card(cid1).unwrap().unwrap();
-    let card2 = col.storage.get_card(cid2).unwrap().unwrap();
-    assert_eq!(card1.due, 5);
-    assert_eq!(card2.due, 6);
+    assert_eq!(stored_card(&col, cid1).due, 5);
+    assert_eq!(stored_card(&col, cid2).due, 6);
 }
 
 #[test]
@@ -765,19 +628,18 @@ fn sort_cards_with_shift_existing_pushes_pre_existing_cards_forward() {
 
     // Place an existing card at position 5 via a first sort.
     let occupant = add_basic_card(&mut col);
-    let _ = SchedulerService::sort_cards(
+    sort_cards(
         &mut col,
-        anki_proto::scheduler::SortCardsRequest {
+        SortCardsRequest {
             card_ids: vec![occupant.0],
             starting_from: 5,
             step_size: 1,
             randomize: false,
             shift_existing: false,
         },
-    )
-    .unwrap();
+    );
     assert_eq!(
-        col.storage.get_card(occupant).unwrap().unwrap().due,
+        stored_card(&col, occupant).due,
         5,
         "precondition: occupant sits at position 5"
     );
@@ -788,29 +650,31 @@ fn sort_cards_with_shift_existing_pushes_pre_existing_cards_forward() {
     // that used count alone (shift=2).
     let incoming1 = add_basic_card(&mut col);
     let incoming2 = add_basic_card(&mut col);
-    let _ = SchedulerService::sort_cards(
+    sort_cards(
         &mut col,
-        anki_proto::scheduler::SortCardsRequest {
+        SortCardsRequest {
             card_ids: vec![incoming1.0, incoming2.0],
             starting_from: 5,
             step_size: 2,
             randomize: false,
             shift_existing: true,
         },
-    )
-    .unwrap();
+    );
 
-    let occ = col.storage.get_card(occupant).unwrap().unwrap();
-    let inc1 = col.storage.get_card(incoming1).unwrap().unwrap();
-    let inc2 = col.storage.get_card(incoming2).unwrap().unwrap();
-    assert_eq!(inc1.due, 5, "first incoming card lands at starting_from");
     assert_eq!(
-        inc2.due, 7,
+        stored_card(&col, incoming1).due,
+        5,
+        "first incoming card lands at starting_from"
+    );
+    assert_eq!(
+        stored_card(&col, incoming2).due,
+        7,
         "second incoming card lands at starting_from + step_size"
     );
     // shift = step_size * count = 2 * 2 = 4; occupant moves from 5 to 9
     assert_eq!(
-        occ.due, 9,
+        stored_card(&col, occupant).due,
+        9,
         "pre-existing card is shifted by step_size * incoming_count"
     );
 }
@@ -831,44 +695,36 @@ fn sort_cards_with_randomize_produces_different_ordering_than_preserve() {
     let cid_ints: Vec<i64> = cids.iter().map(|c| c.0).collect();
 
     // Establish the deterministic baseline: cids[i].due == i.
-    let _ = SchedulerService::sort_cards(
+    sort_cards(
         &mut col,
-        anki_proto::scheduler::SortCardsRequest {
+        SortCardsRequest {
             card_ids: cid_ints.clone(),
             starting_from: 0,
             step_size: 1,
             randomize: false,
             shift_existing: false,
         },
-    )
-    .unwrap();
-    let preserve_dues: Vec<i32> = cids
-        .iter()
-        .map(|&id| col.storage.get_card(id).unwrap().unwrap().due)
-        .collect();
+    );
+    let preserve_dues: Vec<i32> = cids.iter().map(|&id| stored_card(&col, id).due).collect();
 
     // Loop until the RNG produces an ordering that differs from preserve.
     // One different result out of 100 attempts is sufficient to confirm
     // randomness; the probability of 100 consecutive identical shuffles is
     // (1/N!)^100 ≈ 0.
     for _ in 0..100 {
-        let out = SchedulerService::sort_cards(
+        let count = sort_cards(
             &mut col,
-            anki_proto::scheduler::SortCardsRequest {
+            SortCardsRequest {
                 card_ids: cid_ints.clone(),
                 starting_from: 0,
                 step_size: 1,
                 randomize: true,
                 shift_existing: false,
             },
-        )
-        .unwrap();
-        assert_eq!(out.count, N as u32);
+        );
+        assert_eq!(count, N as u32);
 
-        let random_dues: Vec<i32> = cids
-            .iter()
-            .map(|&id| col.storage.get_card(id).unwrap().unwrap().due)
-            .collect();
+        let random_dues: Vec<i32> = cids.iter().map(|&id| stored_card(&col, id).due).collect();
 
         // Every card must receive a unique position within [0, N).
         let mut sorted = random_dues.clone();
@@ -916,17 +772,16 @@ fn reposition_defaults_returns_stored_values() {
     // sort_cards persists randomize and shift_existing to config; a subsequent
     // reposition_defaults call must reflect those stored values.
     let cid = add_basic_card(&mut col);
-    let _ = SchedulerService::sort_cards(
+    sort_cards(
         &mut col,
-        anki_proto::scheduler::SortCardsRequest {
+        SortCardsRequest {
             card_ids: vec![cid.0],
             starting_from: 0,
             step_size: 1,
             randomize: true,
             shift_existing: true,
         },
-    )
-    .unwrap();
+    );
 
     let stored = SchedulerService::reposition_defaults(&mut col).unwrap();
     assert!(
@@ -1038,22 +893,17 @@ fn studied_today_message_renders_counts_from_request() {
 
 #[test]
 fn counts_for_deck_today_tracks_new_cards_studied() {
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
+    let mut col = new_col_with_card();
 
     // Nothing studied yet in the default deck.
-    let before =
-        SchedulerService::counts_for_deck_today(&mut col, anki_proto::decks::DeckId { did: 1 })
-            .unwrap();
+    let before = default_deck_counts(&mut col);
     assert_eq!(before.new, 0);
     assert_eq!(before.review, 0);
 
     // Answering the new card counts it as one new card studied today.
     answer_top_card(&mut col, Rating::Good);
 
-    let after =
-        SchedulerService::counts_for_deck_today(&mut col, anki_proto::decks::DeckId { did: 1 })
-            .unwrap();
+    let after = default_deck_counts(&mut col);
     assert_eq!(after.new, 1, "studying a new card increments the new count");
 }
 
@@ -1072,8 +922,7 @@ fn congrats_info_reports_nothing_remaining_for_empty_collection() {
 
 #[test]
 fn congrats_info_shows_new_remaining_when_new_cards_exist() {
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
+    let mut col = new_col_with_card();
 
     let info = SchedulerService::congrats_info(&mut col).unwrap();
 
@@ -1113,19 +962,9 @@ fn congrats_info_shows_review_remaining_when_review_card_is_due_today() {
 
 #[test]
 fn congrats_info_shows_have_user_buried_when_card_is_buried() {
-    use anki_proto::scheduler::bury_or_suspend_cards_request::Mode;
     let mut col = Collection::new();
     let cid = add_basic_card(&mut col);
-
-    let _ = SchedulerService::bury_or_suspend_cards(
-        &mut col,
-        anki_proto::scheduler::BuryOrSuspendCardsRequest {
-            card_ids: vec![cid.0],
-            note_ids: vec![],
-            mode: Mode::BuryUser as i32,
-        },
-    )
-    .unwrap();
+    bury_or_suspend_card(&mut col, cid, BuryMode::BuryUser);
 
     let info = SchedulerService::congrats_info(&mut col).unwrap();
 
@@ -1151,9 +990,7 @@ fn update_stats_adds_deltas_to_deck_counts() {
     )
     .unwrap();
 
-    let counts =
-        SchedulerService::counts_for_deck_today(&mut col, anki_proto::decks::DeckId { did: 1 })
-            .unwrap();
+    let counts = default_deck_counts(&mut col);
     assert_eq!(counts.new, 2, "new_delta is added to the studied count");
     assert_eq!(
         counts.review, 3,
@@ -1188,9 +1025,7 @@ fn extend_limits_subtracts_from_studied_counts() {
     )
     .unwrap();
 
-    let counts =
-        SchedulerService::counts_for_deck_today(&mut col, anki_proto::decks::DeckId { did: 1 })
-            .unwrap();
+    let counts = default_deck_counts(&mut col);
     assert_eq!(counts.new, 3, "5 studied minus a limit extension of 2");
     assert_eq!(counts.review, 4, "5 studied minus a limit extension of 1");
 }
@@ -1232,9 +1067,9 @@ fn rebuild_filtered_deck_gathers_matching_cards() {
     .unwrap();
 
     assert_eq!(out.count, 1, "the matching card is gathered");
-    let card = col.storage.get_card(card.id).unwrap().unwrap();
     assert_eq!(
-        card.deck_id, filtered.id,
+        stored_card(&col, card.id).deck_id,
+        filtered.id,
         "card now lives in the filtered deck"
     );
 }
@@ -1248,10 +1083,7 @@ fn empty_filtered_deck_returns_cards_to_home_deck() {
     col.add_or_update_deck(&mut filtered).unwrap();
     col.rebuild_filtered_deck(filtered.id).unwrap();
     // sanity: the card was pulled into the filtered deck
-    assert_eq!(
-        col.storage.get_card(card.id).unwrap().unwrap().deck_id,
-        filtered.id
-    );
+    assert_eq!(stored_card(&col, card.id).deck_id, filtered.id);
 
     let _ = SchedulerService::empty_filtered_deck(
         &mut col,
@@ -1259,8 +1091,11 @@ fn empty_filtered_deck_returns_cards_to_home_deck() {
     )
     .unwrap();
 
-    let card = col.storage.get_card(card.id).unwrap().unwrap();
-    assert_eq!(card.deck_id, DeckId(1), "card is returned to its home deck");
+    assert_eq!(
+        stored_card(&col, card.id).deck_id,
+        DeckId(1),
+        "card is returned to its home deck"
+    );
 }
 
 #[test]
@@ -1289,8 +1124,7 @@ fn custom_study_extends_new_limit() {
 
 #[test]
 fn custom_study_defaults_reports_available_new_cards() {
-    let mut col = Collection::new();
-    NoteAdder::basic(&mut col).add(&mut col);
+    let mut col = new_col_with_card();
 
     let defaults = SchedulerService::custom_study_defaults(
         &mut col,
