@@ -356,10 +356,7 @@ class AnkiQt(QMainWindow):
         f.profiles.clear()
         profs = self.pm.profiles()
         f.profiles.addItems(profs)
-        try:
-            idx = profs.index(self.pm.name)
-        except Exception:
-            idx = 0
+        idx = profs.index(self.pm.name) if self.pm.name in profs else 0
         f.profiles.setCurrentRow(idx)
 
     def onProfileRowChange(self, n: int) -> None:
@@ -387,28 +384,24 @@ class AnkiQt(QMainWindow):
     def profileNameOk(self, name: str) -> bool:
         return not checkInvalidFilename(name) and name != "addons21"
 
+    def _newProfileNameOk(self, name: str) -> bool:
+        if name in self.pm.profiles():
+            showWarning(tr.qt_misc_name_exists())
+            return False
+        return self.profileNameOk(name)
+
     def onAddProfile(self) -> None:
         name = getOnlyText(tr.actions_name()).strip()
-        if name:
-            if name in self.pm.profiles():
-                showWarning(tr.qt_misc_name_exists())
-                return
-            if not self.profileNameOk(name):
-                return
+        if name and self._newProfileNameOk(name):
             self.pm.create(name)
             self.pm.name = name
             self.refreshProfilesList()
 
     def onRenameProfile(self) -> None:
         name = getOnlyText(tr.actions_new_name(), default=self.pm.name).strip()
-        if not name:
+        if not name or name == self.pm.name:
             return
-        if name == self.pm.name:
-            return
-        if name in self.pm.profiles():
-            showWarning(tr.qt_misc_name_exists())
-            return
-        if not self.profileNameOk(name):
+        if not self._newProfileNameOk(name):
             return
         self.pm.rename(name)
         self.refreshProfilesList()
@@ -493,15 +486,14 @@ class AnkiQt(QMainWindow):
         def on_done(future: Future) -> None:
             self.progress.finish()
             problems = future.result()
-            if not problems:
-                showInfo("Profiles can now be opened with an older version of Anki.")
-            else:
+            if problems:
                 showWarning(
                     "The following profiles could not be downgraded: {}".format(
                         ", ".join(problems)
                     )
                 )
                 return
+            showInfo("Profiles can now be opened with an older version of Anki.")
             self.profileDiag.close()
 
         self.taskman.run_in_background(downgrade, on_done)
@@ -535,8 +527,6 @@ class AnkiQt(QMainWindow):
             self.pendingImport = None
 
         def _onsuccess(synced: bool) -> None:
-            from aqt import rwkv_scheduler
-
             rwkv_scheduler.finish_rwkv_state_cache_startup(self)
             # only now: the model-quality graphs read stored predictions and
             # never compute, so the pass that writes them runs by itself,
@@ -667,13 +657,10 @@ class AnkiQt(QMainWindow):
         "Return card text with play buttons added, or stripped."
         if self.col.get_config_bool(Config.Bool.HIDE_AUDIO_PLAY_BUTTONS):
             return anki.sound.strip_av_refs(text)
-        else:
-            return aqt.sound.av_refs_to_play_icons(text)
+        return aqt.sound.av_refs_to_play_icons(text)
 
     def prepare_card_text_for_display(self, text: str) -> str:
-        text = self.col.media.escape_media_filenames(text)
-        text = self._add_play_buttons(text)
-        return text
+        return self._add_play_buttons(self.col.media.escape_media_filenames(text))
 
     # Collection load/unload
     ##########################################################################
@@ -902,10 +889,8 @@ class AnkiQt(QMainWindow):
 
     def _optimize_due(self) -> bool:
         # have two weeks passed?
-        if (last_optimize := self.pm.profile.get("lastOptimize")) is not None:
-            if (int_time() - last_optimize) < 86400 * 14:
-                return False
-        return True
+        last_optimize = self.pm.profile.get("lastOptimize")
+        return last_optimize is None or int_time() - last_optimize >= 86400 * 14
 
     def maybeOptimize(self) -> None:
         if not self._optimize_due():
@@ -951,19 +936,15 @@ class AnkiQt(QMainWindow):
     def _reviewState(self, oldState: MainWindowState) -> None:
         self.reviewer.show()
 
-        fullscreen_was_checked = False
-
         if self.pm.hide_top_bar():
             self.toolbarWeb.hide_timer.setInterval(500)
             self.toolbarWeb.hide_timer.start()
 
             # check the `hide_if_allowed` method in `qt/aqt/toolbar.py`
-            fullscreen_was_checked = True
         else:
             self.toolbarWeb.flatten()
-
-        if not fullscreen_was_checked and self.fullscreen:
-            self.hide_menubar()
+            if self.fullscreen:
+                self.hide_menubar()
 
         if self.pm.hide_bottom_bar():
             self.bottomWeb.hide_timer.setInterval(500)
@@ -1109,10 +1090,7 @@ class AnkiQt(QMainWindow):
         extra: str = "",
     ) -> str:
         class_ = f"but {class_}"
-        if key:
-            key = tr.actions_shortcut_key(val=key)
-        else:
-            key = ""
+        key = tr.actions_shortcut_key(val=key) if key else ""
         return """
 <button id="{}" class="{}" onclick="pycmd('{}');return false;"
 title="{}" {}>{}</button>""".format(
@@ -1376,9 +1354,6 @@ title="{}" {}>{}</button>""".format(
                     after=remote_collection_changes.collection_modified_after,
                 )
 
-            def finish_sync() -> None:
-                after_sync()
-
             # A sync that brought changes leaves the RWKV history-change mark
             # on the stored cache: the state the mark keeps is checked
             # against the history as it is now, and the exact rebuild reads
@@ -1397,12 +1372,12 @@ title="{}" {}>{}</button>""".format(
                 )
                 rwkv_scheduler.refresh_rwkv_state_after_sync(
                     self,
-                    finish_sync,
+                    after_sync,
                     remote_review_ids=ignored_review_candidates,
                     keep_after_history_change=not at_close,
                 )
             else:
-                finish_sync()
+                after_sync()
 
         gui_hooks.sync_will_start()
         if ask_for_full_sync:
@@ -1464,14 +1439,11 @@ title="{}" {}>{}</button>""".format(
 
     def setupStyle(self) -> None:
         theme_manager.apply_style()
-        if is_lin:
-            # On Linux, the check requires invoking an external binary,
-            # and can potentially produce verbose logs on systems where
-            # the preferred theme cannot be determined,
-            # which we don't want to be doing frequently
-            interval_secs = 300
-        else:
-            interval_secs = 2
+        # On Linux, the check requires invoking an external binary,
+        # and can potentially produce verbose logs on systems where
+        # the preferred theme cannot be determined,
+        # which we don't want to be doing frequently
+        interval_secs = 300 if is_lin else 2
         self.progress.timer(
             interval_secs * 1000,
             theme_manager.apply_style,
@@ -1949,11 +1921,8 @@ title="{}" {}>{}</button>""".format(
                 help=HelpPage.FULL_SCREEN_ISSUE,
             )
             return
-        else:
-            window = self.app.activeWindow()
-            window.setWindowState(
-                window.windowState() ^ Qt.WindowState.WindowFullScreen
-            )
+        window = self.app.activeWindow()
+        window.setWindowState(window.windowState() ^ Qt.WindowState.WindowFullScreen)
 
         # Hide Menubar on Windows and Linux
         if window.windowState() & Qt.WindowState.WindowFullScreen and not is_mac:
@@ -2019,9 +1988,7 @@ title="{}" {}>{}</button>""".format(
         minutes = self.pm.periodic_sync_media_minutes()
         if not minutes:
             return
-        if elap > minutes * 60:
-            if not self._can_sync_unattended():
-                return
+        if elap > minutes * 60 and self._can_sync_unattended():
             # media_syncer takes care of media syncing preference check
             self.media_syncer.start(True)
 
