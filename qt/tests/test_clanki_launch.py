@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
+E2E_LAUNCHER = Path(__file__).resolve().parents[1] / "tests" / "launch_anki_for_e2e.py"
 sys.path.insert(0, str(TOOLS))
 
 import clanki_launch  # noqa: E402
@@ -71,14 +72,11 @@ def test_no_launcher_replaces_its_own_process() -> None:
         source = (TOOLS / name).read_text(encoding="utf8")
         assert "execv" not in source, f"{name} replaces its own process"
 
-    launcher = Path(__file__).resolve().parents[1] / "tests" / "launch_anki_for_e2e.py"
-    assert "execv" not in launcher.read_text(encoding="utf8")
+    assert "execv" not in E2E_LAUNCHER.read_text(encoding="utf8")
 
 
 def test_the_e2e_launcher_starts_the_app_under_its_own_name() -> None:
-    source = (
-        Path(__file__).resolve().parents[1] / "tests" / "launch_anki_for_e2e.py"
-    ).read_text(encoding="utf8")
+    source = E2E_LAUNCHER.read_text(encoding="utf8")
 
     # it must not go back to sys.executable, which is the plain interpreter
     assert "app_interpreter_here()" in source

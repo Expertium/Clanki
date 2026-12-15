@@ -2,7 +2,6 @@
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import os
-import sys
 from pathlib import Path
 from typing import Any, Dict
 
@@ -40,39 +39,26 @@ class CustomBuildHook(BuildHookInterface):
         # Remove any existing anki dependency
         dependencies[:] = [dep for dep in dependencies if not dep.startswith("anki")]
 
-        # Handle version detection
-        actual_version = version
         if version == "standard":
             # Read actual version from .version file
-            project_root = Path(self.root).parent
-            version_file = project_root / ".version"
+            version_file = Path(self.root).parent / ".version"
             if version_file.exists():
-                actual_version = version_file.read_text().strip()
+                version = version_file.read_text().strip()
 
         # Only add exact version for real releases, not editable installs
-        if actual_version != "editable":
-            dependencies.append(f"anki=={actual_version}")
-        else:
-            # For editable installs, just add anki without version constraint
-            dependencies.append("anki")
+        dependencies.append("anki" if version == "editable" else f"anki=={version}")
 
     def _add_aqt_files(self, force_include: Dict[str, str], aqt_root: Path) -> None:
         """Add _aqt files to the build."""
         for path in aqt_root.rglob("*"):
             if path.is_file() and not self._should_exclude(path):
-                relative_path = path.relative_to(aqt_root)
                 # Place files under _aqt/ in the distribution
-                dist_path = "_aqt" / relative_path
-                force_include[str(path)] = str(dist_path)
+                force_include[str(path)] = str("_aqt" / path.relative_to(aqt_root))
 
     def _should_exclude(self, path: Path) -> bool:
         """Check if a file should be excluded from the wheel."""
-        # Exclude __pycache__
-        if "/__pycache__/" in str(path):
-            return True
-
-        if path.suffix in [".ui", ".scss", ".map", ".ts"]:
-            return True
-        if path.name.startswith("tsconfig"):
-            return True
-        return False
+        return (
+            "/__pycache__/" in str(path)
+            or path.suffix in [".ui", ".scss", ".map", ".ts"]
+            or path.name.startswith("tsconfig")
+        )

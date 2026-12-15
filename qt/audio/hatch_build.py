@@ -43,9 +43,7 @@ class CustomBuildHook(BuildHookInterface):
             # Check for both 'lib' and 'libs' directories
             lib_files = []
             for bin_dir in (mpv_dir, lame_dir):
-                lib_dir = (
-                    bin_dir / "libs" if (bin_dir / "libs").exists() else bin_dir / "lib"
-                )
+                lib_dir = bin_dir / ("libs" if (bin_dir / "libs").exists() else "lib")
                 if lib_dir.exists():
                     lib_files.extend(list(lib_dir.glob("*.dylib")))
         elif system == "Windows":
