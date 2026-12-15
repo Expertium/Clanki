@@ -70,6 +70,20 @@ impl Collection {
             ctx.import()
         })
     }
+
+    fn maybe_upgrade_scheduler(&mut self) -> Result<()> {
+        const SQL: &str = "SELECT 1 FROM cards WHERE queue != 0";
+        let has_scheduled_cards = self
+            .storage
+            .db
+            .query_row(SQL, [], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if has_scheduled_cards {
+            self.upgrade_to_v2_scheduler()?;
+        }
+        Ok(())
+    }
 }
 
 impl<'a> Context<'a> {
@@ -197,23 +211,4 @@ fn collection_to_tempfile(meta: &Meta, archive: &mut ZipArchive<File>) -> Result
         })?;
 
     Ok(tempfile)
-}
-
-impl Collection {
-    fn maybe_upgrade_scheduler(&mut self) -> Result<()> {
-        if self.scheduling_included()? {
-            self.upgrade_to_v2_scheduler()?;
-        }
-        Ok(())
-    }
-
-    fn scheduling_included(&mut self) -> Result<bool> {
-        const SQL: &str = "SELECT 1 FROM cards WHERE queue != 0";
-        Ok(self
-            .storage
-            .db
-            .query_row(SQL, [], |_| Ok(()))
-            .optional()?
-            .is_some())
-    }
 }

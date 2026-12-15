@@ -85,7 +85,7 @@ fn prepare_media(
     for mut entry in media_entries {
         incrementor.increment()?;
 
-        if entry.is_static() {
+        if entry.name.starts_with('_') || entry.name.starts_with("latex-") {
             if !existing_sha1s.contains_key(&entry.name) {
                 media_map.unchecked.push(entry);
             }
@@ -108,10 +108,9 @@ impl MediaUseMap {
     }
 
     pub(super) fn use_entry(&mut self, filename: &str) -> Option<&SafeMediaEntry> {
-        self.checked.get_mut(filename).map(|(used, entry)| {
-            *used = true;
-            &*entry
-        })
+        let (used, entry) = self.checked.get_mut(filename)?;
+        *used = true;
+        Some(entry)
     }
 
     pub(super) fn used_entries(&mut self) -> impl Iterator<Item = &mut SafeMediaEntry> {
@@ -138,9 +137,5 @@ impl SafeMediaEntry {
     fn uniquify_name(&mut self) -> String {
         let new_name = add_hash_suffix_to_file_stem(&self.name, &self.sha1.expect("sha1 not set"));
         mem::replace(&mut self.name, new_name)
-    }
-
-    fn is_static(&self) -> bool {
-        self.name.starts_with('_') || self.name.starts_with("latex-")
     }
 }

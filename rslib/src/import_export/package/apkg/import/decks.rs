@@ -18,8 +18,8 @@ struct DeckContext<'d> {
     source_col_today: u32,
 }
 
-impl<'d> DeckContext<'d> {
-    fn new<'a: 'd>(target_col: &'a mut Collection, usn: Usn, source_col_today: u32) -> Self {
+impl<'a> DeckContext<'a> {
+    fn new(target_col: &'a mut Collection, usn: Usn, source_col_today: u32) -> Self {
         Self {
             target_col,
             usn,
@@ -51,7 +51,7 @@ impl DeckContext<'_> {
 
     fn import_decks(&mut self, mut decks: Vec<Deck>) -> Result<()> {
         // ensure parents are seen before children
-        decks.sort_unstable_by_key(|deck| deck.level());
+        decks.sort_unstable_by_key(|deck| deck.name.components().count());
         for deck in &mut decks {
             self.maybe_reparent(deck);
             self.maybe_correct_day_limits(deck)?;
@@ -61,12 +61,15 @@ impl DeckContext<'_> {
     }
 
     fn import_deck(&mut self, deck: &mut Deck) -> Result<()> {
-        if let Some(original) = self.get_deck_by_name(deck)? {
-            if original.is_same_kind(deck) {
+        if let Some(original) = self
+            .target_col
+            .storage
+            .get_deck_by_name(deck.name.as_native_str())?
+        {
+            if original.is_filtered() == deck.is_filtered() {
                 return self.update_deck(deck, original);
-            } else {
-                self.uniquify_name(deck);
             }
+            self.uniquify_name(deck);
         }
         self.ensure_valid_first_existing_parent(deck)?;
         self.add_deck(deck)
@@ -108,12 +111,6 @@ impl DeckContext<'_> {
             normal.review_limit_today = normal.review_limit_today.and_then(op);
         }
         Ok(())
-    }
-
-    fn get_deck_by_name(&mut self, deck: &Deck) -> Result<Option<Deck>> {
-        self.target_col
-            .storage
-            .get_deck_by_name(deck.name.as_native_str())
     }
 
     fn uniquify_name(&mut self, deck: &mut Deck) {
@@ -170,14 +167,6 @@ impl Deck {
     fn uniquify_name(&mut self, suffix: &str) {
         let new_name = format!("{} {}", self.name.as_native_str(), suffix);
         self.name = NativeDeckName::from_native_str(new_name);
-    }
-
-    fn level(&self) -> usize {
-        self.name.components().count()
-    }
-
-    fn is_same_kind(&self, other: &Self) -> bool {
-        self.is_filtered() == other.is_filtered()
     }
 }
 
@@ -263,7 +252,6 @@ mod test {
 
         let imported_deck_id = ctx.target_col.get_deck_id(deck_name).unwrap().unwrap();
         let imported_deck = ctx.target_col.get_deck(imported_deck_id).unwrap().unwrap();
-
         let imported_deck = imported_deck.normal().unwrap();
 
         // active day limit should carry over regardless of collection age
