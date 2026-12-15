@@ -236,12 +236,10 @@ fn group_inner(input: &str) -> IResult<'_, Vec<Node>> {
         };
     }
 
-    if let Some(last) = nodes.last() {
-        match last {
-            Node::And => return Err(parse_failure(input, FailKind::MisplacedAnd)),
-            Node::Or => return Err(parse_failure(input, FailKind::MisplacedOr)),
-            _ => (),
-        }
+    match nodes.last() {
+        Some(Node::And) => return Err(parse_failure(input, FailKind::MisplacedAnd)),
+        Some(Node::Or) => return Err(parse_failure(input, FailKind::MisplacedOr)),
+        _ => (),
     }
     let (remaining, _) = whitespace0(remaining)?;
 
@@ -373,15 +371,13 @@ fn search_node_for_text(s: &str) -> ParseResult<'_, SearchNode> {
     })
     .parse(s)
     .map_err(|_: nom::Err<ParseError>| parse_failure(s, FailKind::MissingKey))?;
-    if tail.is_empty() {
-        if let Some(node) = parse_numeric_field_comparison(head)? {
-            Ok(node)
-        } else {
-            Ok(SearchNode::UnqualifiedText(unescape(head)?))
-        }
-    } else {
-        search_node_for_text_with_argument(head, &tail[1..])
+    if !tail.is_empty() {
+        return search_node_for_text_with_argument(head, &tail[1..]);
     }
+    Ok(match parse_numeric_field_comparison(head)? {
+        Some(node) => node,
+        None => SearchNode::UnqualifiedText(unescape(head)?),
+    })
 }
 
 fn parse_numeric_field_comparison(s: &str) -> ParseResult<'_, Option<SearchNode>> {
@@ -443,10 +439,8 @@ fn parse_numeric_field_range<'a>(
     key: &'a str,
     val: &'a str,
 ) -> ParseResult<'a, Option<SearchNode>> {
-    let Some(left_bracket) = val.as_bytes().first() else {
-        return Ok(None);
-    };
-    let Some(right_bracket) = val.as_bytes().last() else {
+    let Some((&left_bracket, &right_bracket)) = val.as_bytes().first().zip(val.as_bytes().last())
+    else {
         return Ok(None);
     };
     if !matches!(left_bracket, b'[' | b']') || !matches!(right_bracket, b'[' | b']') {
@@ -471,28 +465,20 @@ fn parse_numeric_field_range<'a>(
         field: unescape(key)?,
         min,
         max,
-        min_inclusive: *left_bracket == b'[',
-        max_inclusive: *right_bracket == b']',
+        min_inclusive: left_bracket == b'[',
+        max_inclusive: right_bracket == b']',
     }))
 }
 
 fn parse_tag(s: &str) -> ParseResult<'_, SearchNode> {
-    Ok(if let Some(re) = s.strip_prefix("re:") {
-        SearchNode::Tag {
-            tag: unescape_quotes(re),
-            mode: FieldSearchMode::Regex,
-        }
+    let (tag, mode) = if let Some(re) = s.strip_prefix("re:") {
+        (unescape_quotes(re), FieldSearchMode::Regex)
     } else if let Some(nc) = s.strip_prefix("nc:") {
-        SearchNode::Tag {
-            tag: unescape(nc)?,
-            mode: FieldSearchMode::NoCombining,
-        }
+        (unescape(nc)?, FieldSearchMode::NoCombining)
     } else {
-        SearchNode::Tag {
-            tag: unescape(s)?,
-            mode: FieldSearchMode::Normal,
-        }
-    })
+        (unescape(s)?, FieldSearchMode::Normal)
+    };
+    Ok(SearchNode::Tag { tag, mode })
 }
 
 fn parse_template(s: &str) -> ParseResult<'_, SearchNode> {
@@ -504,14 +490,9 @@ fn parse_template(s: &str) -> ParseResult<'_, SearchNode> {
 
 /// flag:0-7
 fn parse_flag(s: &str) -> ParseResult<'_, SearchNode> {
-    if let Ok(flag) = s.parse::<u8>() {
-        if flag > 7 {
-            Err(parse_failure(s, FailKind::InvalidFlag))
-        } else {
-            Ok(SearchNode::Flag(flag))
-        }
-    } else {
-        Err(parse_failure(s, FailKind::InvalidFlag))
+    match s.parse::<u8>() {
+        Ok(flag) if flag <= 7 => Ok(SearchNode::Flag(flag)),
+        _ => Err(parse_failure(s, FailKind::InvalidFlag)),
     }
 }
 
@@ -604,88 +585,71 @@ fn parse_prop(prop_clause: &str) -> ParseResult<'_, SearchNode> {
     })
 }
 
+fn parse_number<'a, T: std::str::FromStr>(
+    num: &str,
+    context: &'a str,
+    error: impl FnOnce(String, String) -> FailKind,
+) -> ParseResult<'a, T> {
+    num.parse()
+        .map_err(|_| parse_failure(context, error(context.into(), num.into())))
+}
+
 fn parse_u32<'a>(num: &str, context: &'a str) -> ParseResult<'a, u32> {
-    num.parse().map_err(|_e| {
-        parse_failure(
-            context,
-            FailKind::InvalidPositiveWholeNumber {
-                context: context.into(),
-                provided: num.into(),
-            },
-        )
+    parse_number(num, context, |context, provided| {
+        FailKind::InvalidPositiveWholeNumber { context, provided }
     })
 }
 
 fn parse_i32<'a>(num: &str, context: &'a str) -> ParseResult<'a, i32> {
-    num.parse().map_err(|_e| {
-        parse_failure(
-            context,
-            FailKind::InvalidWholeNumber {
-                context: context.into(),
-                provided: num.into(),
-            },
-        )
+    parse_number(num, context, |context, provided| {
+        FailKind::InvalidWholeNumber { context, provided }
     })
 }
 
 fn parse_negative_i32<'a>(num: &str, context: &'a str) -> ParseResult<'a, i32> {
-    num.parse()
-        .map_err(|_| ())
-        .and_then(|n| if n > 0 { Err(()) } else { Ok(n) })
-        .map_err(|_| {
-            parse_failure(
-                context,
-                FailKind::InvalidNegativeWholeNumber {
-                    context: context.into(),
-                    provided: num.into(),
-                },
-            )
-        })
-}
-
-fn parse_f32<'a>(num: &str, context: &'a str) -> ParseResult<'a, f32> {
-    num.parse().map_err(|_e| {
-        parse_failure(
+    match num.parse::<i32>() {
+        Ok(n) if n <= 0 => Ok(n),
+        _ => Err(parse_failure(
             context,
-            FailKind::InvalidNumber {
+            FailKind::InvalidNegativeWholeNumber {
                 context: context.into(),
                 provided: num.into(),
             },
-        )
+        )),
+    }
+}
+
+fn parse_f32<'a>(num: &str, context: &'a str) -> ParseResult<'a, f32> {
+    parse_number(num, context, |context, provided| FailKind::InvalidNumber {
+        context,
+        provided,
     })
 }
 
 fn parse_i64<'a>(num: &str, context: &'a str) -> ParseResult<'a, i64> {
-    num.parse().map_err(|_e| {
-        parse_failure(
-            context,
-            FailKind::InvalidWholeNumber {
-                context: context.into(),
-                provided: num.into(),
-            },
-        )
+    parse_number(num, context, |context, provided| {
+        FailKind::InvalidWholeNumber { context, provided }
     })
 }
 
 fn parse_answer_button<'a>(num: Option<&str>, context: &'a str) -> ParseResult<'a, RatingKind> {
-    Ok(if let Some(num) = num {
-        RatingKind::AnswerButton(
-            num.parse()
-                .map_err(|_| ())
-                .and_then(|n| if matches!(n, 1..=4) { Ok(n) } else { Err(()) })
-                .map_err(|_| {
-                    parse_failure(
-                        context,
-                        FailKind::InvalidAnswerButton {
-                            context: context.into(),
-                            provided: num.into(),
-                        },
-                    )
-                })?,
-        )
-    } else {
-        RatingKind::AnyAnswerButton
-    })
+    let Some(num) = num else {
+        return Ok(RatingKind::AnyAnswerButton);
+    };
+    let button = num
+        .parse::<u8>()
+        .ok()
+        .filter(|n| matches!(n, 1..=4))
+        .ok_or_else(|| {
+            parse_failure(
+                context,
+                FailKind::InvalidAnswerButton {
+                    context: context.into(),
+                    provided: num.into(),
+                },
+            )
+        })?;
+    Ok(RatingKind::AnswerButton(button))
 }
 
 fn parse_prop_rated<'a>(num: &str, context: &'a str) -> ParseResult<'a, PropertyKind> {
@@ -792,24 +756,17 @@ fn parse_dupe(s: &str) -> ParseResult<'_, SearchNode> {
 }
 
 fn parse_single_field<'a>(key: &'a str, val: &'a str) -> ParseResult<'a, SearchNode> {
-    Ok(if let Some(stripped) = val.strip_prefix("re:") {
-        SearchNode::SingleField {
-            field: unescape(key)?,
-            text: unescape_quotes(stripped),
-            mode: FieldSearchMode::Regex,
-        }
+    let (text, mode) = if let Some(stripped) = val.strip_prefix("re:") {
+        (unescape_quotes(stripped), FieldSearchMode::Regex)
     } else if let Some(stripped) = val.strip_prefix("nc:") {
-        SearchNode::SingleField {
-            field: unescape(key)?,
-            text: unescape_quotes(stripped),
-            mode: FieldSearchMode::NoCombining,
-        }
+        (unescape_quotes(stripped), FieldSearchMode::NoCombining)
     } else {
-        SearchNode::SingleField {
-            field: unescape(key)?,
-            text: unescape(val)?,
-            mode: FieldSearchMode::Normal,
-        }
+        (unescape(val)?, FieldSearchMode::Normal)
+    };
+    Ok(SearchNode::SingleField {
+        field: unescape(key)?,
+        text,
+        mode,
     })
 }
 
@@ -1211,16 +1168,15 @@ mod test {
 
         use crate::error::AnkiError;
 
-        fn assert_err_kind(input: &str, kind: FailKind) {
-            assert_eq!(parse(input), Err(AnkiError::SearchError { source: kind }));
+        fn failkind(input: &str) -> SearchErrorKind {
+            match parse(input) {
+                Err(AnkiError::SearchError { source: err }) => err,
+                _ => panic!("expected search error"),
+            }
         }
 
-        fn failkind(input: &str) -> SearchErrorKind {
-            if let Err(AnkiError::SearchError { source: err }) = parse(input) {
-                err
-            } else {
-                panic!("expected search error");
-            }
+        fn assert_err_kind(input: &str, kind: FailKind) {
+            assert_eq!(failkind(input), kind);
         }
 
         assert_err_kind("foo and", MisplacedAnd);
