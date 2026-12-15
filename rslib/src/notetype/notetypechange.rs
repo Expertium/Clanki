@@ -127,85 +127,58 @@ fn default_template_map(
         || new_notetype.config.kind() == NotetypeKind::Cloze
     {
         // clozes can't be remapped
-        None
-    } else {
-        // name -> (ordinal, is_used)
-        let mut existing_templates: HashMap<&str, (usize, bool)> = current_notetype
-            .templates
-            .iter()
-            .map(|template| {
-                (
-                    template.name.as_str(),
-                    (template.ord.unwrap() as usize, false),
-                )
-            })
-            .collect();
-
-        // match by name
-        let mut new_templates: Vec<_> = new_notetype
-            .templates
-            .iter()
-            .map(|template| {
-                existing_templates
-                    .get_mut(template.name.as_str())
-                    .map(|(idx, used)| {
-                        *used = true;
-                        *idx
-                    })
-            })
-            .collect();
-
-        // fill in gaps with any unused templates
-        let mut remaining_templates: Vec<_> = existing_templates
-            .values()
-            .filter_map(|(idx, used)| if !used { Some(idx) } else { None })
-            .collect();
-        remaining_templates.sort_unstable();
-        new_templates
-            .iter_mut()
-            .filter(|o| o.is_none())
-            .zip(remaining_templates)
-            .for_each(|(template, old_idx)| *template = Some(*old_idx));
-
-        Some(new_templates)
+        return None;
     }
+    Some(match_by_name(
+        current_notetype
+            .templates
+            .iter()
+            .map(|t| (t.name.as_str(), t.ord.unwrap() as usize)),
+        new_notetype.templates.iter().map(|t| t.name.as_str()),
+    ))
 }
 
 fn default_field_map(current_notetype: &Notetype, new_notetype: &Notetype) -> Vec<Option<usize>> {
+    match_by_name(
+        current_notetype
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.ord.unwrap() as usize)),
+        new_notetype.fields.iter().map(|f| f.name.as_str()),
+    )
+}
+
+/// Map each new name to the ordinal of the old name it matches, marking it
+/// used; then fill the remaining gaps with any unused old ordinals in order.
+fn match_by_name<'a>(
+    old: impl Iterator<Item = (&'a str, usize)>,
+    new_names: impl Iterator<Item = &'a str>,
+) -> Vec<Option<usize>> {
     // name -> (ordinal, is_used)
-    let mut existing_fields: HashMap<&str, (usize, bool)> = current_notetype
-        .fields
-        .iter()
-        .map(|field| (field.name.as_str(), (field.ord.unwrap() as usize, false)))
-        .collect();
+    let mut existing: HashMap<&str, (usize, bool)> =
+        old.map(|(name, ord)| (name, (ord, false))).collect();
 
     // match by name
-    let mut new_fields: Vec<_> = new_notetype
-        .fields
-        .iter()
-        .map(|field| {
-            existing_fields
-                .get_mut(field.name.as_str())
-                .map(|(idx, used)| {
-                    *used = true;
-                    *idx
-                })
+    let mut matched: Vec<_> = new_names
+        .map(|name| {
+            existing.get_mut(name).map(|(idx, used)| {
+                *used = true;
+                *idx
+            })
         })
         .collect();
 
-    // fill in gaps with any unused fields
-    let mut remaining_fields: Vec<_> = existing_fields
+    // fill in gaps with any unused old entries
+    let mut remaining: Vec<_> = existing
         .values()
-        .filter_map(|(idx, used)| if !used { Some(idx) } else { None })
+        .filter_map(|(idx, used)| if *used { None } else { Some(*idx) })
         .collect();
-    remaining_fields.sort_unstable();
-    new_fields
-        .iter_mut()
-        .filter(|o| o.is_none())
-        .zip(remaining_fields)
-        .for_each(|(field, old_idx)| *field = Some(*old_idx));
+    remaining.sort_unstable();
+    for (slot, old_idx) in matched.iter_mut().filter(|o| o.is_none()).zip(remaining) {
+        *slot = Some(old_idx);
+    }
 
-    new_fields
+    matched
 }
 
 impl Collection {
@@ -293,12 +266,7 @@ impl Collection {
         Ok(())
     }
 
-    fn remove_unmapped_cards(
-        &mut self,
-        map: &TemplateMap,
-        nids: Node,
-        usn: Usn,
-    ) -> Result<(), AnkiError> {
+    fn remove_unmapped_cards(&mut self, map: &TemplateMap, nids: Node, usn: Usn) -> Result<()> {
         if !map.removed.is_empty() {
             let ords =
                 SearchBuilder::any(map.removed.iter().map(|o| TemplateKind::Ordinal(*o as u16)));
@@ -310,12 +278,7 @@ impl Collection {
         Ok(())
     }
 
-    fn rewrite_remapped_cards(
-        &mut self,
-        map: &TemplateMap,
-        nids: Node,
-        usn: Usn,
-    ) -> Result<(), AnkiError> {
+    fn rewrite_remapped_cards(&mut self, map: &TemplateMap, nids: Node, usn: Usn) -> Result<()> {
         if !map.remapped.is_empty() {
             let ords = SearchBuilder::any(
                 map.remapped

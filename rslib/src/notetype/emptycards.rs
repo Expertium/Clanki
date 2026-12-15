@@ -1,11 +1,11 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write;
 
 use super::cardgen::group_generated_cards_by_note;
+use super::cardgen::AlreadyGeneratedCardInfo;
 use super::CardGenContext;
 use super::Notetype;
 use super::NotetypeId;
@@ -13,6 +13,7 @@ use super::NotetypeKind;
 use crate::card::CardId;
 use crate::collection::Collection;
 use crate::error::Result;
+use crate::notes::Note;
 use crate::notes::NoteId;
 use crate::text::strip_html;
 
@@ -33,42 +34,40 @@ impl Collection {
         let existing_cards = self.storage.existing_cards_for_notetype(nt.id)?;
         let by_note = group_generated_cards_by_note(existing_cards);
         let mut out = Vec::with_capacity(by_note.len());
-        let batch_note_ids: Vec<NoteId> = by_note.iter().map(|(nid, _)| *nid).collect();
 
         // the notes are read a batch at a time, one query per batch rather
         // than one query per note
-        let mut notes = HashMap::new();
-        for (index, (nid, existing)) in by_note.into_iter().enumerate() {
-            if index % EMPTY_CARDS_NOTE_BATCH == 0 {
-                notes = self.storage.get_notes_by_id(
-                    &batch_note_ids
-                        [index..(index + EMPTY_CARDS_NOTE_BATCH).min(batch_note_ids.len())],
-                )?;
-            }
-            let note = notes.get(&nid).unwrap();
-            let cards = ctx.new_cards_required(note, &[], false);
-            let nonempty_ords: HashSet<_> = cards.into_iter().map(|c| c.ord).collect();
-            let current_count = existing.len();
-            let empty: Vec<_> = existing
-                .into_iter()
-                .filter_map(|e| {
-                    if !nonempty_ords.contains(&e.ord) {
-                        Some((e.ord, e.id))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            if !empty.is_empty() {
-                out.push(EmptyCardsForNote {
-                    nid,
-                    empty,
-                    current_count,
-                })
-            }
+        for batch in by_note.chunks(EMPTY_CARDS_NOTE_BATCH) {
+            let batch_note_ids: Vec<_> = batch.iter().map(|(nid, _)| *nid).collect();
+            let notes = self.storage.get_notes_by_id(&batch_note_ids)?;
+            out.extend(batch.iter().filter_map(|(nid, existing)| {
+                let note = notes.get(nid).unwrap();
+                self.empty_cards_for_note(&ctx, *nid, existing, note)
+            }));
         }
 
         Ok(out)
+    }
+
+    fn empty_cards_for_note(
+        &self,
+        ctx: &CardGenContext<&Notetype>,
+        nid: NoteId,
+        existing: &[AlreadyGeneratedCardInfo],
+        note: &Note,
+    ) -> Option<EmptyCardsForNote> {
+        let cards = ctx.new_cards_required(note, &[], false);
+        let nonempty_ords: HashSet<_> = cards.into_iter().map(|c| c.ord).collect();
+        let empty: Vec<_> = existing
+            .iter()
+            .filter(|e| !nonempty_ords.contains(&e.ord))
+            .map(|e| (e.ord, e.id))
+            .collect();
+        (!empty.is_empty()).then_some(EmptyCardsForNote {
+            nid,
+            empty,
+            current_count: existing.len(),
+        })
     }
 
     pub fn empty_cards(&mut self) -> Result<Vec<(NotetypeId, Vec<EmptyCardsForNote>)>> {

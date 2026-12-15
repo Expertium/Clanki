@@ -37,13 +37,11 @@ impl TemplateOrdChanges {
         let mut removed: Vec<_> = (0..previous_len).map(|v| Some(v as u16)).collect();
         for (idx, old_ord) in ords.into_iter().enumerate() {
             if let Some(old_ord) = old_ord {
+                // guard required to ensure we don't panic if invalid high ordinal received
                 if let Some(entry) = removed.get_mut(old_ord as usize) {
-                    // guard required to ensure we don't panic if invalid high ordinal received
                     *entry = None;
                 }
-                if old_ord == idx as u32 {
-                    // no action
-                } else {
+                if old_ord != idx as u32 {
                     changes.moved.insert(old_ord as u16, idx as u16);
                 }
             } else {
@@ -73,39 +71,20 @@ impl Collection {
     ) -> Result<()> {
         let usn = self.usn()?;
         let ords: Vec<_> = nt.fields.iter().map(|f| f.ord).collect();
-        if !ords_changed(&ords, previous_field_count) {
-            if nt.config.sort_field_idx != previous_sort_idx {
-                // only need to update sort field
-                self.set_schema_modified()?;
-                let nids = self.search_notes_unordered(nt.id)?;
-                for nid in nids {
-                    let mut note = self.storage.get_note(nid)?.unwrap();
-                    let original = note.clone();
-                    self.update_note_inner_without_cards(UpdateNoteInnerWithoutCardsArgs {
-                        note: &mut note,
-                        original: &original,
-                        notetype: nt,
-                        usn,
-                        mark_note_modified: true,
-                        normalize_text,
-                        update_tags: false,
-                        mtime: None,
-                    })?;
-                }
-            } else {
-                // nothing to do
-            }
+        let fields_changed = ords_changed(&ords, previous_field_count);
+        let sort_field_changed = nt.config.sort_field_idx != previous_sort_idx;
+        if !fields_changed && !sort_field_changed {
             return Ok(());
         }
 
-        // fields have changed
         self.set_schema_modified()?;
         let nids = self.search_notes_unordered(nt.id)?;
-        let usn = self.usn()?;
         for nid in nids {
             let mut note = self.storage.get_note(nid)?.unwrap();
             let original = note.clone();
-            note.reorder_fields(&ords);
+            if fields_changed {
+                note.reorder_fields(&ords);
+            }
             self.update_note_inner_without_cards(UpdateNoteInnerWithoutCardsArgs {
                 note: &mut note,
                 original: &original,

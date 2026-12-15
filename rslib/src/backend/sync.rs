@@ -1,6 +1,7 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+use anki_proto::sync::sync_collection_response::ChangesRequired;
 use anki_proto::sync::sync_status_response::Required;
 use anki_proto::sync::MediaSyncStatusResponse;
 use anki_proto::sync::SyncStatusResponse;
@@ -47,31 +48,25 @@ impl From<SyncOutput> for anki_proto::sync::SyncCollectionResponse {
             server_message: o.server_message,
             new_endpoint: o.new_endpoint,
             required: match o.required {
-                SyncActionRequired::NoChanges => {
-                    anki_proto::sync::sync_collection_response::ChangesRequired::NoChanges as i32
-                }
+                SyncActionRequired::NoChanges => ChangesRequired::NoChanges as i32,
                 SyncActionRequired::FullSyncRequired {
                     upload_ok,
                     download_ok,
                 } => {
                     if !upload_ok {
-                        anki_proto::sync::sync_collection_response::ChangesRequired::FullDownload
-                            as i32
+                        ChangesRequired::FullDownload as i32
                     } else if !download_ok {
-                        anki_proto::sync::sync_collection_response::ChangesRequired::FullUpload
-                            as i32
+                        ChangesRequired::FullUpload as i32
                     } else {
-                        anki_proto::sync::sync_collection_response::ChangesRequired::FullSync as i32
+                        ChangesRequired::FullSync as i32
                     }
                 }
-                SyncActionRequired::NormalSyncRequired => {
-                    anki_proto::sync::sync_collection_response::ChangesRequired::NormalSync as i32
-                }
+                SyncActionRequired::NormalSyncRequired => ChangesRequired::NormalSync as i32,
             },
             server_media_usn: o.server_media_usn.0,
             remote_collection_changed: o.remote_collection_changed,
             remote_review_ids: o.remote_review_ids.into_iter().map(|id| id.0).collect(),
-            remote_non_review_collection_changed: (o.remote_non_review_collection_changed),
+            remote_non_review_collection_changed: o.remote_non_review_collection_changed,
             algorithm_changed_to: o
                 .algorithm_changed
                 .map(|change| change.algorithm.stored_name().to_string())
@@ -207,10 +202,9 @@ impl Backend {
             if !handle.is_finished() {
                 // already running
                 return Ok(());
-            } else {
-                // clean up
-                task.take();
             }
+            // clean up
+            task.take();
         }
         let (abort_handle, abort_reg) = AbortHandle::new_pair();
         self.state.lock().unwrap().sync.media_sync_abort = Some(abort_handle);
@@ -238,13 +232,10 @@ impl Backend {
             false
         };
         let progress = self.latest_progress()?;
-        let progress = if let Some(anki_proto::collection::progress::Value::MediaSync(progress)) =
-            progress.value
-        {
-            Some(progress)
-        } else {
-            None
-        };
+        let progress = progress.value.and_then(|value| match value {
+            anki_proto::collection::progress::Value::MediaSync(progress) => Some(progress),
+            _ => None,
+        });
         Ok(MediaSyncStatusResponse { active, progress })
     }
 
@@ -423,11 +414,7 @@ impl Backend {
         let rt = self.runtime_handle();
 
         let mut col = self.col.lock().unwrap();
-        if col.is_none() {
-            return Err(AnkiError::CollectionNotOpen);
-        }
-
-        let col_inner = col.take().unwrap();
+        let col_inner = col.take().ok_or(AnkiError::CollectionNotOpen)?;
 
         let (_guard, abort_reg) = self.sync_abort_handle()?;
 
