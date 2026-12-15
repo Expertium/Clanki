@@ -3,12 +3,9 @@
 
 from __future__ import annotations
 
-import os
 from copy import deepcopy
 from typing import Any
 from unittest.mock import MagicMock, patch
-
-import pytest
 
 from anki.collection import Preferences as PreferencesProto
 from aqt.preferences import Preferences
@@ -185,14 +182,6 @@ def test_update_collection_writes_the_review_heatmap_preference(
     mock_set_preferences.assert_called_once_with(
         parent=dialog, preferences=dialog.prefs
     )
-
-
-@pytest.fixture(scope="module")
-def qapp() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 def test_a_tab_built_when_shown_is_made_once_on_first_show(qapp: Any) -> None:

@@ -5,22 +5,13 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import pytest
 
 
-@pytest.fixture(scope="module")
-def app() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture
-def window(app: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+def window(qapp: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     import aqt
     from aqt.qt import QTimer, QWidget
 
@@ -33,7 +24,10 @@ def window(app: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
             return QTimer()
 
     monkeypatch.setattr(
-        aqt, "mw", type("MW", (), {"app": app, "progress": Progress()})(), raising=False
+        aqt,
+        "mw",
+        type("MW", (), {"app": qapp, "progress": Progress()})(),
+        raising=False,
     )
     yield window
     from aqt.utils import closeTooltip
@@ -83,7 +77,7 @@ def test_a_tooltip_closes_on_a_click_and_on_close(window: Any) -> None:
 
 
 def test_a_tooltip_on_a_deleted_parent_falls_back_to_the_main_window(
-    app: Any, monkeypatch: pytest.MonkeyPatch
+    qapp: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An operation's success handler (e.g. a Browser suspend that finished
     after the Browser closed) can call tooltip(parent=...) with a widget
@@ -101,7 +95,7 @@ def test_a_tooltip_on_a_deleted_parent_falls_back_to_the_main_window(
         pass
 
     mw = FakeMw()
-    mw.app = app  # type: ignore[attr-defined]
+    mw.app = qapp  # type: ignore[attr-defined]
     mw.progress = Progress()  # type: ignore[attr-defined]
     monkeypatch.setattr(aqt, "mw", mw, raising=False)
 

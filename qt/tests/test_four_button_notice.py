@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 import random
 from pathlib import Path
 from typing import Any, cast
@@ -55,14 +54,6 @@ class FakeMainWindow(QWidget):
     def as_anki_qt(self) -> AnkiQt:
         """Itself, as the parameter the notice declares."""
         return cast(AnkiQt, self)
-
-
-@pytest.fixture(scope="module")
-def qapp() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture
