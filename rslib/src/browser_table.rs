@@ -16,6 +16,7 @@ use crate::deckconfig::algorithm::SchedulingAlgorithm;
 use crate::notetype::CardTemplate;
 use crate::notetype::NotetypeKind;
 use crate::prelude::*;
+use crate::scheduler::fsrs::memory_state::fsrs_current_retrievability_for_state;
 use crate::scheduler::timespan::time_span;
 use crate::scheduler::timing::SchedTimingToday;
 use crate::template::RenderedNode;
@@ -420,11 +421,8 @@ impl RowContext {
         let fsrs_retrievability = memory_state
             .zip(Some(cards[0].seconds_since_last_review(&timing)))
             .map(|(state, seconds)| {
-                col.fsrs_current_retrievability_for_card_state(
-                    cards[0].id,
-                    state,
-                    seconds as f32 / 86_400.0,
-                )
+                let params = col.fsrs_preset_for_card(&cards[0])?.params;
+                fsrs_current_retrievability_for_state(&params, state, seconds as f32 / 86_400.0)
             })
             .transpose()?;
         let fsrs_stability = memory_state.map(|state| state.stability);
@@ -730,7 +728,6 @@ mod tests {
     use crate::card::FsrsMemoryState;
     use crate::deckconfig::FsrsVersion;
     use crate::deckconfig::UpdateDeckConfigsRequest;
-    use crate::scheduler::fsrs::memory_state::fsrs_current_retrievability_for_state;
     use crate::search::SortMode;
 
     fn fsrs7_params_for_retrievability_test() -> Vec<f32> {
