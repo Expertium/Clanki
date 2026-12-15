@@ -359,6 +359,9 @@ fn render_image_occlusion(
 }
 
 pub fn parse_image_occlusions(text: &str) -> Vec<ImageOcclusion> {
+    if !text.contains("{{c") {
+        return Vec::new();
+    }
     let mut occlusions: HashMap<u16, Vec<ImageOcclusionShape>> = HashMap::new();
     for node in parse_text_with_clozes(text) {
         if let TextOrCloze::Cloze(cloze) = node {
@@ -383,6 +386,9 @@ pub fn parse_image_occlusions(text: &str) -> Vec<ImageOcclusion> {
 }
 
 pub fn reveal_cloze_text(text: &str, cloze_ord: u16, question: bool) -> Cow<'_, str> {
+    if !text.contains("{{c") {
+        return Cow::from("");
+    }
     let mut buf = String::new();
     let mut active_cloze_found_in_text = false;
     for node in &parse_text_with_clozes(text) {
@@ -406,6 +412,9 @@ pub fn reveal_cloze_text(text: &str, cloze_ord: u16, question: bool) -> Cow<'_, 
 }
 
 pub fn reveal_cloze_text_only(text: &str, cloze_ord: u16, question: bool) -> Cow<'_, str> {
+    if !text.contains("{{c") {
+        return "".into();
+    }
     let mut output = Vec::new();
     for node in &parse_text_with_clozes(text) {
         reveal_cloze_text_in_nodes(node, cloze_ord, question, &mut output);
@@ -414,6 +423,9 @@ pub fn reveal_cloze_text_only(text: &str, cloze_ord: u16, question: bool) -> Cow
 }
 
 pub fn extract_cloze_for_typing(text: &str, cloze_ord: u16) -> Cow<'_, str> {
+    if !text.contains("{{c") {
+        return "".into();
+    }
     let mut output = Vec::new();
     for node in &parse_text_with_clozes(text) {
         reveal_cloze_text_in_nodes(node, cloze_ord, false, &mut output);
@@ -447,6 +459,9 @@ pub fn expand_clozes_to_reveal_latex(text: &str) -> String {
 
 // Whether `text` contains any cloze number above 0
 pub(crate) fn contains_cloze(text: &str) -> bool {
+    if !text.contains("{{c") {
+        return false;
+    }
     parse_text_with_clozes(text)
         .iter()
         .any(|node| matches!(node, TextOrCloze::Cloze(e) if e.ordinals.iter().any(|&o| o != 0)))
@@ -454,6 +469,9 @@ pub(crate) fn contains_cloze(text: &str) -> bool {
 
 /// Returns the set of cloze number as they appear in the fields's content.
 pub fn cloze_numbers_in_string(html: &str) -> HashSet<u16> {
+    if !html.contains("{{c") {
+        return HashSet::new();
+    }
     let mut set = HashSet::with_capacity(4);
     add_cloze_numbers_in_string(html, &mut set);
     set
@@ -475,6 +493,9 @@ fn add_cloze_numbers_in_text_with_clozes(nodes: &[TextOrCloze], set: &mut HashSe
 /// Add to `set` the cloze numbers as they appear in `field`.
 #[allow(clippy::implicit_hasher)]
 pub fn add_cloze_numbers_in_string(field: &str, set: &mut HashSet<u16>) {
+    if !field.contains("{{c") {
+        return;
+    }
     add_cloze_numbers_in_text_with_clozes(&parse_text_with_clozes(field), set)
 }
 
@@ -842,6 +863,20 @@ mod test {
 
         let card2_html = reveal_cloze_text(text, 2, true);
         assert!(card2_html.contains(r#"data-ordinal="1,2""#));
+    }
+
+    #[test]
+    fn plain_text_without_cloze_markers_has_no_clozes() {
+        let text = "plain }} text without any open cloze";
+        assert!(!contains_cloze(text));
+        assert_eq!(reveal_cloze_text(text, 1, true), "");
+        assert_eq!(reveal_cloze_text_only(text, 1, true), "");
+        assert_eq!(extract_cloze_for_typing(text, 1), "");
+        assert!(cloze_numbers_in_string(text).is_empty());
+        let mut set = HashSet::new();
+        add_cloze_numbers_in_string(text, &mut set);
+        assert!(set.is_empty());
+        assert!(parse_image_occlusions(text).is_empty());
     }
 
     #[test]
