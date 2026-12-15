@@ -4,12 +4,16 @@
 #![cfg(test)]
 #![allow(dead_code)]
 
+use anki_proto::deck_config::deck_configs_for_update::current_deck::Limits;
+use anki_proto::deck_config::DeckConfigsForUpdate;
+use anki_proto::deck_config::UpdateDeckConfigsMode;
 use itertools::Itertools;
 use tempfile::tempdir;
 use tempfile::TempDir;
 
 use crate::collection::CollectionBuilder;
 use crate::deckconfig::DeckConfigInner;
+use crate::deckconfig::UpdateDeckConfigsRequest;
 use crate::media::MediaManager;
 use crate::prelude::*;
 
@@ -43,6 +47,40 @@ pub(crate) fn open_test_collection_with_relearning_card() -> Collection {
     col.answer_again();
     col.clear_study_queues();
     col
+}
+
+pub(crate) fn update_deck_configs_request(
+    target_deck_id: DeckId,
+    configs: Vec<DeckConfig>,
+    fsrs: bool,
+) -> UpdateDeckConfigsRequest {
+    UpdateDeckConfigsRequest {
+        target_deck_id,
+        configs,
+        removed_config_ids: vec![],
+        mode: UpdateDeckConfigsMode::Normal,
+        limits: Limits::default(),
+        new_cards_ignore_review_limit: false,
+        fsrs,
+        load_balancer_enabled: false,
+        fsrs_short_term_with_steps_enabled: false,
+        review_fuzz_config: Default::default(),
+    }
+}
+
+/// Builds the request a deck-options save sends, from the current state
+/// returned by `get_deck_configs_for_update()`.
+pub(crate) fn update_deck_configs_request_from_update(
+    output: DeckConfigsForUpdate,
+    target_deck_id: DeckId,
+    fsrs: bool,
+) -> UpdateDeckConfigsRequest {
+    let configs = output
+        .all_config
+        .into_iter()
+        .map(|c| c.config.unwrap().into())
+        .collect();
+    update_deck_configs_request(target_deck_id, configs, fsrs)
 }
 
 impl Collection {

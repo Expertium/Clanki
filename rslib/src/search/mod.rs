@@ -1059,8 +1059,6 @@ fn prepare_sort(col: &mut Collection, column: Column, item_type: ReturnItemType)
 mod test {
     use std::collections::HashMap;
 
-    use anki_proto::deck_config::deck_configs_for_update::current_deck::Limits;
-    use anki_proto::deck_config::UpdateDeckConfigsMode;
     use anki_proto::search::browser_columns::Sorting;
     use strum::IntoEnumIterator;
 
@@ -1071,7 +1069,6 @@ mod test {
     use crate::collection::RwkvStatsGraphScoreEntry;
     use crate::config::BoolKey;
     use crate::deckconfig::FsrsVersion;
-    use crate::deckconfig::UpdateDeckConfigsRequest;
     use crate::revlog::RevlogEntry;
     use crate::revlog::RevlogReviewKind;
     use crate::scheduler::fsrs::preset::AddonFsrsPreset;
@@ -1079,6 +1076,7 @@ mod test {
     use crate::scheduler::fsrs::preset::FsrsPresetOverlay;
     use crate::scheduler::fsrs::preset::FsrsPresetRule;
     use crate::scheduler::fsrs::preset::FSRS_PRESET_OVERLAY_CONFIG_KEY;
+    use crate::tests::update_deck_configs_request_from_update;
 
     impl SchedTimingToday {
         pub(crate) fn zero() -> Self {
@@ -1211,22 +1209,7 @@ mod test {
         params: Vec<f32>,
     ) -> Result<()> {
         let output = col.get_deck_configs_for_update(deck_id)?;
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: deck_id,
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            fsrs: true,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, deck_id, true);
         input.configs[0].inner.fsrs_version = FsrsVersion::Seven as i32;
         input.configs[0].inner.fsrs_params_7 = params;
         col.update_deck_configs(input)?;
@@ -1369,22 +1352,7 @@ mod test {
         set_selected_fsrs7_params_for_deck(&mut col, DeckId(1), params_a)?;
         let second_deck = col.get_or_create_normal_deck("second")?;
         let output = col.get_deck_configs_for_update(second_deck.id)?;
-        let mut input = UpdateDeckConfigsRequest {
-            target_deck_id: second_deck.id,
-            configs: output
-                .all_config
-                .into_iter()
-                .map(|c| c.config.unwrap().into())
-                .collect(),
-            removed_config_ids: vec![],
-            mode: UpdateDeckConfigsMode::Normal,
-            limits: Limits::default(),
-            new_cards_ignore_review_limit: false,
-            fsrs: true,
-            load_balancer_enabled: false,
-            fsrs_short_term_with_steps_enabled: false,
-            review_fuzz_config: Default::default(),
-        };
+        let mut input = update_deck_configs_request_from_update(output, second_deck.id, true);
         let mut new_config = input.configs[0].clone();
         new_config.id = DeckConfigId(0);
         new_config.inner.fsrs_version = FsrsVersion::Seven as i32;
