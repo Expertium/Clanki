@@ -63,10 +63,9 @@ impl DeckConfig {
         if self.holds_unusable_fsrs7_params() {
             return true;
         }
-        match self.inner.fsrs_last_optimized_day {
-            None => true,
-            Some(last) => today.saturating_sub(last) >= days,
-        }
+        self.inner
+            .fsrs_last_optimized_day
+            .map_or(true, |last| today.saturating_sub(last) >= days)
     }
 }
 
@@ -233,11 +232,10 @@ impl Collection {
         };
         // the same review set as "Optimize All Presets"
         let search = fsrs_optimizer_search(&config)?;
-        let current_params = config.fsrs_params().to_vec();
         let prepared = self.prepare_compute_params(PrepareComputeParamsInput {
             search: &search,
             ignore_revlogs_before: ignore_revlogs_before_ms_from_config(&config)?,
-            current_params: &current_params,
+            current_params: config.fsrs_params(),
             num_of_relearning_steps: config.inner.relearn_steps.len(),
             enable_scheduling_penalties: true,
         })?;
@@ -288,7 +286,7 @@ impl Collection {
             if FsrsAutoOptimizeJobKey::of(col.state.open_id, &config) != key {
                 return Ok(false);
             }
-            let changed = fsrs_items > 0 && params != config.fsrs_params().to_vec();
+            let changed = fsrs_items > 0 && params.as_slice() != config.fsrs_params();
             config.inner.fsrs_last_optimized_day = Some(col.timing_today()?.days_elapsed);
             if changed {
                 FSRS::new(&params)?;
@@ -364,20 +362,21 @@ mod test {
         col
     }
 
-    fn add_fsrs_reviews(col: &mut Collection) {
-        col.set_config_bool(BoolKey::Fsrs, true, false).unwrap();
+    fn basic_card(col: &mut Collection) -> Card {
         let note = NoteAdder::basic(col).add(col);
-        let card = col
-            .storage
+        col.storage
             .all_cards_of_note(note.id)
             .unwrap()
             .pop()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn add_three_reviews(col: &mut Collection, card: &Card, now: impl Fn(i64) -> i64) {
         for (days_ago, interval) in [(40, 0), (39, 3), (30, 10)] {
             col.storage
                 .add_revlog_entry(
                     &RevlogEntry {
-                        id: RevlogId(TimestampMillis::now().0 - days_ago * 86_400_000),
+                        id: RevlogId(now(days_ago)),
                         cid: card.id,
                         button_chosen: 3,
                         review_kind: if interval == 0 {
@@ -393,6 +392,14 @@ mod test {
                 )
                 .unwrap();
         }
+    }
+
+    fn add_fsrs_reviews(col: &mut Collection) {
+        col.set_config_bool(BoolKey::Fsrs, true, false).unwrap();
+        let card = basic_card(col);
+        add_three_reviews(col, &card, |days_ago| {
+            TimestampMillis::now().0 - days_ago * 86_400_000
+        });
     }
 
     fn trained(params: &[f32]) -> Vec<f32> {
@@ -590,34 +597,9 @@ mod test {
     /// A card of the default deck with three reviews, `later` days closer
     /// to today; its review ids are unique however fast cards are added.
     fn card_with_three_reviews(col: &mut Collection, later: i64) {
-        let note = NoteAdder::basic(col).add(col);
-        let card = col
-            .storage
-            .all_cards_of_note(note.id)
-            .unwrap()
-            .pop()
-            .unwrap();
+        let card = basic_card(col);
         let now = TimestampMillis::now().0 + card.id.0 % 100_000;
-        for (days_ago, interval) in [(40, 0), (39, 3), (30, 10)] {
-            col.storage
-                .add_revlog_entry(
-                    &RevlogEntry {
-                        id: RevlogId(now - (days_ago - later) * 86_400_000),
-                        cid: card.id,
-                        button_chosen: 3,
-                        review_kind: if interval == 0 {
-                            RevlogReviewKind::Learning
-                        } else {
-                            RevlogReviewKind::Review
-                        },
-                        interval,
-                        ease_factor: 2500,
-                        ..Default::default()
-                    },
-                    false,
-                )
-                .unwrap();
-        }
+        add_three_reviews(col, &card, |days_ago| now - (days_ago - later) * 86_400_000);
     }
 
     fn job_fields(
