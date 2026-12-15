@@ -163,7 +163,6 @@ impl RwkvReviewInputRows {
         let none = py.None().into_bound(py);
         let true_ = PyBool::new(py, true).to_owned().into_any();
         let false_ = PyBool::new(py, false).to_owned().into_any();
-        let names = FieldNames::new(py);
 
         let mut presets: HashMap<&str, Bound<'py, PyAny>> = HashMap::new();
         let mut kinds: HashMap<&str, Bound<'py, PyAny>> = HashMap::new();
@@ -200,23 +199,15 @@ impl RwkvReviewInputRows {
                 Entry::Occupied(entry) => entry.get().clone(),
                 Entry::Vacant(entry) => {
                     let target_retention = f64::from(row.target_retention);
-                    let target_retention = if target_retention.is_finite()
-                        && (0.0..=1.0).contains(&target_retention)
-                    {
+                    let in_range =
+                        target_retention.is_finite() && (0.0..=1.0).contains(&target_retention);
+                    let target_retention = if in_range {
                         PyFloat::new(py, target_retention)
                     } else {
                         default_target_retention.clone()
                     };
                     entry
-                        .insert(PyTuple::new(
-                            py,
-                            [
-                                &target_retention,
-                                &target_retention,
-                                &target_retention,
-                                &target_retention,
-                            ],
-                        )?)
+                        .insert(PyTuple::new(py, [&target_retention; 4])?)
                         .clone()
                 }
             };
@@ -225,45 +216,49 @@ impl RwkvReviewInputRows {
 
             let identity = object_new.call1((identity_type,))?;
             let fields = identity.getattr(dict_name)?.cast_into::<PyDict>()?;
-            fields.set_item(&names.card_id, &card_id)?;
-            fields.set_item(&names.note_id, row.note_id)?;
-            fields.set_item(&names.deck_id, row.deck_id)?;
-            fields.set_item(&names.preset_id, preset_id)?;
+            fields.set_item(intern!(py, "card_id"), &card_id)?;
+            fields.set_item(intern!(py, "note_id"), row.note_id)?;
+            fields.set_item(intern!(py, "deck_id"), row.deck_id)?;
+            fields.set_item(intern!(py, "preset_id"), preset_id)?;
 
             let input = object_new.call1((input_type,))?;
             let fields = input.getattr(dict_name)?.cast_into::<PyDict>()?;
-            fields.set_item(&names.identity, identity)?;
-            fields.set_item(&names.is_query, &true_)?;
-            fields.set_item(&names.ease, &none)?;
-            fields.set_item(&names.duration_millis, &none)?;
-            fields.set_item(&names.card_type, card_type)?;
-            fields.set_item(&names.card_queue, row.card_queue)?;
-            fields.set_item(&names.card_due, row.card_due)?;
-            fields.set_item(&names.interval_days, row.interval_days)?;
-            fields.set_item(&names.ease_factor, row.ease_factor)?;
-            fields.set_item(&names.reps, row.reps)?;
-            fields.set_item(&names.lapses, row.lapses)?;
-            fields.set_item(&names.day_offset, row.day_offset)?;
-            fields.set_item(&names.current_state_kind, state_kind)?;
-            fields.set_item(&names.current_normal_state_kind, normal_state_kind)?;
-            fields.set_item(&names.current_elapsed_days, row.current_elapsed_days)?;
-            fields.set_item(&names.current_elapsed_seconds, row.current_elapsed_seconds)?;
-            fields.set_item(&names.target_retentions, target_retentions)?;
+            fields.set_item(intern!(py, "identity"), identity)?;
+            fields.set_item(intern!(py, "is_query"), &true_)?;
+            fields.set_item(intern!(py, "ease"), &none)?;
+            fields.set_item(intern!(py, "duration_millis"), &none)?;
+            fields.set_item(intern!(py, "card_type"), card_type)?;
+            fields.set_item(intern!(py, "card_queue"), row.card_queue)?;
+            fields.set_item(intern!(py, "card_due"), row.card_due)?;
+            fields.set_item(intern!(py, "interval_days"), row.interval_days)?;
+            fields.set_item(intern!(py, "ease_factor"), row.ease_factor)?;
+            fields.set_item(intern!(py, "reps"), row.reps)?;
+            fields.set_item(intern!(py, "lapses"), row.lapses)?;
+            fields.set_item(intern!(py, "day_offset"), row.day_offset)?;
+            fields.set_item(intern!(py, "current_state_kind"), state_kind)?;
+            fields.set_item(intern!(py, "current_normal_state_kind"), normal_state_kind)?;
             fields.set_item(
-                &names.enforce_grade_order,
-                if row.enforce_grade_order.unwrap_or(true) {
-                    &true_
-                } else {
-                    &false_
-                },
+                intern!(py, "current_elapsed_days"),
+                row.current_elapsed_days,
             )?;
+            fields.set_item(
+                intern!(py, "current_elapsed_seconds"),
+                row.current_elapsed_seconds,
+            )?;
+            fields.set_item(intern!(py, "target_retentions"), target_retentions)?;
+            let enforce_grade_order = if row.enforce_grade_order.unwrap_or(true) {
+                &true_
+            } else {
+                &false_
+            };
+            fields.set_item(intern!(py, "enforce_grade_order"), enforce_grade_order)?;
 
             let item = PyTuple::new(py, [card_id, input])?;
             let group = match &override_group {
                 Some(group) => group,
                 None => {
-                    let batch_size = if (min_batch_size..=max_batch_size).contains(&row.batch_size)
-                    {
+                    let in_range = (min_batch_size..=max_batch_size).contains(&row.batch_size);
+                    let batch_size = if in_range {
                         row.batch_size
                     } else {
                         default_batch_size
@@ -294,62 +289,6 @@ impl RwkvReviewInputRows {
             }
         }
         Ok(inputs_by_batch_size)
-    }
-}
-
-/// The Python objects of the field names, made once per call.
-struct FieldNames<'py> {
-    card_id: Bound<'py, PyString>,
-    note_id: Bound<'py, PyString>,
-    deck_id: Bound<'py, PyString>,
-    preset_id: Bound<'py, PyString>,
-    identity: Bound<'py, PyString>,
-    is_query: Bound<'py, PyString>,
-    ease: Bound<'py, PyString>,
-    duration_millis: Bound<'py, PyString>,
-    card_type: Bound<'py, PyString>,
-    card_queue: Bound<'py, PyString>,
-    card_due: Bound<'py, PyString>,
-    interval_days: Bound<'py, PyString>,
-    ease_factor: Bound<'py, PyString>,
-    reps: Bound<'py, PyString>,
-    lapses: Bound<'py, PyString>,
-    day_offset: Bound<'py, PyString>,
-    current_state_kind: Bound<'py, PyString>,
-    current_normal_state_kind: Bound<'py, PyString>,
-    current_elapsed_days: Bound<'py, PyString>,
-    current_elapsed_seconds: Bound<'py, PyString>,
-    target_retentions: Bound<'py, PyString>,
-    enforce_grade_order: Bound<'py, PyString>,
-}
-
-impl<'py> FieldNames<'py> {
-    fn new(py: Python<'py>) -> Self {
-        let name = |name: &str| PyString::intern(py, name);
-        Self {
-            card_id: name("card_id"),
-            note_id: name("note_id"),
-            deck_id: name("deck_id"),
-            preset_id: name("preset_id"),
-            identity: name("identity"),
-            is_query: name("is_query"),
-            ease: name("ease"),
-            duration_millis: name("duration_millis"),
-            card_type: name("card_type"),
-            card_queue: name("card_queue"),
-            card_due: name("card_due"),
-            interval_days: name("interval_days"),
-            ease_factor: name("ease_factor"),
-            reps: name("reps"),
-            lapses: name("lapses"),
-            day_offset: name("day_offset"),
-            current_state_kind: name("current_state_kind"),
-            current_normal_state_kind: name("current_normal_state_kind"),
-            current_elapsed_days: name("current_elapsed_days"),
-            current_elapsed_seconds: name("current_elapsed_seconds"),
-            target_retentions: name("target_retentions"),
-            enforce_grade_order: name("enforce_grade_order"),
-        }
     }
 }
 

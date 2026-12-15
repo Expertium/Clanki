@@ -62,15 +62,12 @@ impl SyncMeta {
         remote: SyncMeta,
         new_endpoint: Option<String>,
     ) -> ClientSyncState {
-        let local = self;
-        let required = if remote.modified == local.modified {
+        let required = if remote.modified == self.modified {
             SyncActionRequired::NoChanges
-        } else if remote.schema != local.schema {
-            let upload_ok = !local.empty || remote.empty;
-            let download_ok = !remote.empty || local.empty;
+        } else if remote.schema != self.schema {
             SyncActionRequired::FullSyncRequired {
-                upload_ok,
-                download_ok,
+                upload_ok: !self.empty || remote.empty,
+                download_ok: !remote.empty || self.empty,
             }
         } else {
             SyncActionRequired::NormalSyncRequired
@@ -78,8 +75,8 @@ impl SyncMeta {
 
         ClientSyncState {
             required,
-            local_is_newer: local.modified > remote.modified,
-            usn_at_last_sync: local.usn,
+            local_is_newer: self.modified > remote.modified,
+            usn_at_last_sync: self.usn,
             server_usn: remote.usn,
             pending_usn: Usn(-1),
             server_message: remote.server_message,
@@ -151,12 +148,11 @@ impl Collection {
 
 pub fn server_meta(req: MetaRequest, col: &mut Collection) -> HttpResult<SyncMeta> {
     if !matches!(req.sync_version, SYNC_VERSION_MIN..=SYNC_VERSION_MAX) {
-        return Err(HttpError {
-            // old clients expected this code
-            code: StatusCode::NOT_IMPLEMENTED,
-            context: "unsupported version".into(),
-            source: None,
-        });
+        // old clients expected this code
+        return Err(HttpError::new_without_source(
+            StatusCode::NOT_IMPLEMENTED,
+            "unsupported version",
+        ));
     }
     let mut meta = col.sync_meta().or_internal_err("sync meta")?;
     if meta.collection_bytes > *MAXIMUM_SYNC_PAYLOAD_BYTES_UNCOMPRESSED {

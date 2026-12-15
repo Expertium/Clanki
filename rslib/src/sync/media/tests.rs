@@ -229,8 +229,8 @@ async fn parallel_requests() -> Result<()> {
         media2.add_file("auto", b"auto").unwrap();
         ctx.sync_media1().await?;
         // Normally the second client would notice the addition of the file when
-        // fetching changes from the server; here we manually upload the change to
-        // simulate two parallel syncs going on.
+        // fetching changes from the server; here we manually upload the change
+        // to simulate two parallel syncs going on.
         let get_usn = || async {
             Ok::<_, AnkiError>(
                 ctx.client
@@ -245,17 +245,20 @@ async fn parallel_requests() -> Result<()> {
                     .usn,
             )
         };
-        let start_usn = get_usn().await?;
-        let zip_data = zip_files_for_upload(vec![("auto".into(), Some(b"auto".to_vec()))])?;
-        client
-            .upload_changes(SyncRequest::from_data(
+        let upload = |zip_data| {
+            let client = &client;
+            let request = SyncRequest::from_data(
                 zip_data,
                 ctx.client.sync_key.clone(),
                 String::new(),
                 IpAddr::from([0, 0, 0, 0]),
                 SyncVersion::latest(),
-            ))
-            .await?;
+            );
+            async move { client.upload_changes(request).await }
+        };
+        let start_usn = get_usn().await?;
+        let zip_data = zip_files_for_upload(vec![("auto".into(), Some(b"auto".to_vec()))])?;
+        upload(zip_data).await?;
         let end_usn = get_usn().await?;
         assert_eq!(start_usn, end_usn);
         // Parallel deletions should work too
@@ -263,16 +266,7 @@ async fn parallel_requests() -> Result<()> {
         media2.remove_files(&["auto"])?;
         ctx.sync_media1().await?;
         let start_usn = get_usn().await?;
-        let zip_data = zip_files_for_upload(vec![("auto".into(), None)])?;
-        client
-            .upload_changes(SyncRequest::from_data(
-                zip_data,
-                ctx.client.sync_key.clone(),
-                String::new(),
-                IpAddr::from([0, 0, 0, 0]),
-                SyncVersion::latest(),
-            ))
-            .await?;
+        upload(zip_files_for_upload(vec![("auto".into(), None)])?).await?;
         let end_usn = get_usn().await?;
         assert_eq!(start_usn, end_usn);
         // In the case of differing content, server (first sync) content wins
