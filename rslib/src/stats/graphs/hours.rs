@@ -10,26 +10,17 @@ use crate::stats::graphs::GraphsContext;
 impl GraphsContext {
     pub(super) fn hours(&self) -> Hours {
         let mut data = Hours {
-            one_month: vec![Default::default(); 24],
-            three_months: vec![Default::default(); 24],
-            one_year: vec![Default::default(); 24],
-            all_time: vec![Default::default(); 24],
+            one_month: vec![Hour::default(); 24],
+            three_months: vec![Hour::default(); 24],
+            one_year: vec![Hour::default(); 24],
+            all_time: vec![Hour::default(); 24],
         };
         let mut conditional_buckets = [
-            (
-                self.next_day_start.adding_secs(-86_400 * 365),
-                &mut data.one_year,
-            ),
-            (
-                self.next_day_start.adding_secs(-86_400 * 90),
-                &mut data.three_months,
-            ),
-            (
-                self.next_day_start.adding_secs(-86_400 * 30),
-                &mut data.one_month,
-            ),
+            (self.days_ago_start(365), &mut data.one_year),
+            (self.days_ago_start(90), &mut data.three_months),
+            (self.days_ago_start(30), &mut data.one_month),
         ];
-        'outer: for review in &self.revlog {
+        for review in &self.revlog {
             if matches!(
                 review.review_kind,
                 RevlogReviewKind::Filtered
@@ -43,10 +34,9 @@ impl GraphsContext {
             let correct = review.button_chosen > 1;
             increment_count_for_hour(&mut data.all_time[hour], correct);
             for (stamp, bucket) in &mut conditional_buckets {
-                if &review_secs < stamp {
-                    continue 'outer;
+                if review_secs >= *stamp {
+                    increment_count_for_hour(&mut bucket[hour], correct);
                 }
-                increment_count_for_hour(&mut bucket[hour], correct);
             }
         }
         data

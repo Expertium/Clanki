@@ -13,28 +13,26 @@ use crate::scheduler::timing::is_unix_epoch_timestamp;
 impl GraphsContext {
     pub(super) fn future_due(&self) -> FutureDue {
         let mut have_backlog = false;
-        let mut due_by_day: HashMap<i32, u32> = Default::default();
+        let mut due_by_day = HashMap::new();
         let mut daily_load = 0.0;
-        for c in &self.cards {
+        for card in &self.cards {
             // matched on type because queue changes on burying or suspending a new card
-            if c.ctype == CardType::New {
+            if card.ctype == CardType::New || card.queue == CardQueue::Suspended {
                 continue;
             }
-            if c.queue == CardQueue::Suspended {
-                continue;
-            }
-            let due = c.original_or_current_due();
+            let due = card.original_or_current_due();
             let due_day = if is_unix_epoch_timestamp(due) {
                 let offset = due as i64 - self.next_day_start.0;
                 (offset / 86_400) as i32
             } else {
-                due - (self.days_elapsed as i32)
+                due - self.days_elapsed as i32
             };
 
-            daily_load += 1.0 / c.interval.max(1) as f32;
+            daily_load += 1.0 / card.interval.max(1) as f32;
 
-            // still want to filtered out buried cards that are due today
-            if due_day <= 0 && matches!(c.queue, CardQueue::UserBuried | CardQueue::SchedBuried) {
+            // still want to filter out buried cards that are due today
+            if due_day <= 0 && matches!(card.queue, CardQueue::UserBuried | CardQueue::SchedBuried)
+            {
                 continue;
             }
             have_backlog |= due_day < 0;

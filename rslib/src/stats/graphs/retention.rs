@@ -12,68 +12,43 @@ use crate::revlog::RevlogReviewKind;
 
 impl GraphsContext {
     pub fn calculate_true_retention(&self) -> TrueRetentionStats {
-        let mut stats = TrueRetentionStats::default();
-
-        // create periods
-        let day = 86400;
-        let periods = vec![
-            (
-                "today",
-                self.next_day_start.adding_secs(-day),
-                self.next_day_start,
-            ),
-            (
-                "yesterday",
-                self.next_day_start.adding_secs(-2 * day),
-                self.next_day_start.adding_secs(-day),
-            ),
-            (
-                "week",
-                self.next_day_start.adding_secs(-7 * day),
-                self.next_day_start,
-            ),
-            (
-                "month",
-                self.next_day_start.adding_secs(-30 * day),
-                self.next_day_start,
-            ),
-            (
-                "year",
-                self.next_day_start.adding_secs(-365 * day),
-                self.next_day_start,
-            ),
-            ("all_time", TimestampSecs(0), self.next_day_start),
+        let next_day_start = self.next_day_start;
+        // The periods overlap: each review counts in every period containing it.
+        let periods = [
+            (self.days_ago_start(1), next_day_start),
+            (self.days_ago_start(2), self.days_ago_start(1)),
+            (self.days_ago_start(7), next_day_start),
+            (self.days_ago_start(30), next_day_start),
+            (self.days_ago_start(365), next_day_start),
+            (TimestampSecs(0), next_day_start),
         ];
+        let mut period_stats: [TrueRetention; 6] =
+            std::array::from_fn(|_| TrueRetention::default());
 
-        // create period stats
-        let mut period_stats: HashMap<&str, TrueRetention> = periods
-            .iter()
-            .map(|(name, _, _)| (*name, TrueRetention::default()))
-            .collect();
-
-        for review in first_retention_reviews_by_card_day(&self.revlog, self.next_day_start) {
-            for (period_name, start, end) in &periods {
-                if review.id.as_secs() >= *start && review.id.as_secs() < *end {
-                    let period_stat = period_stats.get_mut(period_name).unwrap();
-                    const MATURE_IVL: i32 = 21; // mature interval is 21 days
-                    match (review.last_interval < MATURE_IVL, review.button_chosen) {
-                        (true, 1) => period_stat.young_failed += 1,
-                        (true, _) => period_stat.young_passed += 1,
-                        (false, 1) => period_stat.mature_failed += 1,
-                        (false, _) => period_stat.mature_passed += 1,
+        for review in first_retention_reviews_by_card_day(&self.revlog, next_day_start) {
+            let secs = review.id.as_secs();
+            let young = review.last_interval < 21;
+            for ((start, end), stats) in periods.iter().zip(&mut period_stats) {
+                if secs >= *start && secs < *end {
+                    match (young, review.button_chosen) {
+                        (true, 1) => stats.young_failed += 1,
+                        (true, _) => stats.young_passed += 1,
+                        (false, 1) => stats.mature_failed += 1,
+                        (false, _) => stats.mature_passed += 1,
                     }
                 }
             }
         }
 
-        stats.today = Some(period_stats["today"]);
-        stats.yesterday = Some(period_stats["yesterday"]);
-        stats.week = Some(period_stats["week"]);
-        stats.month = Some(period_stats["month"]);
-        stats.year = Some(period_stats["year"]);
-        stats.all_time = Some(period_stats["all_time"]);
-
-        stats
+        let [today, yesterday, week, month, year, all_time] = period_stats;
+        TrueRetentionStats {
+            today: Some(today),
+            yesterday: Some(yesterday),
+            week: Some(week),
+            month: Some(month),
+            year: Some(year),
+            all_time: Some(all_time),
+        }
     }
 }
 
@@ -112,8 +87,6 @@ fn retention_day(review_secs: TimestampSecs, next_day_start: TimestampSecs) -> i
 mod tests {
     use super::*;
     use crate::prelude::*;
-    use crate::revlog::RevlogEntry;
-    use crate::revlog::RevlogReviewKind;
 
     const DAY: i64 = 86_400;
     const NEXT_DAY_START: TimestampSecs = TimestampSecs(10 * DAY);

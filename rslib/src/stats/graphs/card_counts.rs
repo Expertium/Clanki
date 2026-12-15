@@ -4,9 +4,9 @@
 use anki_proto::stats::graphs_response::card_counts::Counts;
 use anki_proto::stats::graphs_response::CardCounts;
 
+use super::GraphsContext;
 use crate::card::CardQueue;
 use crate::card::CardType;
-use crate::stats::graphs::GraphsContext;
 
 /// Cards alike for the Card Counts graph: type, queue, whether the interval
 /// is at least 21 days, and how many cards.

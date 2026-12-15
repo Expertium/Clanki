@@ -12,10 +12,7 @@ impl GraphsContext {
         let mut data = Intervals::default();
         for card in &self.cards {
             if matches!(card.ctype, CardType::Review | CardType::Relearn) {
-                *data
-                    .intervals
-                    .entry(card.interval)
-                    .or_insert_with(Default::default) += 1;
+                *data.intervals.entry(card.interval).or_default() += 1;
             }
         }
         data
@@ -34,10 +31,7 @@ impl GraphsContext {
                 card.memory_state.map(|state| state.stability)
             };
             if let Some(s90) = s90 {
-                *data
-                    .intervals
-                    .entry(s90.round() as u32)
-                    .or_insert_with(Default::default) += 1;
+                *data.intervals.entry(s90.round() as u32).or_default() += 1;
             }
         }
         data
