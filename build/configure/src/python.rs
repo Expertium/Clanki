@@ -26,34 +26,12 @@ fn normalize_version(version: &str) -> String {
     version
         .split('.')
         .map(|part| {
-            // Check if the part contains only digits
-            if part.chars().all(|c| c.is_ascii_digit()) {
-                // Numeric part: remove leading zeros
-                part.parse::<u32>().unwrap_or(0).to_string()
-            } else {
-                // Mixed part (contains both numbers and pre-release markers)
-                // Split on first non-digit character and normalize the numeric prefix
-                let chars = part.chars();
-                let mut numeric_prefix = String::new();
-                let mut rest = String::new();
-                let mut found_non_digit = false;
-
-                for ch in chars {
-                    if ch.is_ascii_digit() && !found_non_digit {
-                        numeric_prefix.push(ch);
-                    } else {
-                        found_non_digit = true;
-                        rest.push(ch);
-                    }
-                }
-
-                if numeric_prefix.is_empty() {
-                    part.to_string()
-                } else {
-                    let normalized_prefix = numeric_prefix.parse::<u32>().unwrap_or(0).to_string();
-                    format!("{normalized_prefix}{rest}")
-                }
+            let digits = part.bytes().take_while(|b| b.is_ascii_digit()).count();
+            let (prefix, rest) = part.split_at(digits);
+            if prefix.is_empty() && !rest.is_empty() {
+                return part.to_string();
             }
+            format!("{}{rest}", prefix.parse::<u32>().unwrap_or(0))
         })
         .collect::<Vec<_>>()
         .join(".")
@@ -330,5 +308,12 @@ mod tests {
         assert_eq!(normalize_version("2.1.0a3"), "2.1.0a3");
         assert_eq!(normalize_version("1.2.3beta1"), "1.2.3beta1");
         assert_eq!(normalize_version("1.2.3alpha1"), "1.2.3alpha1");
+    }
+
+    #[test]
+    fn test_normalize_version_edge_cases() {
+        assert_eq!(normalize_version("1..02"), "1.0.2");
+        assert_eq!(normalize_version("01beta.000.rc1"), "1beta.0.rc1");
+        assert_eq!(normalize_version("99999999999999"), "0");
     }
 }
