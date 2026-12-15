@@ -48,14 +48,12 @@ impl Card {
                 elapsed_days as u32 + days_from_today
             } else {
                 let due = self.original_or_current_due();
-                let due_diff = if is_unix_epoch_timestamp(due) {
-                    let offset = (due as i64 - next_day_start) / 86_400;
-                    let due = (today as i64 + offset) as i32;
-                    new_due - due
+                let due = if is_unix_epoch_timestamp(due) {
+                    (today as i64 + (due as i64 - next_day_start) / 86_400) as i32
                 } else {
-                    new_due - due
+                    due
                 };
-                self.interval.saturating_add_signed(due_diff)
+                self.interval.saturating_add_signed(new_due - due)
             }
         } else if force_reset || !matches!(self.ctype, CardType::Review | CardType::Relearn) {
             days_from_today.max(1)

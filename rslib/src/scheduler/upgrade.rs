@@ -65,44 +65,35 @@ fn get_filter_info_for_card(
     configs: &HashMap<DeckConfigId, DeckConfig>,
 ) -> Option<V1FilteredDeckInfo> {
     if card.original_deck_id.0 == 0 {
-        None
-    } else {
-        let (had_custom_steps, reschedule) = {
-            let deck = decks.get(&card.deck_id)?;
-            if let DeckKind::Filtered(filtered) = &deck.kind {
-                (!filtered.delays.is_empty(), filtered.reschedule)
-            } else {
-                // not a filtered deck, give up
-                return None;
-            }
-        };
-
-        let original_step_count = if had_custom_steps {
-            let home_conf_id = decks
-                .get(&card.original_deck_id)
-                .and_then(|deck| deck.config_id())
-                .unwrap_or(DeckConfigId(1));
-            Some(
-                configs
-                    .get(&home_conf_id)
-                    .map(|config| {
-                        if card.ctype == CardType::Review {
-                            config.inner.relearn_steps.len()
-                        } else {
-                            config.inner.learn_steps.len()
-                        }
-                    })
-                    .unwrap_or(0) as u32,
-            )
-        } else {
-            None
-        };
-
-        Some(V1FilteredDeckInfo {
-            reschedule,
-            original_step_count,
-        })
+        return None;
     }
+    let DeckKind::Filtered(filtered) = &decks.get(&card.deck_id)?.kind else {
+        // not a filtered deck, give up
+        return None;
+    };
+
+    let original_step_count = (!filtered.delays.is_empty()).then(|| {
+        let home_conf_id = decks
+            .get(&card.original_deck_id)
+            .and_then(|deck| deck.config_id())
+            .unwrap_or(DeckConfigId(1));
+        let step_count = configs
+            .get(&home_conf_id)
+            .map(|config| {
+                if card.ctype == CardType::Review {
+                    config.inner.relearn_steps.len()
+                } else {
+                    config.inner.learn_steps.len()
+                }
+            })
+            .unwrap_or(0);
+        step_count as u32
+    });
+
+    Some(V1FilteredDeckInfo {
+        reschedule: filtered.reschedule,
+        original_step_count,
+    })
 }
 
 impl Collection {

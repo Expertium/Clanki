@@ -22,6 +22,20 @@ pub struct LearnState {
     pub memory_state: Option<FsrsMemoryState>,
 }
 
+fn learning_card(
+    remaining_steps: u32,
+    scheduled_secs: u32,
+    memory_state: Option<FsrsMemoryState>,
+) -> CardState {
+    LearnState {
+        remaining_steps,
+        scheduled_secs,
+        elapsed_secs: 0,
+        memory_state,
+    }
+    .into()
+}
+
 impl LearnState {
     pub(crate) fn interval_kind(self) -> IntervalKind {
         IntervalKind::InSecs(self.scheduled_secs)
@@ -81,13 +95,9 @@ impl LearnState {
         ctx: &StateContext,
     ) -> CardState {
         match interval {
-            ButtonInterval::Secs(scheduled_secs) => LearnState {
-                remaining_steps,
-                scheduled_secs,
-                elapsed_secs: 0,
-                memory_state,
+            ButtonInterval::Secs(scheduled_secs) => {
+                learning_card(remaining_steps, scheduled_secs, memory_state)
             }
-            .into(),
             ButtonInterval::Days {
                 days,
                 fuzz_delta_days,
@@ -103,8 +113,8 @@ impl LearnState {
     }
 
     /// SM-2 graduation with the preset's graduating interval.
-    fn graduate_sm2(ctx: &StateContext, interval: u32, minimum: u32) -> CardState {
-        let (minimum, maximum) = ctx.min_and_max_review_intervals(minimum);
+    fn graduate_sm2(ctx: &StateContext, interval: u32) -> CardState {
+        let (minimum, maximum) = ctx.min_and_max_review_intervals(1);
         let (scheduled_days, fuzz_delta_days) =
             ctx.with_review_fuzz_and_delta(interval.max(1) as f32, minimum, maximum);
         ReviewState {
@@ -120,13 +130,7 @@ impl LearnState {
         let memory_state = ctx.fsrs_next_memory_state(FsrsGrade::Again);
         if ctx.fsrs_uses_learning_queues() {
             if let Some(again_delay) = ctx.steps.again_delay_secs_learn() {
-                return LearnState {
-                    remaining_steps: ctx.steps.remaining_for_failed(),
-                    scheduled_secs: again_delay,
-                    elapsed_secs: 0,
-                    memory_state,
-                }
-                .into();
+                return learning_card(ctx.steps.remaining_for_failed(), again_delay, memory_state);
             }
         }
         match interval {
@@ -136,7 +140,7 @@ impl LearnState {
                 memory_state,
                 ctx,
             ),
-            None => Self::graduate_sm2(ctx, ctx.graduating_interval_good, 1),
+            None => Self::graduate_sm2(ctx, ctx.graduating_interval_good),
         }
     }
 
@@ -144,18 +148,12 @@ impl LearnState {
         let memory_state = ctx.fsrs_next_memory_state(FsrsGrade::Hard);
         if ctx.fsrs_uses_learning_queues() {
             if let Some(hard_delay) = ctx.steps.hard_delay_secs(self.remaining_steps) {
-                return LearnState {
-                    scheduled_secs: hard_delay,
-                    elapsed_secs: 0,
-                    memory_state,
-                    ..self
-                }
-                .into();
+                return learning_card(self.remaining_steps, hard_delay, memory_state);
             }
         }
         match interval {
             Some(interval) => Self::graduate(0, interval, memory_state, ctx),
-            None => Self::graduate_sm2(ctx, ctx.graduating_interval_good, 1),
+            None => Self::graduate_sm2(ctx, ctx.graduating_interval_good),
         }
     }
 
@@ -163,18 +161,16 @@ impl LearnState {
         let memory_state = ctx.fsrs_next_memory_state(FsrsGrade::Good);
         if ctx.fsrs_uses_learning_queues() {
             if let Some(good_delay) = ctx.steps.good_delay_secs(self.remaining_steps) {
-                return LearnState {
-                    remaining_steps: ctx.steps.remaining_for_good(self.remaining_steps),
-                    scheduled_secs: good_delay,
-                    elapsed_secs: 0,
+                return learning_card(
+                    ctx.steps.remaining_for_good(self.remaining_steps),
+                    good_delay,
                     memory_state,
-                }
-                .into();
+                );
             }
         }
         match interval {
             Some(interval) => Self::graduate(0, interval, memory_state, ctx),
-            None => Self::graduate_sm2(ctx, ctx.graduating_interval_good, 1),
+            None => Self::graduate_sm2(ctx, ctx.graduating_interval_good),
         }
     }
 
@@ -182,7 +178,7 @@ impl LearnState {
         let memory_state = ctx.fsrs_next_memory_state(FsrsGrade::Easy);
         match interval {
             Some(interval) => Self::graduate(0, interval, memory_state, ctx),
-            None => Self::graduate_sm2(ctx, ctx.graduating_interval_easy, 1),
+            None => Self::graduate_sm2(ctx, ctx.graduating_interval_easy),
         }
     }
 }
@@ -195,6 +191,7 @@ mod test {
 
     use super::*;
     use crate::scheduler::states::steps::LearningSteps;
+    use crate::scheduler::states::NormalState;
 
     fn fsrs_item_state(interval: f32) -> ItemState {
         ItemState {
@@ -207,6 +204,15 @@ mod test {
         }
     }
 
+    fn fsrs_short_term_next_states() -> NextStates {
+        NextStates {
+            again: fsrs_item_state(0.000001),
+            hard: fsrs_item_state(0.000001),
+            good: fsrs_item_state(0.000001),
+            easy: fsrs_item_state(1.0),
+        }
+    }
+
     #[test]
     fn fsrs_short_term_intervals_are_at_least_one_second() {
         let mut ctx = StateContext::defaults_for_testing();
@@ -214,12 +220,7 @@ mod test {
         ctx.fsrs_allow_short_term = true;
         ctx.fsrs_short_term_with_steps_enabled = true;
         ctx.fsrs_minimum_interval_secs = 5;
-        ctx.fsrs_next_states = Some(NextStates {
-            again: fsrs_item_state(0.000001),
-            hard: fsrs_item_state(0.000001),
-            good: fsrs_item_state(0.000001),
-            easy: fsrs_item_state(1.0),
-        });
+        ctx.fsrs_next_states = Some(fsrs_short_term_next_states());
 
         let state = LearnState {
             remaining_steps: 0,
@@ -229,17 +230,17 @@ mod test {
         };
         let next = state.next_states(&ctx);
 
-        let CardState::Normal(super::super::NormalState::Learning(again)) = next.again else {
+        let CardState::Normal(NormalState::Learning(again)) = next.again else {
             panic!("Again should stay in learning");
         };
         assert_eq!(again.scheduled_secs, 5);
 
-        let CardState::Normal(super::super::NormalState::Learning(hard)) = next.hard else {
+        let CardState::Normal(NormalState::Learning(hard)) = next.hard else {
             panic!("Hard should stay in learning");
         };
         assert_eq!(hard.scheduled_secs, 5);
 
-        let CardState::Normal(super::super::NormalState::Learning(good)) = next.good else {
+        let CardState::Normal(NormalState::Learning(good)) = next.good else {
             panic!("Good should stay in learning");
         };
         assert_eq!(good.scheduled_secs, 5);
@@ -252,12 +253,7 @@ mod test {
         ctx.fsrs_allow_short_term = true;
         ctx.fsrs_short_term_with_steps_enabled = true;
         ctx.fsrs_minimum_interval_secs = 5;
-        ctx.fsrs_next_states = Some(NextStates {
-            again: fsrs_item_state(0.000001),
-            hard: fsrs_item_state(0.000001),
-            good: fsrs_item_state(0.000001),
-            easy: fsrs_item_state(1.0),
-        });
+        ctx.fsrs_next_states = Some(fsrs_short_term_next_states());
 
         let state = LearnState {
             remaining_steps: 1,
@@ -267,20 +263,20 @@ mod test {
         };
         let next = state.next_states(&ctx);
 
-        let CardState::Normal(super::super::NormalState::Learning(good)) = next.good else {
+        let CardState::Normal(NormalState::Learning(good)) = next.good else {
             panic!("Good should stay in short-term learning after final configured step");
         };
         assert_eq!(good.remaining_steps, 0);
         // FSRS's 5 s is raised to Hard's 90 s step before it (spec
         // sched.sub-day-intervals)
-        let CardState::Normal(super::super::NormalState::Learning(hard)) = next.hard else {
+        let CardState::Normal(NormalState::Learning(hard)) = next.hard else {
             panic!("Hard should repeat the step");
         };
         assert_eq!(hard.scheduled_secs, 90);
         assert_eq!(good.scheduled_secs, 90);
 
         let followup = good.next_states(&ctx);
-        let CardState::Normal(super::super::NormalState::Learning(hard)) = followup.hard else {
+        let CardState::Normal(NormalState::Learning(hard)) = followup.hard else {
             panic!("Hard should stay in FSRS short-term learning");
         };
         assert_eq!(hard.remaining_steps, 0);
