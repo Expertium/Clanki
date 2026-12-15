@@ -27,10 +27,7 @@ export function gatherData(data: GraphsResponse): GraphData {
 
 function makeQuery(start: number, end: number): string {
     const fromQuery = `"prop:d>=${start / 100}"`;
-    let tillQuery = `"prop:d<${(end + 1) / 100}"`;
-    if (end === 99) {
-        tillQuery = tillQuery.replace("<", "<=");
-    }
+    const tillQuery = end === 99 ? `"prop:d<=${(end + 1) / 100}"` : `"prop:d<${(end + 1) / 100}"`;
     return `${fromQuery} AND ${tillQuery}`;
 }
 
@@ -41,21 +38,19 @@ export function prepareData(
     quantile?: number,
 ): [HistogramData | null, TableDatum[]] {
     // get min/max
-    const allEases = data.eases;
-    if (!allEases.size) {
+    const allDifficulties = data.eases;
+    if (!allDifficulties.size) {
         return [null, []];
     }
-    const [xMin, xMax] = percentageRangeMinMax(allEases, quantile);
+    const [xMin, xMax] = percentageRangeMinMax(allDifficulties, quantile);
     const desiredBars = 20;
 
     const [scale, ticks] = getAdjustedScaleAndTicks(xMin, xMax, desiredBars);
 
     const bins = bin()
-        .value((m) => {
-            return m[0];
-        })
+        .value((m) => m[0])
         .domain(scale.domain() as [number, number])
-        .thresholds(ticks)(allEases.entries() as any);
+        .thresholds(ticks)(allDifficulties.entries() as any);
     const total = sum(bins as any, getNumericMapBinValue);
 
     const colourScale = scaleSequential(interpolateRdYlGn).domain([100, 0]);

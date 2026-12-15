@@ -36,6 +36,21 @@ const bounds: GraphBounds = {
     marginBottom: 25,
 };
 
+function point(overrides: Partial<WorkloadPoint> = {}): WorkloadPoint {
+    return {
+        x: 90,
+        timeCost: 100,
+        count: 10,
+        memorized: 50,
+        weightedMemorized: 12,
+        reviewless_end_memorized: 20,
+        reviewless_end_weighted_memorized: 8,
+        label: 1,
+        learnSpan: 365,
+        ...overrides,
+    };
+}
+
 test("renderWorkloadChart handles empty memorized data without throwing", () => {
     const svg = makeSvg();
     expect(() => renderWorkloadChart(svg, bounds, [], SimulateWorkloadSubgraph.memorized)).not.toThrow();
@@ -46,39 +61,14 @@ test("renderWorkloadChart handles empty memorized data without throwing", () => 
 
 test("renderWorkloadChart handles sparse workload data without throwing", () => {
     const svg = makeSvg();
-    const sparse: WorkloadPoint[] = [
-        {
-            x: 90,
-            timeCost: 100,
-            count: 10,
-            memorized: 50,
-            weightedMemorized: 12,
-            reviewless_end_memorized: 20,
-            reviewless_end_weighted_memorized: 8,
-            label: 1,
-            learnSpan: 365,
-        },
-    ];
+    const sparse: WorkloadPoint[] = [point()];
     delete sparse[0];
     expect(() => renderWorkloadChart(svg, bounds, sparse, SimulateWorkloadSubgraph.memorized)).not.toThrow();
 });
 
 test("renderWorkloadChart labels workload curves by preset name", () => {
     const svg = makeSvg();
-    const points: WorkloadPoint[] = [
-        {
-            x: 90,
-            timeCost: 100,
-            count: 10,
-            memorized: 50,
-            weightedMemorized: 12,
-            reviewless_end_memorized: 20,
-            reviewless_end_weighted_memorized: 8,
-            label: 1001,
-            labelName: "Child preset",
-            learnSpan: 365,
-        },
-    ];
+    const points: WorkloadPoint[] = [point({ label: 1001, labelName: "Child preset" })];
 
     renderWorkloadChart(svg, bounds, points, SimulateWorkloadSubgraph.memorized);
 
@@ -86,20 +76,7 @@ test("renderWorkloadChart labels workload curves by preset name", () => {
 });
 
 test("renderWorkloadChart handles weighted workload metrics", () => {
-    const points: WorkloadPoint[] = [
-        {
-            x: 90,
-            timeCost: 100,
-            count: 10,
-            memorized: 50,
-            weightedMemorized: 12,
-            reviewless_end_memorized: 20,
-            reviewless_end_weighted_memorized: 8,
-            label: 1001,
-            labelName: "Child preset",
-            learnSpan: 365,
-        },
-    ];
+    const points: WorkloadPoint[] = [point({ label: 1001, labelName: "Child preset" })];
 
     expect(() =>
         renderWorkloadChart(
@@ -125,51 +102,23 @@ test("centeredMovingAverage smooths without lagging the series", () => {
 });
 
 test("smoothPointsByLabel sorts and smooths each simulation separately", () => {
+    const smoothedSeries = {
+        reviewless_end_memorized: 0,
+        reviewless_end_weighted_memorized: 0,
+    };
     const points: WorkloadPoint[] = [
-        {
-            x: 3,
-            timeCost: 10,
-            count: 10,
-            memorized: 10,
-            weightedMemorized: 10,
-            reviewless_end_memorized: 0,
-            reviewless_end_weighted_memorized: 0,
-            label: 1,
-            learnSpan: 365,
-        },
-        {
-            x: 1,
-            timeCost: 10,
-            count: 10,
-            memorized: 10,
-            weightedMemorized: 10,
-            reviewless_end_memorized: 0,
-            reviewless_end_weighted_memorized: 0,
-            label: 1,
-            learnSpan: 365,
-        },
-        {
-            x: 2,
-            timeCost: 100,
-            count: 100,
-            memorized: 100,
-            weightedMemorized: 100,
-            reviewless_end_memorized: 0,
-            reviewless_end_weighted_memorized: 0,
-            label: 1,
-            learnSpan: 365,
-        },
-        {
+        point({ x: 3, timeCost: 10, count: 10, memorized: 10, weightedMemorized: 10, ...smoothedSeries }),
+        point({ x: 1, timeCost: 10, count: 10, memorized: 10, weightedMemorized: 10, ...smoothedSeries }),
+        point({ x: 2, timeCost: 100, count: 100, memorized: 100, weightedMemorized: 100, ...smoothedSeries }),
+        point({
             x: 1,
             timeCost: 1000,
             count: 1000,
             memorized: 1000,
             weightedMemorized: 1000,
-            reviewless_end_memorized: 0,
-            reviewless_end_weighted_memorized: 0,
             label: 2,
-            learnSpan: 365,
-        },
+            ...smoothedSeries,
+        }),
     ];
 
     const smoothed = smoothPointsByLabel(points, 3);

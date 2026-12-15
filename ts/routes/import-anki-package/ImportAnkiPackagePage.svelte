@@ -51,13 +51,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             url: HelpPage.PackageImporting.updating,
         },
     };
+    const helpKeys = Object.keys(settings);
     const helpSections: HelpItem[] = Object.values(settings);
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelpModal(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(helpKeys.indexOf(key));
     }
 </script>
 
@@ -82,19 +83,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             />
 
             <SwitchRow bind:value={options.withScheduling} defaultValue={false}>
-                <SettingTitle
-                    on:click={() =>
-                        openHelpModal(Object.keys(settings).indexOf("withScheduling"))}
-                >
+                <SettingTitle on:click={() => openHelpModal("withScheduling")}>
                     {settings.withScheduling.title}
                 </SettingTitle>
             </SwitchRow>
 
             <SwitchRow bind:value={options.withDeckConfigs} defaultValue={false}>
-                <SettingTitle
-                    on:click={() =>
-                        openHelpModal(Object.keys(settings).indexOf("withDeckConfigs"))}
-                >
+                <SettingTitle on:click={() => openHelpModal("withDeckConfigs")}>
                     {settings.withDeckConfigs.title}
                 </SettingTitle>
             </SwitchRow>
@@ -102,12 +97,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             <details>
                 <summary>{tr.importingUpdates()}</summary>
                 <SwitchRow bind:value={options.mergeNotetypes} defaultValue={false}>
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("mergeNotetypes"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelpModal("mergeNotetypes")}>
                         {settings.mergeNotetypes.title}
                     </SettingTitle>
                 </SwitchRow>
@@ -117,10 +107,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={0}
                     choices={updateChoices()}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(Object.keys(settings).indexOf("updateNotes"))}
-                    >
+                    <SettingTitle on:click={() => openHelpModal("updateNotes")}>
                         {settings.updateNotes.title}
                     </SettingTitle>
                 </EnumSelectorRow>
@@ -130,12 +117,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={0}
                     choices={updateChoices()}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("updateNotetypes"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelpModal("updateNotetypes")}>
                         {settings.updateNotetypes.title}
                     </SettingTitle>
                 </EnumSelectorRow>

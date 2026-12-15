@@ -58,18 +58,20 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             url: HelpPage.TextImporting.root,
         },
     };
+    const helpKeys = Object.keys(settings);
     const helpSections: HelpItem[] = Object.values(settings);
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelpModal(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(helpKeys.indexOf(key));
     }
 
-    const choices = state.deckNameIds.map(({ id, name }) => {
-        return { label: name, value: id };
-    });
+    const choices = state.deckNameIds.map(({ id, name }) => ({
+        label: name,
+        value: id,
+    }));
 
     if (deckName) {
         choices.push({
@@ -100,14 +102,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <EnumSelectorRow
             bind:value={$globalNotetype.id}
             defaultValue={state.defaultNotetypeId}
-            choices={state.notetypeNameIds.map(({ id, name }) => {
-                return { label: name, value: id };
-            })}
+            choices={state.notetypeNameIds.map(({ id, name }) => ({
+                label: name,
+                value: id,
+            }))}
         >
-            <SettingTitle
-                on:click={() =>
-                    openHelpModal(Object.keys(settings).indexOf("notetype"))}
-            >
+            <SettingTitle on:click={() => openHelpModal("notetype")}>
                 {settings.notetype.title}
             </SettingTitle>
         </EnumSelectorRow>
@@ -119,9 +119,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             defaultValue={state.defaultDeckId}
             {choices}
         >
-            <SettingTitle
-                on:click={() => openHelpModal(Object.keys(settings).indexOf("deck"))}
-            >
+            <SettingTitle on:click={() => openHelpModal("deck")}>
                 {settings.deck.title}
             </SettingTitle>
         </EnumSelectorRow>
@@ -134,10 +132,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         defaultValue={0}
         choices={dupeResolutionChoices()}
     >
-        <SettingTitle
-            on:click={() =>
-                openHelpModal(Object.keys(settings).indexOf("dupeResolution"))}
-        >
+        <SettingTitle on:click={() => openHelpModal("dupeResolution")}>
             {settings.dupeResolution.title}
         </SettingTitle>
     </EnumSelectorRow>
@@ -147,25 +142,19 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         defaultValue={0}
         choices={matchScopeChoices()}
     >
-        <SettingTitle
-            on:click={() => openHelpModal(Object.keys(settings).indexOf("matchScope"))}
-        >
+        <SettingTitle on:click={() => openHelpModal("matchScope")}>
             {settings.matchScope.title}
         </SettingTitle>
     </EnumSelectorRow>
 
     <TagsRow bind:tags={$metadata.globalTags} keyCombination={"Control+T"}>
-        <SettingTitle
-            on:click={() => openHelpModal(Object.keys(settings).indexOf("globalTags"))}
-        >
+        <SettingTitle on:click={() => openHelpModal("globalTags")}>
             {settings.globalTags.title}
         </SettingTitle>
     </TagsRow>
 
     <TagsRow bind:tags={$metadata.updatedTags} keyCombination={"Control+Shift+T"}>
-        <SettingTitle
-            on:click={() => openHelpModal(Object.keys(settings).indexOf("updatedTags"))}
-        >
+        <SettingTitle on:click={() => openHelpModal("updatedTags")}>
             {settings.updatedTags.title}
         </SettingTitle>
     </TagsRow>

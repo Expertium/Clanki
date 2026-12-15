@@ -9,8 +9,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { createEventDispatcher } from "svelte";
 
     import Graph from "./Graph.svelte";
-    import type { GraphPrefs } from "./graph-helpers";
-    import type { SearchEventMap, TableDatum } from "./graph-helpers";
+    import type { GraphPrefs, SearchEventMap, TableDatum } from "./graph-helpers";
     import type { HistogramData } from "./histogram-graph";
     import HistogramGraph from "./HistogramGraph.svelte";
     import InputBox from "./InputBox.svelte";

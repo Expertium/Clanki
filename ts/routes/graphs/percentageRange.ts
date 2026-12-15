@@ -50,10 +50,9 @@ export function getAdjustedScaleAndTicks(
     const minOffset = min - predomain[0];
     let tickSize = ticks[1] - ticks[0];
 
-    const minBinSize = 1;
-    if (tickSize < minBinSize) {
-        ticks = range(min, max, minBinSize);
-        tickSize = minBinSize;
+    if (tickSize < 1) {
+        ticks = range(min, max, 1);
+        tickSize = 1;
     }
 
     if (minOffset === 0 || (minOffset % tickSize !== 0 && tickSize % minOffset !== 0)) {

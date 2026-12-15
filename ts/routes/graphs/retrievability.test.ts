@@ -118,12 +118,7 @@ test("the two retrievability series draw green and blue, and neither is amber", 
     expect(fsrsColour).not.toBe(rwkvColour);
 });
 
-/** The graph never searches in these tests. */
-function noSearch(): void {
-    return;
-}
-
 test("the table names the average retrievability", () => {
-    const [, table] = prepareData(graphData(SchedulingAlgorithm.FSRS7), noSearch, true);
+    const [, table] = prepareData(graphData(SchedulingAlgorithm.FSRS7), () => undefined, true);
     expect(table[0].label).toBe(tr.statisticsAverageRetrievability());
 });

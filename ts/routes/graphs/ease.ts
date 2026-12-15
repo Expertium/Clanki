@@ -9,7 +9,7 @@ import type { GraphsResponse } from "@generated/anki/stats_pb";
 import * as tr from "@generated/ftl";
 import { localizedNumber } from "@tslib/i18n";
 import type { Bin, ScaleLinear } from "d3";
-import { bin, extent, interpolateRdYlGn, scaleLinear, scaleSequential, sum } from "d3";
+import { bin, interpolateRdYlGn, max, scaleLinear, scaleSequential, sum } from "d3";
 
 import type { SearchDispatch, TableDatum } from "./graph-helpers";
 import { getNumericMapBinValue, numericMap } from "./graph-helpers";
@@ -69,17 +69,14 @@ export function prepareData(
     if (!allEases.size) {
         return [null, []];
     }
-    const [, origXMax] = extent(allEases.keys());
     const xMin = 130;
-    const xMax = origXMax! + 1;
+    const xMax = max(allEases.keys())! + 1;
     const desiredBars = 20;
 
     const [scale, ticks] = getAdjustedScaleAndTicks(xMin, xMax, desiredBars);
 
     const bins = bin()
-        .value((m) => {
-            return m[0];
-        })
+        .value((m) => m[0])
         .domain(scale.domain() as [number, number])
         .thresholds(ticks)(allEases.entries() as any);
     const total = sum(bins as any, getNumericMapBinValue);

@@ -24,11 +24,11 @@ function percent(value: number): string {
 }
 
 function stabilityRow(days: number): StatsRow {
-    let stability = timeSpan(days * 86400, false, false);
-    if (days > 31) {
-        stability += ` (${timeSpan(days * 86400, false, false, TimespanUnit.Days)})`;
-    }
-    return { label: tr2.cardStatsFsrsStability(), value: stability };
+    const stability = timeSpan(days * 86400, false, false);
+    const value = days > 31
+        ? `${stability} (${timeSpan(days * 86400, false, false, TimespanUnit.Days)})`
+        : stability;
+    return { label: tr2.cardStatsFsrsStability(), value };
 }
 
 /**
@@ -92,27 +92,16 @@ export function rowsFromStats(stats: CardStatsResponse): StatsRow[] {
     // an RWKV-Instant card's R; it shows as the card's retrievability
     const rwkvRRow = stats.extraRows.find((row) => row.label === rwkvRLabel);
 
-    statsRows.push({ label: tr2.cardStatsAdded(), value: dateString(stats.added) });
+    const addDate = (label: string, timestamp: bigint | null | undefined): void => {
+        if (timestamp != null) {
+            statsRows.push({ label, value: dateString(timestamp) });
+        }
+    };
+    addDate(tr2.cardStatsAdded(), stats.added);
+    addDate(tr2.cardStatsFirstReview(), stats.firstReview);
+    addDate(tr2.cardStatsLatestReview(), stats.latestReview);
+    addDate(tr2.statisticsDueDate(), stats.dueDate);
 
-    if (stats.firstReview != null) {
-        statsRows.push({
-            label: tr2.cardStatsFirstReview(),
-            value: dateString(stats.firstReview),
-        });
-    }
-    if (stats.latestReview != null) {
-        statsRows.push({
-            label: tr2.cardStatsLatestReview(),
-            value: dateString(stats.latestReview),
-        });
-    }
-
-    if (stats.dueDate != null) {
-        statsRows.push({
-            label: tr2.statisticsDueDate(),
-            value: dateString(stats.dueDate),
-        });
-    }
     if (stats.duePosition != null) {
         statsRows.push({
             label: tr2.cardStatsNewCardPosition(),
@@ -126,17 +115,14 @@ export function rowsFromStats(stats: CardStatsResponse): StatsRow[] {
             value: timeSpan(stats.interval * DAY),
         });
     }
-    if (stats.memoryState) {
-        // Simple mode shows no difficulty, stability or retrievability
-        if (stats.advancedUi) {
-            statsRows.push(...memoryStateRows(stats, rwkvRRow?.value));
-        }
-    } else if (stats.ease && stats.desiredRetention === undefined) {
+    if (!stats.memoryState) {
         // Prevent showing ease when FSRS is enabled but no memory state exists.
-        statsRows.push({
-            label: tr2.cardStatsEase(),
-            value: `${stats.ease / 10}%`,
-        });
+        if (stats.ease && stats.desiredRetention === undefined) {
+            statsRows.push({ label: tr2.cardStatsEase(), value: `${stats.ease / 10}%` });
+        }
+    } else if (stats.advancedUi) {
+        // Simple mode shows no difficulty, stability or retrievability
+        statsRows.push(...memoryStateRows(stats, rwkvRRow?.value));
     }
 
     statsRows.push({ label: tr2.cardStatsReviewCount(), value: stats.reviews });
@@ -155,12 +141,9 @@ export function rowsFromStats(stats: CardStatsResponse): StatsRow[] {
 
     statsRows.push({ label: tr2.cardStatsCardTemplate(), value: stats.cardType });
     statsRows.push({ label: tr2.cardStatsNoteType(), value: stats.notetype });
-    let deck: string;
-    if (stats.originalDeck) {
-        deck = `${stats.deck} (${stats.originalDeck})`;
-    } else {
-        deck = stats.deck;
-    }
+    const deck = stats.originalDeck
+        ? `${stats.deck} (${stats.originalDeck})`
+        : stats.deck;
     statsRows.push({ label: tr2.cardStatsDeckName(), value: deck });
     statsRows.push({ label: tr2.cardStatsPreset(), value: stats.preset });
 
@@ -174,19 +157,15 @@ export function rowsFromStats(stats: CardStatsResponse): StatsRow[] {
     statsRows.push({ label: tr2.cardStatsNoteId(), value: stats.noteId });
 
     if (stats.customData) {
-        let value: string;
+        let value = stats.customData;
         try {
-            const obj = JSON.parse(stats.customData);
-            value = Object.entries(obj)
+            value = Object.entries(JSON.parse(stats.customData))
                 .map(([k, v]) => `${k}=${v}`)
                 .join(" ");
-        } catch (exc) {
-            value = stats.customData;
+        } catch {
+            // keep the raw text when it is not JSON
         }
-        statsRows.push({
-            label: tr2.cardStatsCustomData(),
-            value: value,
-        });
+        statsRows.push({ label: tr2.cardStatsCustomData(), value });
     }
 
     return statsRows;

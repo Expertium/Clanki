@@ -10,8 +10,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import type { GraphData } from "./future-due";
     import { buildHistogram, gatherData } from "./future-due";
     import Graph from "./Graph.svelte";
-    import type { GraphPrefs } from "./graph-helpers";
-    import type { SearchEventMap, TableDatum } from "./graph-helpers";
+    import type { GraphPrefs, SearchEventMap, TableDatum } from "./graph-helpers";
     import { GraphRange, RevlogRange } from "./graph-helpers";
     import GraphRangeRadios from "./GraphRangeRadios.svelte";
     import type { HistogramData } from "./histogram-graph";

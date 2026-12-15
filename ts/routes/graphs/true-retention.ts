@@ -34,30 +34,25 @@ export enum Scope {
     All,
 }
 
-export function getPassed(data: TrueRetentionData, scope: Scope): number {
+function countInScope(scope: Scope, young: number, mature: number): number {
     switch (scope) {
         case Scope.Young:
-            return data.youngPassed;
+            return young;
         case Scope.Mature:
-            return data.maturePassed;
+            return mature;
         case Scope.All:
-            return data.youngPassed + data.maturePassed;
+            return young + mature;
         default:
             assertUnreachable(scope);
     }
 }
 
+export function getPassed(data: TrueRetentionData, scope: Scope): number {
+    return countInScope(scope, data.youngPassed, data.maturePassed);
+}
+
 export function getFailed(data: TrueRetentionData, scope: Scope): number {
-    switch (scope) {
-        case Scope.Young:
-            return data.youngFailed;
-        case Scope.Mature:
-            return data.matureFailed;
-        case Scope.All:
-            return data.youngFailed + data.matureFailed;
-        default:
-            assertUnreachable(scope);
-    }
+    return countInScope(scope, data.youngFailed, data.matureFailed);
 }
 
 export interface RowData {
@@ -65,40 +60,24 @@ export interface RowData {
     data: TrueRetentionData;
 }
 
+function row(title: string, data: TrueRetentionData): RowData {
+    return { title, data };
+}
+
 export function getRowData(
     allData: PeriodTrueRetentionData,
     revlogRange: RevlogRange,
 ): RowData[] {
-    const rowData: RowData[] = [
-        {
-            title: tr.statisticsTrueRetentionToday(),
-            data: allData.today,
-        },
-        {
-            title: tr.statisticsTrueRetentionYesterday(),
-            data: allData.yesterday,
-        },
-        {
-            title: tr.statisticsTrueRetentionWeek(),
-            data: allData.week,
-        },
-        {
-            title: tr.statisticsTrueRetentionMonth(),
-            data: allData.month,
-        },
-        {
-            title: tr.statisticsTrueRetentionYear(),
-            data: allData.year,
-        },
+    const rowData = [
+        row(tr.statisticsTrueRetentionToday(), allData.today),
+        row(tr.statisticsTrueRetentionYesterday(), allData.yesterday),
+        row(tr.statisticsTrueRetentionWeek(), allData.week),
+        row(tr.statisticsTrueRetentionMonth(), allData.month),
+        row(tr.statisticsTrueRetentionYear(), allData.year),
     ];
-
     if (revlogRange === RevlogRange.All) {
-        rowData.push({
-            title: tr.statisticsTrueRetentionAllTime(),
-            data: allData.allTime,
-        });
+        rowData.push(row(tr.statisticsTrueRetentionAllTime(), allData.allTime));
     }
-
     return rowData;
 }
 

@@ -10,8 +10,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import AxisTicks from "./AxisTicks.svelte";
     import Graph from "./Graph.svelte";
     import { defaultGraphBounds } from "./graph-helpers";
-    import type { GraphPrefs } from "./graph-helpers";
-    import type { SearchEventMap, TableDatum } from "./graph-helpers";
+    import type { GraphPrefs, SearchEventMap, TableDatum } from "./graph-helpers";
     import HoverColumns from "./HoverColumns.svelte";
     import NoDataOverlay from "./NoDataOverlay.svelte";
     import {
