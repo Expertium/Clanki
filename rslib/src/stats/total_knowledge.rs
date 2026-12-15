@@ -138,11 +138,11 @@ impl TotalKnowledgeInput {
             .chunk_by(|a, b| a.cid == b.cid)
             .filter(|entries| entries.iter().any(is_rating))
             .collect();
-        let Some(first_day) = cards
+        let card_days: Vec<i32> = cards
             .iter()
             .map(|entries| first_rating_day(entries, self.next_day_at))
-            .min()
-        else {
+            .collect();
+        let Some(first_day) = card_days.iter().copied().min() else {
             return Ok(TotalKnowledgeResponse {
                 algorithm,
                 ..Default::default()
@@ -150,17 +150,13 @@ impl TotalKnowledgeInput {
         };
         let days = (1 - first_day) as usize;
 
-        let mut started = vec![0u32; days];
-        for entries in &cards {
-            started[(first_rating_day(entries, self.next_day_at) - first_day) as usize] += 1;
+        let mut reviewed_cards = vec![0u32; days];
+        for day in card_days {
+            reviewed_cards[(day - first_day) as usize] += 1;
         }
-        let reviewed_cards = started
-            .into_iter()
-            .scan(0, |count, started| {
-                *count += started;
-                Some(*count)
-            })
-            .collect();
+        for day in 1..days {
+            reviewed_cards[day] += reviewed_cards[day - 1];
+        }
 
         let sum_r = if self.algorithm == SchedulingAlgorithm::Fsrs7 {
             self.fsrs7_sums(&cards, first_day, days)?
@@ -343,20 +339,13 @@ fn replay_states(fsrs: &FSRS, batch: &[Replay]) -> Result<Vec<Vec<MemoryState>>>
         .partition(|(_, replay)| replay.item.reviews.is_empty());
     let mut out = vec![vec![]; batch.len()];
     for (index, replay) in empty {
-        out[index] = replay.starting_state.into_iter().collect();
+        out[index].extend(replay.starting_state);
     }
-    let states = fsrs.historical_memory_state_batch(
-        runnable
-            .iter()
-            .map(|(_, replay)| replay.item.clone())
-            .collect(),
-        Some(
-            runnable
-                .iter()
-                .map(|(_, replay)| replay.starting_state)
-                .collect(),
-        ),
-    )?;
+    let (items, starting_states): (Vec<_>, Vec<_>) = runnable
+        .iter()
+        .map(|(_, replay)| (replay.item.clone(), replay.starting_state))
+        .unzip();
+    let states = fsrs.historical_memory_state_batch(items, Some(starting_states))?;
     for ((index, _), states) in runnable.into_iter().zip_eq(states) {
         out[index] = states;
     }
@@ -519,7 +508,7 @@ mod tests {
         let item = fsrs_item_for_memory_state(
             &fsrs,
             &preset.params,
-            revlog.clone(),
+            revlog,
             preset.historical_retention,
             TimestampMillis(0),
         )

@@ -27,7 +27,7 @@ def _legacy_card_stats(
 ) -> str:
     "A quick hack to preserve compatibility with the old HTML string API."
     random_id = f"cardinfo-{base62(random.randint(0, 2**64 - 1))}"
-    varName = random_id.replace("-", "")
+    var_name = random_id.replace("-", "")
     return f"""
 <div id="{random_id}"></div>
 <script src="js/vendor/bootstrap.bundle.min.js"></script>
@@ -38,8 +38,8 @@ def _legacy_card_stats(
     if ({1 if _legacy_nightmode else 0}) {{
         document.documentElement.className = "night-mode";
     }}
-    const {varName} = anki.setupCardInfo(document.getElementById('{random_id}'));
-    {varName}.then((c) => c.$set({{ cardId: {card_id}, includeRevlog: {str(include_revlog).lower()} }}));
+    const {var_name} = anki.setupCardInfo(document.getElementById('{random_id}'));
+    {var_name}.then((c) => c.$set({{ cardId: {card_id}, includeRevlog: {str(include_revlog).lower()} }}));
 </script>
     """
 
@@ -96,7 +96,6 @@ colSusp = "#ff0"
 class CollectionStats:
     def __init__(self, col: anki.collection.Collection) -> None:
         self.col = col.weakref()
-        self._stats = None
         self.type = PERIOD_MONTH
         self.width = 600
         self.height = 200
@@ -144,8 +143,10 @@ body { direction: ltr !important; }
         lim = self._revlogLimit()
         if lim:
             lim = " and " + lim
-        cards, thetime, failed, lrn, rev, relrn, filt = self.col.db.first(
-            f"""
+        cards, thetime, failed, lrn, rev, relrn, filt = (
+            value or 0
+            for value in self.col.db.first(
+                f"""
 select count(), sum(time)/1000,
 sum(case when ease = 1 then 1 else 0 end), /* failed */
 sum(case when type = {REVLOG_LRN} then 1 else 0 end), /* learning */
@@ -153,39 +154,25 @@ sum(case when type = {REVLOG_REV} then 1 else 0 end), /* review */
 sum(case when type = {REVLOG_RELRN} then 1 else 0 end), /* relearn */
 sum(case when type = {REVLOG_CRAM} then 1 else 0 end) /* filter */
 from revlog where type != {REVLOG_RESCHED} and id > ? """
-            + lim,
-            (self.col.sched.day_cutoff - 86400) * 1000,
+                + lim,
+                (self.col.sched.day_cutoff - 86400) * 1000,
+            )
         )
-        cards = cards or 0
-        thetime = thetime or 0
-        failed = failed or 0
-        lrn = lrn or 0
-        rev = rev or 0
-        relrn = relrn or 0
-        filt = filt or 0
 
         # studied
-        def bold(s: str) -> str:
-            return "<b>" + str(s) + "</b>"
+        def bold(s: object) -> str:
+            return f"<b>{s}</b>"
 
         if cards:
             b += self.col._backend.studied_today_message(
                 cards=cards, seconds=float(thetime)
             )
             # again/pass count
-            b += "<br>" + "Again count: %s" % bold(str(failed))
-            if cards:
-                b += " " + "(%s correct)" % bold(
-                    "%0.1f%%" % ((1 - failed / float(cards)) * 100)
-                )
+            b += f"<br>Again count: {bold(failed)}"
+            correct = 1 - failed / float(cards)
+            b += " " + "(%s correct)" % bold("%0.1f%%" % (correct * 100))
             # type breakdown
-            b += "<br>"
-            b += "Learn: %(a)s, Review: %(b)s, Relearn: %(c)s, Filtered: %(d)s" % dict(
-                a=bold(str(lrn)),
-                b=bold(str(rev)),
-                c=bold(str(relrn)),
-                d=bold(str(filt)),
-            )
+            b += f"<br>Learn: {bold(lrn)}, Review: {bold(rev)}, Relearn: {bold(relrn)}, Filtered: {bold(filt)}"
             # mature today
             mcnt, msum = self.col.db.first(
                 """
@@ -313,27 +300,36 @@ group by day order by day"""
     # Added, reps and time spent
     ######################################################################
 
-    def introductionGraph(self) -> str:
-        start, days, chunk = self.get_start_end_chunk()
-        data = self._added(days, chunk)
-        if not data:
-            return ""
+    def _period_graph(
+        self,
+        id: str,
+        data: Any,
+        days: int | None,
+        chunk: int,
+        ylabel: str,
+        ylabel2: str,
+    ) -> str:
         conf: dict[str, Any] = dict(
             xaxis=dict(tickDecimals=0, max=0.5),
             yaxes=[dict(min=0), dict(position="right", min=0)],
         )
         if days is not None:
             conf["xaxis"]["min"] = -days + 0.5
+        return self._graph(
+            id, data=data, conf=conf, xunit=chunk, ylabel=ylabel, ylabel2=ylabel2
+        )
 
-        def plot(id: str, data: Any, ylabel: str, ylabel2: str) -> str:
-            return self._graph(
-                id, data=data, conf=conf, xunit=chunk, ylabel=ylabel, ylabel2=ylabel2
-            )
-
+    def introductionGraph(self) -> str:
+        _, days, chunk = self.get_start_end_chunk()
+        data = self._added(days, chunk)
+        if not data:
+            return ""
         # graph
-        repdata, repsum = self._splitRepData(data, ((1, colLearn, ""),))
+        repdata, _ = self._splitRepData(data, ((1, colLearn, ""),))
         txt = self._title("Added", "The number of new cards you have added.")
-        txt += plot("intro", repdata, ylabel="Cards", ylabel2="Cumulative Cards")
+        txt += self._period_graph(
+            "intro", repdata, days, chunk, "Cards", "Cumulative Cards"
+        )
         # total and per day average
         tot = sum(i[1] for i in data)
         period = self._periodDays()
@@ -348,24 +344,13 @@ group by day order by day"""
         return txt
 
     def repsGraphs(self) -> str:
-        start, days, chunk = self.get_start_end_chunk()
+        _, days, chunk = self.get_start_end_chunk()
         data = self._done(days, chunk)
         if not data:
             return ""
-        conf: dict[str, Any] = dict(
-            xaxis=dict(tickDecimals=0, max=0.5),
-            yaxes=[dict(min=0), dict(position="right", min=0)],
-        )
-        if days is not None:
-            conf["xaxis"]["min"] = -days + 0.5
-
-        def plot(id: str, data: Any, ylabel: str, ylabel2: str) -> str:
-            return self._graph(
-                id, data=data, conf=conf, xunit=chunk, ylabel=ylabel, ylabel2=ylabel2
-            )
 
         # reps
-        (repdata, repsum) = self._splitRepData(
+        repdata, repsum = self._splitRepData(
             data,
             (
                 (3, colMature, "Mature"),
@@ -376,12 +361,19 @@ group by day order by day"""
             ),
         )
         txt1 = self._title("Review Count", "The number of questions you have answered.")
-        txt1 += plot("reps", repdata, ylabel="Answers", ylabel2="Cumulative Answers")
-        (daysStud, fstDay) = self._daysStudied()
-        rep, tot = self._ansInfo(repsum, daysStud, fstDay, "reviews")
+        txt1 += self._period_graph(
+            "reps",
+            repdata,
+            days,
+            chunk,
+            "Answers",
+            "Cumulative Answers",
+        )
+        days_studied, first_day = self._daysStudied()
+        rep, tot = self._ansInfo(repsum, days_studied, first_day, "reviews")
         txt1 += rep
         # time
-        (timdata, timsum) = self._splitRepData(
+        timdata, timsum = self._splitRepData(
             data,
             (
                 (8, colMature, "Mature"),
@@ -393,14 +385,14 @@ group by day order by day"""
         )
         if self.type == PERIOD_MONTH:
             t = "Minutes"
-            convHours = False
+            conv_hours = False
         else:
             t = "Hours"
-            convHours = True
+            conv_hours = True
         txt2 = self._title("Review Time", "The time taken to answer the questions.")
-        txt2 += plot("time", timdata, ylabel=t, ylabel2="Cumulative %s" % t)
-        rep, tot2 = self._ansInfo(
-            timsum, daysStud, fstDay, "minutes", convHours, total=tot
+        txt2 += self._period_graph("time", timdata, days, chunk, t, "Cumulative %s" % t)
+        rep, _ = self._ansInfo(
+            timsum, days_studied, first_day, "minutes", conv_hours, total=tot
         )
         txt2 += rep
         return self._section(txt1) + self._section(txt2)
@@ -428,11 +420,8 @@ group by day order by day"""
             % dict(x=studied, y=period, pct=studied / float(period) * 100),
             bold=False,
         )
-        if convHours:
-            tunit = "hours"
-        else:
-            tunit = unit
         # T: unit: can be hours, minutes, reviews... tot: the number of unit.
+        tunit = "hours" if convHours else unit
         self._line(i, "Total", "%(tot)s %(unit)s" % dict(unit=tunit, tot=int(tot)))
         if convHours:
             # convert to minutes
@@ -458,18 +447,13 @@ group by day order by day"""
         data: list[tuple[Any, ...]],
         spec: Sequence[tuple[int, str, str]],
     ) -> tuple[list[dict[str, Any]], list[tuple[Any, Any]]]:
-        sep: dict[int, Any] = {}
-        totcnt = {}
-        totd: dict[int, Any] = {}
+        sep: dict[int, Any] = {n: [] for n, _, _ in spec}
+        totcnt = {n: 0.0 for n, _, _ in spec}
+        totd: dict[int, Any] = {n: [] for n, _, _ in spec}
         alltot = []
         allcnt: float = 0
-        for n, col, lab in spec:
-            totcnt[n] = 0.0
-            totd[n] = []
         for row in data:
-            for n, col, lab in spec:
-                if n not in sep:
-                    sep[n] = []
+            for n, _, _ in spec:
                 sep[n].append((row[0], row[n]))
                 totcnt[n] += row[n]
                 allcnt += row[n]
@@ -477,7 +461,7 @@ group by day order by day"""
             alltot.append((row[0], allcnt))
         ret = []
         for n, col, lab in spec:
-            if len(totd[n]) and totcnt[n]:
+            if totcnt[n]:
                 # bars
                 ret.append(dict(data=sep[n], color=col, label=lab))
                 # lines
@@ -494,21 +478,15 @@ group by day order by day"""
                 )
         return (ret, alltot)
 
+    def _id_after(self, days: int) -> str:
+        return "id > %d" % ((self.col.sched.day_cutoff - days * 86400) * 1000)
+
     def _added(self, num: int | None = 7, chunk: int = 1) -> Any:
         lims = []
         if num is not None:
-            lims.append(
-                "id > %d" % ((self.col.sched.day_cutoff - (num * chunk * 86400)) * 1000)
-            )
+            lims.append(self._id_after(num * chunk))
         lims.append("did in %s" % self._limit())
-        if lims:
-            lim = "where " + " and ".join(lims)
-        else:
-            lim = ""
-        if self.type == PERIOD_MONTH:
-            tf = 60.0  # minutes
-        else:
-            tf = 3600.0  # hours
+        lim = "where " + " and ".join(lims)
         return self.col.db.all(
             """
 select
@@ -524,16 +502,11 @@ group by day order by day"""
     def _done(self, num: int | None = 7, chunk: int = 1) -> Any:
         lims = []
         if num is not None:
-            lims.append(
-                "id > %d" % ((self.col.sched.day_cutoff - (num * chunk * 86400)) * 1000)
-            )
+            lims.append(self._id_after(num * chunk))
         lim = self._revlogLimit()
         if lim:
             lims.append(lim)
-        if lims:
-            lim = "where " + " and ".join(lims)
-        else:
-            lim = ""
+        lim = "where " + " and ".join(lims) if lims else ""
         if self.type == PERIOD_MONTH:
             tf = 60.0  # minutes
         else:
@@ -569,16 +542,11 @@ group by day order by day"""
         lims = []
         num = self._periodDays()
         if num:
-            lims.append(
-                "id > %d" % ((self.col.sched.day_cutoff - (num * 86400)) * 1000)
-            )
+            lims.append(self._id_after(num))
         rlim = self._revlogLimit()
         if rlim:
             lims.append(rlim)
-        if lims:
-            lim = "where " + " and ".join(lims)
-        else:
-            lim = ""
+        lim = "where " + " and ".join(lims) if lims else ""
         ret = self.col.db.first(
             """
 select count(), abs(min(day)) from (select
@@ -636,7 +604,7 @@ group by day order by day)"""
         return txt + self._lineTbl(i)
 
     def _ivls(self) -> tuple[list[Any], int]:
-        start, end, chunk = self.get_start_end_chunk()
+        _, end, chunk = self.get_start_end_chunk()
         lim = "and grp <= %d" % end if end else ""
         data = [
             self.col.db.all(
@@ -668,20 +636,17 @@ select count(), avg(ivl), max(ivl) from cards where did in %s and queue = {QUEUE
         # 3 + 4 + 4 + spaces on sides and middle = 15
         # yng starts at 1+3+1 = 5
         # mtr starts at 5+4+1 = 10
-        d: dict[str, list] = {"lrn": [], "yng": [], "mtr": []}
         types = ("lrn", "yng", "mtr")
         eases = self._eases()
-        for type, ease, cnt in eases:
-            if type == CARD_TYPE_LRN:
-                ease += 5
-            elif type == CARD_TYPE_REV:
-                ease += 10
-            n = types[type]
-            d[n].append((ease, cnt))
+        d: dict[str, list] = {name: [] for name in types}
+        for card_type, ease, cnt in eases:
+            # the three row types sit side by side in steps of 5 on the x axis
+            d[types[card_type]].append((ease + card_type * 5, cnt))
         ticks = [
             [1, 1],
             [2, 2],
-            [3, 3],  # [4,4]
+            [3, 3],
+            [4, 4],
             [6, 1],
             [7, 2],
             [8, 3],
@@ -691,7 +656,6 @@ select count(), avg(ivl), max(ivl) from cards where did in %s and queue = {QUEUE
             [13, 3],
             [14, 4],
         ]
-        ticks.insert(3, [4, 4])
         txt = self._title(
             "Answer Buttons", "The number of times you have pressed each button."
         )
@@ -710,20 +674,13 @@ select count(), avg(ivl), max(ivl) from cards where did in %s and queue = {QUEUE
         return txt
 
     def _easeInfo(self, eases: list[tuple[int, int, int]]) -> str:
-        types = {PERIOD_MONTH: [0, 0], PERIOD_YEAR: [0, 0], PERIOD_LIFE: [0, 0]}
-        for type, ease, cnt in eases:
-            if ease == 1:
-                types[type][0] += cnt
-            else:
-                types[type][1] += cnt
+        types = [[0, 0] for _ in range(3)]
+        for card_type, ease, cnt in eases:
+            types[card_type][0 if ease == 1 else 1] += cnt
         i = []
-        for type in range(3):
-            (bad, good) = types[type]
+        for bad, good in types:
             tot = bad + good
-            try:
-                pct = good / float(tot) * 100
-            except Exception:
-                pct = 0
+            pct = good / tot * 100 if tot else 0
             i.append(
                 "Correct: <b>%(pct)0.2f%%</b><br>(%(good)d of %(tot)d)"
                 % dict(pct=pct, good=good, tot=tot)
@@ -743,24 +700,17 @@ select count(), avg(ivl), max(ivl) from cards where did in %s and queue = {QUEUE
             lims.append(lim)
         days = self._periodDays()
         if days is not None:
-            lims.append(
-                "id > %d" % ((self.col.sched.day_cutoff - (days * 86400)) * 1000)
-            )
-        if lims:
-            lim = "and " + " and ".join(lims)
-        else:
-            lim = ""
-        ease4repl = "ease"
+            lims.append(self._id_after(days))
+        lim = "and " + " and ".join(lims) if lims else ""
         return self.col.db.all(
             f"""
 select (case
 when type in ({REVLOG_LRN},{REVLOG_RELRN}) then 0
 when lastIvl < 21 then 1
 else 2 end) as thetype,
-(case when type in ({REVLOG_LRN},{REVLOG_RELRN}) and ease = 4 then %s else ease end), count() from revlog where type != {REVLOG_RESCHED} %s
+ease, count() from revlog where type != {REVLOG_RESCHED} {lim}
 group by thetype, ease
 order by thetype, ease"""
-            % (ease4repl, lim)
         )
 
     # Hourly retention
@@ -770,35 +720,12 @@ order by thetype, ease"""
         data = self._hourRet()
         if not data:
             return ""
-        shifted = []
-        counts = []
-        mcount = 0
-        trend: list[tuple[int, int]] = []
-        peak = 0
-        for d in data:
-            hour = (d[0] - 4) % 24
-            pct = d[1]
-            if pct > peak:
-                peak = pct
-            shifted.append((hour, pct))
-            counts.append((hour, d[2]))
-            if d[2] > mcount:
-                mcount = d[2]
-        shifted.sort()
-        counts.sort()
+        shifted = sorted(((d[0] - 4) % 24, d[1]) for d in data)
+        counts = sorted(((d[0] - 4) % 24, d[2]) for d in data)
         if len(counts) < 4:
             return ""
-        for d in shifted:
-            hour = d[0]
-            pct = d[1]
-            if not trend:
-                trend.append((hour, pct))
-            else:
-                prev = trend[-1][1]
-                diff = pct - prev
-                diff /= 3.0
-                diff = round(diff, 1)
-                trend.append((hour, prev + diff))
+        peak = max(pct for _, pct in shifted)
+        mcount = max(cnt for _, cnt in counts)
         txt = self._title(
             "Hourly Breakdown", "Review success rate for each hour of the day."
         )
@@ -840,7 +767,7 @@ order by thetype, ease"""
         rolloverHour = self.col.conf.get("rollover", 4)
         pd = self._periodDays()
         if pd:
-            lim += " and id > %d" % ((self.col.sched.day_cutoff - (86400 * pd)) * 1000)
+            lim += " and " + self._id_after(pd)
         return self.col.db.all(
             f"""
 select
@@ -859,27 +786,28 @@ group by hour having count() > 30 order by hour"""
 
     def cardGraph(self) -> str:
         # graph data
-        div = self._cards()
-        d = []
-        for c, (t, col) in enumerate(
-            (
-                ("Mature", colMature),
-                ("Young+Learn", colYoung),
-                ("Unseen", colUnseen),
-                ("Suspended+Buried", colSusp),
+        d = [
+            dict(data=count, label=f"{label}: {count}", color=color)
+            for count, (label, color) in zip(
+                self._cards(),
+                (
+                    ("Mature", colMature),
+                    ("Young+Learn", colYoung),
+                    ("Unseen", colUnseen),
+                    ("Suspended+Buried", colSusp),
+                ),
             )
-        ):
-            d.append(dict(data=div[c], label=f"{t}: {div[c]}", color=col))
+        ]
         # text data
         i: list[str] = []
-        (c, f) = self.col.db.first(
+        cards, notes = self.col.db.first(
             """
 select count(id), count(distinct nid) from cards
 where did in %s """
             % self._limit()
         )
-        self._line(i, "Total cards", c)
-        self._line(i, "Total notes", f)
+        self._line(i, "Total cards", cards)
+        self._line(i, "Total notes", notes)
         (low, avg, high) = self._factors()
         if low:
             self._line(i, "Lowest ease", "%d%%" % low)
@@ -899,17 +827,9 @@ when you answer "good" on a review."""
 
     def _line(self, i: list[str], a: str, b: int | str, bold: bool = True) -> None:
         # T: Symbols separating first and second column in a statistics table. Eg in "Total:    3 reviews".
-        colon = ":"
-        if bold:
-            i.append(
-                ("<tr><td width=200 align=start>%s%s</td><td><b>%s</b></td></tr>")
-                % (a, colon, b)
-            )
-        else:
-            i.append(
-                ("<tr><td width=200 align=end>%s%s</td><td>%s</td></tr>")
-                % (a, colon, b)
-            )
+        align = "start" if bold else "end"
+        value = f"<b>{b}</b>" if bold else b
+        i.append(f"<tr><td width=200 align={align}>{a}:</td><td>{value}</td></tr>")
 
     def _lineTbl(self, i: list[str]) -> str:
         return "<table width=400>" + "".join(i) + "</table>"
@@ -1100,21 +1020,17 @@ $(function () {
                 lim = "where did in %s" % ids2str(self.col.decks.active())
             t = self.col.db.scalar("select id from cards %s order by id limit 1" % lim)
         if not t:
-            period = 1
-        else:
-            period = max(1, int(1 + ((self.col.sched.day_cutoff - (t / 1000)) / 86400)))
-        return period
+            return 1
+        return max(1, int(1 + (self.col.sched.day_cutoff - t / 1000) / 86400))
 
     def _periodDays(self) -> int | None:
-        start, end, chunk = self.get_start_end_chunk()
+        _, end, chunk = self.get_start_end_chunk()
         if end is None:
             return None
         return end * chunk
 
     def _avgDay(self, tot: float, num: int, unit: str) -> str:
-        vals = []
         try:
-            vals.append("%(a)0.1f %(b)s/day" % dict(a=tot / float(num), b=unit))
-            return ", ".join(vals)
+            return "%0.1f %s/day" % (tot / float(num), unit)
         except ZeroDivisionError:
             return ""
