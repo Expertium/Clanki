@@ -827,15 +827,19 @@ mod test {
 
     #[test]
     fn cloze_fields_reads_the_first_template_question_only() {
-        let mut nt = Notetype::default();
-        nt.config = Notetype::new_cloze_config();
+        let mut nt = Notetype {
+            config: Notetype::new_cloze_config(),
+            ..Default::default()
+        };
         nt.add_field("Text");
         nt.add_field("Back Extra");
         nt.add_template("Cloze", "{{cloze:Text}}", "{{cloze:Back Extra}}");
         assert_eq!(nt.cloze_fields(), HashSet::from([0]));
 
-        let mut answer_only = Notetype::default();
-        answer_only.config = Notetype::new_cloze_config();
+        let mut answer_only = Notetype {
+            config: Notetype::new_cloze_config(),
+            ..Default::default()
+        };
         answer_only.add_field("Text");
         answer_only.add_field("Back Extra");
         answer_only.add_template("Cloze", "{{Text}}", "{{cloze:Back Extra}}");
