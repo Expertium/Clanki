@@ -329,16 +329,11 @@ fn health_check_passed_for_evaluated_targets(eval: ModelEvaluation, items: &[FSR
     if fsrs_items == 0 {
         return false;
     }
-    let r = items.iter().fold(0, |passed, item| {
-        passed
-            + (item
-                .reviews
-                .last()
-                .map(|reviews| reviews.rating)
-                .unwrap_or(0)
-                > 1) as u32
-    }) as f32
-        / fsrs_items as f32;
+    let passed = items
+        .iter()
+        .filter(|item| item.reviews.last().is_some_and(|review| review.rating > 1))
+        .count() as f32;
+    let r = passed / fsrs_items as f32;
     let adjusted_log_loss = eval.log_loss / log_loss_adjustment(r);
     let adjusted_rmse = eval.rmse_bins / rmse_adjustment(r, fsrs_items);
     // Thresholds fitted alongside the coefficients above (spec
@@ -350,9 +345,6 @@ fn time_series_split_items(
     sorted_items: TrainingItemsForFsrs,
     n_splits: usize,
 ) -> Vec<(TrainingItemsForFsrs, TrainingItemsForFsrs)> {
-    if sorted_items.items.is_empty() || n_splits == 0 {
-        return vec![];
-    }
     let total_items = sorted_items.items.len();
     let segment_size = total_items / (n_splits + 1);
     if segment_size == 0 {
@@ -375,30 +367,15 @@ fn time_series_split_items(
 }
 
 fn evaluate_from_training_to_external_targets(
-    ComputeParametersInput {
-        training_config,
-        train_set,
-        card_ids,
-        enable_short_term,
-        enable_sched_penalties,
-        model_version,
-        num_relearning_steps,
-        ..
-    }: ComputeParametersInput,
+    input: ComputeParametersInput,
     evaluation_set: Vec<FSRSItem>,
 ) -> Result<ModelEvaluation> {
-    if train_set.is_empty() || evaluation_set.is_empty() {
+    if input.train_set.is_empty() || evaluation_set.is_empty() {
         return Err(fsrs::FSRSError::NotEnoughData.into());
     }
     let parameters = compute_parameters(ComputeParametersInput {
-        training_config,
-        train_set,
-        card_ids,
         progress: None,
-        enable_short_term,
-        enable_sched_penalties,
-        model_version,
-        num_relearning_steps,
+        ..input
     })?;
     Ok(FSRS::new(&parameters)?.evaluate(evaluation_set, |_| true)?)
 }
@@ -447,6 +424,25 @@ fn params_to_keep(current: &[f32], new: Params, items: &[FSRSItem], card_ids: &[
     }
 }
 
+fn fsrs7_compute_input(
+    train_set: Vec<FSRSItem>,
+    card_ids: Option<Vec<i64>>,
+    progress: Option<Arc<Mutex<CombinedProgressState>>>,
+    enable_scheduling_penalties: bool,
+    num_relearning_steps: usize,
+) -> ComputeParametersInput {
+    ComputeParametersInput {
+        training_config: None,
+        train_set,
+        card_ids,
+        progress,
+        enable_short_term: true,
+        enable_sched_penalties: enable_scheduling_penalties,
+        model_version: ComputeParametersVersion::Fsrs7,
+        num_relearning_steps: Some(num_relearning_steps),
+    }
+}
+
 pub(crate) fn compute_params_from_prepared(
     PreparedComputeParams {
         current_params,
@@ -470,16 +466,13 @@ pub(crate) fn compute_params_from_prepared(
         });
     }
 
-    let input = ComputeParametersInput {
-        training_config: None,
-        train_set: items.clone(),
-        card_ids: Some(item_card_ids.clone()),
-        progress: progress.clone(),
-        enable_short_term: true,
-        enable_sched_penalties: enable_scheduling_penalties,
-        model_version: ComputeParametersVersion::Fsrs7,
-        num_relearning_steps: Some(num_of_relearning_steps),
-    };
+    let input = fsrs7_compute_input(
+        items.clone(),
+        Some(item_card_ids.clone()),
+        progress.clone(),
+        enable_scheduling_penalties,
+        num_of_relearning_steps,
+    );
     let params = params_to_keep(
         &current_params,
         compute_parameters(input)?,
@@ -495,16 +488,13 @@ pub(crate) fn compute_params_from_prepared(
     );
     let health_check_passed = if health_check && health_check_items.items.len() > 300 {
         evaluate_with_time_series_splits(
-            ComputeParametersInput {
-                training_config: None,
-                train_set: health_check_items.items.clone(),
-                card_ids: health_check_items.card_ids.clone(),
-                progress: None,
-                enable_short_term: true,
-                enable_sched_penalties: enable_scheduling_penalties,
-                model_version: ComputeParametersVersion::Fsrs7,
-                num_relearning_steps: Some(num_of_relearning_steps),
-            },
+            fsrs7_compute_input(
+                health_check_items.items.clone(),
+                health_check_items.card_ids.clone(),
+                None,
+                enable_scheduling_penalties,
+                num_of_relearning_steps,
+            ),
             |_| true,
         )
         .ok()
@@ -521,11 +511,7 @@ pub(crate) fn compute_params_from_prepared(
 }
 
 fn calibration_progress_total(total_validation_folds: usize) -> usize {
-    if total_validation_folds == 0 {
-        1
-    } else {
-        total_validation_folds * FSRS_CALIBRATION_PROGRESS_SCALE
-    }
+    (total_validation_folds * FSRS_CALIBRATION_PROGRESS_SCALE).max(1)
 }
 
 fn calibration_progress_current(
@@ -602,9 +588,7 @@ impl Collection {
                     if let Err(_err) = anki_progress.update(false, |s| {
                         s.total_iterations = guard.total() as u32;
                         s.current_iteration = guard.current() as u32;
-                        s.reviews = prepared.target_counts.total_targets as u32;
-                        s.long_term_reviews = prepared.target_counts.long_term_targets as u32;
-                        s.short_term_reviews = prepared.target_counts.short_term_targets as u32;
+                        s.set_target_counts(prepared.target_counts);
                         finished = guard.finished();
                     }) {
                         guard.want_abort = true;
@@ -659,19 +643,13 @@ impl Collection {
         thread::JoinHandle<()>,
     )> {
         let mut anki_progress = self.new_progress_handler::<ComputeParamsProgress>();
-        let total_validation_folds = if include_validation_folds {
-            FSRS_VALIDATION_FOLDS
-        } else {
-            0
-        };
+        let total_validation_folds = include_validation_folds as usize * FSRS_VALIDATION_FOLDS;
         let target_counts = training_target_counts_from_items(&context.items);
         let total_iterations = calibration_progress_total(total_validation_folds);
         anki_progress.update(false, |p| {
             p.current_iteration = 0;
             p.total_iterations = total_iterations as u32;
-            p.reviews = target_counts.total_targets as u32;
-            p.long_term_reviews = target_counts.long_term_targets as u32;
-            p.short_term_reviews = target_counts.short_term_targets as u32;
+            p.set_target_counts(target_counts);
             p.current_preset = 1;
             p.total_presets = 1;
         })?;
@@ -836,39 +814,31 @@ impl Collection {
         let evaluation_items = fsrs_items_for_training(evaluation_revlogs, ignore_revlogs_before);
         let target_counts = evaluation_items.target_counts();
         let mut anki_progress = self.new_progress_handler::<ComputeParamsProgress>();
-        anki_progress.state.reviews = target_counts.total_targets as u32;
-        anki_progress.state.long_term_reviews = target_counts.long_term_targets as u32;
-        anki_progress.state.short_term_reviews = target_counts.short_term_targets as u32;
+        anki_progress.state.set_target_counts(target_counts);
         // Ensure UI receives review counts even in paths that don't emit
         // per-fold progress.
         let _ = anki_progress.update(false, |_| {});
 
         let eval = if uses_external_evaluation(training_search, search) {
             evaluate_from_training_to_external_targets(
-                ComputeParametersInput {
-                    training_config: None,
-                    train_set: training_items.items,
-                    card_ids: training_items.card_ids,
-                    progress: None,
-                    enable_short_term: true,
-                    enable_sched_penalties: enable_scheduling_penalties,
-                    model_version: ComputeParametersVersion::Fsrs7,
-                    num_relearning_steps: Some(num_of_relearning_steps),
-                },
+                fsrs7_compute_input(
+                    training_items.items,
+                    training_items.card_ids,
+                    None,
+                    enable_scheduling_penalties,
+                    num_of_relearning_steps,
+                ),
                 evaluation_items.items,
             )?
         } else {
             evaluate_with_time_series_splits(
-                ComputeParametersInput {
-                    training_config: None,
-                    train_set: evaluation_items.items,
-                    card_ids: evaluation_items.card_ids,
-                    progress: None,
-                    enable_short_term: true,
-                    enable_sched_penalties: enable_scheduling_penalties,
-                    model_version: ComputeParametersVersion::Fsrs7,
-                    num_relearning_steps: Some(num_of_relearning_steps),
-                },
+                fsrs7_compute_input(
+                    evaluation_items.items,
+                    evaluation_items.card_ids,
+                    None,
+                    enable_scheduling_penalties,
+                    num_of_relearning_steps,
+                ),
                 |ip| {
                     anki_progress
                         .update(false, |p| {
@@ -896,9 +866,7 @@ impl Collection {
             .get_revlog_entries_for_searched_cards_in_card_order()?;
         let items = fsrs_items_for_training(revlogs, ignore_revlogs_before);
         let target_counts = items.target_counts();
-        anki_progress.state.reviews = target_counts.total_targets as u32;
-        anki_progress.state.long_term_reviews = target_counts.long_term_targets as u32;
-        anki_progress.state.short_term_reviews = target_counts.short_term_targets as u32;
+        anki_progress.state.set_target_counts(target_counts);
         let fsrs = FSRS::new(effective_fsrs7_params(params))?;
         Ok(fsrs.evaluate(items.items, |ip| {
             anki_progress
@@ -926,6 +894,14 @@ pub struct ComputeParamsProgress {
     /// Only used in 'compute all params' case
     pub total_presets: u32,
     pub phase: ComputeParamsProgressPhase,
+}
+
+impl ComputeParamsProgress {
+    fn set_target_counts(&mut self, counts: TrainingTargetCounts) {
+        self.reviews = counts.total_targets as u32;
+        self.long_term_reviews = counts.long_term_targets as u32;
+        self.short_term_reviews = counts.short_term_targets as u32;
+    }
 }
 
 #[derive(Default, Clone, Debug)]
@@ -1019,6 +995,13 @@ fn fsrs_items_for_training(
     TrainingItemsForFsrs::with_card_and_revlog_ids(items, card_ids, revlog_ids, prediction_sources)
 }
 
+fn fsrs_review(entry: &RevlogEntry, delta_t: f32) -> FSRSReview {
+    FSRSReview {
+        rating: entry.button_chosen as u32,
+        delta_t,
+    }
+}
+
 fn fsrs_prediction_source_from_filtered_revlogs(
     entries: &[RevlogEntry],
 ) -> Option<FsrsReviewPredictionSource> {
@@ -1026,16 +1009,13 @@ fn fsrs_prediction_source_from_filtered_revlogs(
     let reviews = entries
         .iter()
         .zip(delta_ts.iter())
-        .map(|(entry, &delta_t)| FSRSReview {
-            rating: entry.button_chosen as u32,
-            delta_t,
-        })
+        .map(|(entry, &delta_t)| fsrs_review(entry, delta_t))
         .collect_vec();
     let targets = entries
         .iter()
-        .zip(delta_ts.iter())
         .enumerate()
-        .filter_map(|(idx, (entry, _))| (idx >= 1).then_some((entry.id, idx)))
+        .skip(1)
+        .map(|(idx, entry)| (entry.id, idx))
         .collect_vec();
 
     (!targets.is_empty()).then_some(FsrsReviewPredictionSource { reviews, targets })
@@ -1190,16 +1170,13 @@ fn fsrs_validation_retrievability_cache_rows(
         let Some(test_revlog_ids) = test_items.revlog_ids else {
             continue;
         };
-        let parameters = match compute_parameters(ComputeParametersInput {
-            training_config: None,
-            train_set: train_items.items,
-            card_ids: train_items.card_ids,
-            progress: progress.map(|progress| progress.training_progress.clone()),
-            enable_short_term: true,
-            enable_sched_penalties: context.enable_scheduling_penalties,
-            model_version: ComputeParametersVersion::Fsrs7,
-            num_relearning_steps: Some(context.num_relearning_steps),
-        }) {
+        let parameters = match compute_parameters(fsrs7_compute_input(
+            train_items.items,
+            train_items.card_ids,
+            progress.map(|progress| progress.training_progress.clone()),
+            context.enable_scheduling_penalties,
+            context.num_relearning_steps,
+        )) {
             Ok(parameters) => parameters,
             Err(fsrs::FSRSError::Interrupted) => return Err(AnkiError::Interrupted),
             Err(err) => {
@@ -1325,22 +1302,17 @@ pub(crate) fn reviews_for_fsrs(
             }
         }
     }
-    if let Some(idx) = first_of_last_learn_entries {
-        // start from the learning step
-        if idx > 0 {
-            entries.drain(..idx);
-        }
+    let start = if let Some(idx) = first_of_last_learn_entries {
+        idx
     } else if training {
         // when training, we ignore cards that don't have any learning steps
         return None;
     } else {
         // if no valid user grades were found, ignore the card.
-        let idx = first_user_grade_idx?;
-        // if there are no learning entries, but the user has reviewed the card,
-        // we ignore all entries before the first grade
-        if idx > 0 {
-            entries.drain(..idx);
-        }
+        first_user_grade_idx?
+    };
+    if start > 0 {
+        entries.drain(..start);
     }
 
     // Filter out unwanted entries
@@ -1354,10 +1326,7 @@ pub(crate) fn reviews_for_fsrs(
         let mut items = Vec::with_capacity(entries.len());
         let mut current_reviews = Vec::with_capacity(entries.len());
         for (idx, (entry, &delta_t)) in entries.iter().zip(delta_ts.iter()).enumerate() {
-            current_reviews.push(FSRSReview {
-                rating: entry.button_chosen as u32,
-                delta_t,
-            });
+            current_reviews.push(fsrs_review(entry, delta_t));
             // FSRS-7 trains on same-day reviews too (spec sched.fsrs7-only)
             if idx >= 1 {
                 items.push((
@@ -1376,10 +1345,7 @@ pub(crate) fn reviews_for_fsrs(
         let reviews = entries
             .iter()
             .zip(delta_ts.iter())
-            .map(|(entry, &delta_t)| FSRSReview {
-                rating: entry.button_chosen as u32,
-                delta_t,
-            })
+            .map(|(entry, &delta_t)| fsrs_review(entry, delta_t))
             .collect();
         let last_entry = entries.last().unwrap();
 
@@ -1402,8 +1368,7 @@ pub(crate) fn reviews_for_fsrs(
 fn fsrs_review_delta_ts(entries: &[RevlogEntry]) -> Vec<f32> {
     iter::once(0.0f32)
         .chain(entries.iter().tuple_windows().map(|(previous, current)| {
-            let elapsed_millis = current.id.0.saturating_sub(previous.id.0).max(1) as f32;
-            elapsed_millis / 86_400_000.0
+            current.id.0.saturating_sub(previous.id.0).max(1) as f32 / 86_400_000.0
         }))
         .collect_vec()
 }
@@ -1577,16 +1542,13 @@ pub(crate) mod tests {
     #[test]
     fn an_optimize_keeps_the_current_params_when_the_new_ones_fit_worse() {
         let (items, card_ids) = synthetic_items(60, 8);
-        let trained = compute_parameters(ComputeParametersInput {
-            training_config: None,
-            train_set: items.clone(),
-            card_ids: Some(card_ids.clone()),
-            progress: None,
-            enable_short_term: true,
-            enable_sched_penalties: true,
-            model_version: ComputeParametersVersion::Fsrs7,
-            num_relearning_steps: Some(1),
-        })
+        let trained = compute_parameters(fsrs7_compute_input(
+            items.clone(),
+            Some(card_ids.clone()),
+            None,
+            true,
+            1,
+        ))
         .unwrap();
         let defaults = fsrs::DEFAULT_PARAMETERS.to_vec();
         assert!(items_log_loss(&trained, &items) < items_log_loss(&defaults, &items));
@@ -2162,16 +2124,7 @@ pub(crate) mod tests {
     #[test]
     fn empty_dataset_returns_not_enough_data() {
         let err = evaluate_with_time_series_splits(
-            ComputeParametersInput {
-                training_config: None,
-                train_set: vec![],
-                card_ids: None,
-                progress: None,
-                enable_short_term: true,
-                enable_sched_penalties: true,
-                model_version: ComputeParametersVersion::Fsrs7,
-                num_relearning_steps: Some(1),
-            },
+            fsrs7_compute_input(vec![], None, None, true, 1),
             |_| true,
         )
         .unwrap_err();
@@ -2548,16 +2501,7 @@ pub(crate) mod tests {
     #[test]
     fn external_target_evaluation_rejects_empty_sets() {
         let err = super::evaluate_from_training_to_external_targets(
-            ComputeParametersInput {
-                training_config: None,
-                train_set: vec![],
-                card_ids: None,
-                progress: None,
-                enable_short_term: true,
-                enable_sched_penalties: true,
-                model_version: ComputeParametersVersion::Fsrs7,
-                num_relearning_steps: Some(1),
-            },
+            fsrs7_compute_input(vec![], None, None, true, 1),
             vec![FSRSItem {
                 reviews: vec![review(0), review(2)],
             }],
@@ -2572,18 +2516,15 @@ pub(crate) mod tests {
     #[test]
     fn external_target_evaluation_rejects_empty_evaluation_set() {
         let err = super::evaluate_from_training_to_external_targets(
-            ComputeParametersInput {
-                training_config: None,
-                train_set: vec![FSRSItem {
+            fsrs7_compute_input(
+                vec![FSRSItem {
                     reviews: vec![review(0), review(2)],
                 }],
-                card_ids: None,
-                progress: None,
-                enable_short_term: true,
-                enable_sched_penalties: true,
-                model_version: ComputeParametersVersion::Fsrs7,
-                num_relearning_steps: Some(1),
-            },
+                None,
+                None,
+                true,
+                1,
+            ),
             vec![],
         )
         .unwrap_err();
