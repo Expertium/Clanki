@@ -78,9 +78,7 @@ pub fn setup_uv(build: &mut Build, platform: Platform) -> Result<()> {
                 build,
                 "uv",
                 uv_archive(platform),
-                hashmap! { "bin" => [
-                with_exe("uv")
-                                ] },
+                hashmap! { "bin" => [with_exe("uv")] },
             )?;
             inputs![":extract:uv:bin"]
         }
@@ -108,14 +106,13 @@ impl BuildAction for PythonEnvironment {
     }
 
     fn files(&mut self, build: &mut impl crate::build::FilesHandle) {
-        let bin_path = |binary: &str| -> Vec<String> {
-            let folder = self.venv_folder;
-            let path = if cfg!(windows) {
-                format!("{folder}/scripts/{binary}.exe")
+        let folder = self.venv_folder;
+        let bin_path = |binary: &str| {
+            if cfg!(windows) {
+                vec![format!("{folder}/scripts/{binary}.exe")]
             } else {
-                format!("{folder}/bin/{binary}")
-            };
-            vec![path]
+                vec![format!("{folder}/bin/{binary}")]
+            }
         };
 
         build.add_inputs("", &self.deps);
@@ -191,12 +188,10 @@ impl BuildAction for PythonFormat<'_> {
         build.add_inputs("ruff", inputs![":pyenv:ruff"]);
 
         let hash = simple_hash(self.inputs);
-        build.add_variable("mode", if self.check_only { "--check" } else { "" });
-
-        build.add_output_stamp(format!(
-            "tests/python_format.{}.{hash}",
-            if self.check_only { "check" } else { "fix" }
-        ));
+        let mode = if self.check_only { "--check" } else { "" };
+        let kind = if self.check_only { "check" } else { "fix" };
+        build.add_variable("mode", mode);
+        build.add_output_stamp(format!("tests/python_format.{kind}.{hash}"));
     }
 }
 
@@ -215,8 +210,7 @@ pub fn python_format(build: &mut Build, group: &str, inputs: BuildInput) -> Resu
             inputs: &inputs,
             check_only: false,
         },
-    )?;
-    Ok(())
+    )
 }
 
 pub struct RuffCheck {

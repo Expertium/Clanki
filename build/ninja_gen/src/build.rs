@@ -37,7 +37,8 @@ impl Build {
         let buildroot = if cfg!(windows) {
             Utf8PathBuf::from("out")
         } else {
-            // on Unix systems we allow out to be a symlink to an external location
+            // on Unix systems we allow out to be a symlink to an external
+            // location
             Utf8PathBuf::from("out").canonicalize_utf8()?
         };
 
@@ -95,8 +96,6 @@ impl Build {
             first_invocation = true;
             Ok(())
         })?;
-
-        let action_name = action_name.to_string();
 
         // ensure separator is delivered to runner, not shell
         let command = if cfg!(windows) || action.bypass_runner() {
@@ -163,22 +162,6 @@ rule {action_name}
         }
     }
 
-    /// Outputs from a given build statement group. An error if no files have
-    /// been registered yet.
-    pub fn group_outputs(&self, group_name: &'static str) -> &[String] {
-        self.groups
-            .get(group_name)
-            .unwrap_or_else(|| panic!("expected files in {group_name}"))
-    }
-
-    /// Single output from a given build statement group. An error if no files
-    /// have been registered yet, or more than one file has been registered.
-    pub fn group_output(&self, group_name: &'static str) -> String {
-        let outputs = self.group_outputs(group_name);
-        assert_eq!(outputs.len(), 1);
-        outputs.first().unwrap().into()
-    }
-
     pub fn expand_inputs(&self, inputs: impl AsRef<BuildInput>) -> Vec<String> {
         expand_inputs(inputs, &self.groups)
     }
@@ -219,7 +202,6 @@ struct BuildStatement<'a> {
     implicit_outputs: Vec<String>,
     explicit_inputs: Vec<String>,
     explicit_outputs: Vec<String>,
-    order_only_inputs: Vec<String>,
     output_subsets: Vec<(String, Vec<String>)>,
     variables: Vec<(String, String)>,
     rule_variables: Vec<(String, String)>,
@@ -246,7 +228,6 @@ impl BuildStatement<'_> {
             implicit_outputs: Default::default(),
             explicit_inputs: Default::default(),
             explicit_outputs: Default::default(),
-            order_only_inputs: Default::default(),
             variables: Default::default(),
             rule_variables: Default::default(),
             output_subsets: Default::default(),
@@ -263,27 +244,25 @@ impl BuildStatement<'_> {
             panic!("{} must generate at least one output", action.name());
         }
         stmt.variables.push(("description".into(), group.into()));
+        let mut add_rule_variable = |key: &str, value: &str| {
+            stmt.rule_variables.push((key.into(), value.into()));
+        };
         if action.check_output_timestamps() {
-            stmt.rule_variables.push(("restat".into(), "1".into()));
+            add_rule_variable("restat", "1");
         }
         if action.generator() {
-            stmt.rule_variables.push(("generator".into(), "1".into()));
+            add_rule_variable("generator", "1");
         }
         if let Some(pool) = action.concurrency_pool() {
-            stmt.rule_variables.push(("pool".into(), pool.into()));
+            add_rule_variable("pool", pool);
         }
         if have_n2 {
-            if action.hide_success()
-                && std::env::var("N2_OUTPUT_SUCCESS").ok().as_deref() != Some("1")
-            {
-                stmt.rule_variables
-                    .push(("hide_success".into(), "1".into()));
+            let n2_unset = |env_var: &str| std::env::var(env_var).ok().as_deref() != Some("1");
+            if action.hide_success() && n2_unset("N2_OUTPUT_SUCCESS") {
+                add_rule_variable("hide_success", "1");
             }
-            if action.hide_progress()
-                && std::env::var("N2_OUTPUT_PROGRESS").ok().as_deref() != Some("1")
-            {
-                stmt.rule_variables
-                    .push(("hide_progress".into(), "1".into()));
+            if action.hide_progress() && n2_unset("N2_OUTPUT_PROGRESS") {
+                add_rule_variable("hide_progress", "1");
             }
         }
 
@@ -296,13 +275,8 @@ impl BuildStatement<'_> {
         let action_name = self.rule_name;
         self.implicit_inputs.sort();
         self.implicit_outputs.sort();
-        let inputs_str = to_ninja_target_string(
-            &self.explicit_inputs,
-            &self.implicit_inputs,
-            &self.order_only_inputs,
-        );
-        let outputs_str =
-            to_ninja_target_string(&self.explicit_outputs, &self.implicit_outputs, &[]);
+        let inputs_str = to_ninja_target_string(&self.explicit_inputs, &self.implicit_inputs);
+        let outputs_str = to_ninja_target_string(&self.explicit_outputs, &self.implicit_outputs);
 
         writeln!(buf, "build {outputs_str}: {action_name} {inputs_str}").unwrap();
         for (key, value) in self.variables.iter().sorted() {
@@ -310,11 +284,8 @@ impl BuildStatement<'_> {
         }
         writeln!(buf).unwrap();
 
-        let outputs_vec = {
-            self.implicit_outputs.extend(self.explicit_outputs);
-            self.implicit_outputs
-        };
-        (outputs_vec, self.output_subsets)
+        self.implicit_outputs.extend(self.explicit_outputs);
+        (self.implicit_outputs, self.output_subsets)
     }
 
     fn prepare_command(&mut self, command: String) -> Result<String> {
@@ -374,13 +345,11 @@ impl Display for BuildProfile {
 
 impl BuildProfile {
     pub fn from_env() -> Self {
-        match std::env::var("RELEASE").unwrap_or_default().as_str() {
-            "1" => Self::Release,
-            "2" => Self::ReleaseWithLto,
-            _ => match std::env::var("CI").unwrap_or_default().as_str() {
-                "true" => Self::Ci,
-                _ => Self::Debug,
-            },
+        match std::env::var("RELEASE").as_deref() {
+            Ok("1") => Self::Release,
+            Ok("2") => Self::ReleaseWithLto,
+            _ if std::env::var("CI").as_deref() == Ok("true") => Self::Ci,
+            _ => Self::Debug,
         }
     }
 
@@ -412,12 +381,10 @@ pub trait FilesHandle {
     ///   convention, this is often `in`.
     fn add_inputs(&mut self, variable: &'static str, inputs: impl AsRef<BuildInput>);
     fn add_inputs_vec(&mut self, variable: &'static str, inputs: Vec<String>);
-    fn add_order_only_inputs(&mut self, variable: &'static str, inputs: impl AsRef<BuildInput>);
 
     /// Add a variable that can be referenced in the command.
     fn add_variable(&mut self, name: impl Into<String>, value: impl Into<String>);
 
-    fn expand_input(&self, input: &BuildInput) -> String;
     fn expand_inputs(&self, inputs: impl AsRef<BuildInput>) -> Vec<String>;
 
     /// Like [FilesHandle::add_outputs_ext], without adding a subgroup.
@@ -486,25 +453,8 @@ impl FilesHandle for BuildStatement<'_> {
         }
     }
 
-    fn add_order_only_inputs(&mut self, variable: &'static str, inputs: impl AsRef<BuildInput>) {
-        let inputs = FilesHandle::expand_inputs(self, inputs);
-        if !variable.is_empty() {
-            self.add_variable(variable, space_separated(&inputs))
-        }
-        self.order_only_inputs.extend(inputs);
-    }
-
     fn add_variable(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.variables.push((key.into(), value.into()));
-    }
-
-    fn expand_input(&self, input: &BuildInput) -> String {
-        let mut vec = Vec::with_capacity(1);
-        input.add_to_vec(&mut vec, self.existing_outputs);
-        if vec.len() != 1 {
-            panic!("expected {input:?} to resolve to a single file; got ${vec:?}");
-        }
-        vec.pop().unwrap()
     }
 
     fn add_outputs_ext(
@@ -526,23 +476,20 @@ impl FilesHandle for BuildStatement<'_> {
                 v
             }
         });
-        let variable = variable.into();
-        match variable.as_str() {
-            "out" => self.explicit_outputs.extend(outputs),
-            other_key => {
-                let outputs: Vec<_> = outputs.collect();
-                if !other_key.is_empty() {
-                    self.add_variable(other_key, space_separated(&outputs));
-                }
-                if subgroup {
-                    assert!(!other_key.is_empty());
-                    self.output_subsets
-                        .push((other_key.to_owned(), outputs.to_owned()));
-                }
-
-                self.implicit_outputs.extend(outputs);
-            }
+        let variable: String = variable.into();
+        if variable == "out" {
+            self.explicit_outputs.extend(outputs);
+            return;
         }
+        let outputs: Vec<_> = outputs.collect();
+        if !variable.is_empty() {
+            self.add_variable(variable.as_str(), space_separated(&outputs));
+        }
+        if subgroup {
+            assert!(!variable.is_empty());
+            self.output_subsets.push((variable, outputs.clone()));
+        }
+        self.implicit_outputs.extend(outputs);
     }
 
     fn expand_inputs(&self, inputs: impl AsRef<BuildInput>) -> Vec<String> {
@@ -573,19 +520,11 @@ impl FilesHandle for BuildStatement<'_> {
     }
 }
 
-fn to_ninja_target_string(
-    explicit: &[String],
-    implicit: &[String],
-    order_only: &[String],
-) -> String {
+fn to_ninja_target_string(explicit: &[String], implicit: &[String]) -> String {
     let mut joined = join_inputs(explicit);
     if !implicit.is_empty() {
         joined.push_str(" | ");
         joined.push_str(&join_inputs(implicit));
-    }
-    if !order_only.is_empty() {
-        joined.push_str(" || ");
-        joined.push_str(&join_inputs(order_only));
     }
     joined
 }

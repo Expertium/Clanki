@@ -106,21 +106,36 @@ fn with_cmd_ext(bin: &str) -> Cow<'_, str> {
     }
 }
 
+fn absolute_env_path(name: &str) -> Option<Utf8PathBuf> {
+    let path = std::env::var(name).ok()?;
+    assert!(
+        Utf8Path::new(&path).is_absolute(),
+        "{name} must be absolute"
+    );
+    Some(path.into())
+}
+
+fn transformed_output_paths(
+    files: &[String],
+    ext: &str,
+    suffixes: [&str; 2],
+    transform: fn(&str) -> String,
+) -> Vec<String> {
+    files
+        .iter()
+        .flat_map(|f| suffixes.map(|s| transform(&f.replace(ext, s))))
+        .collect()
+}
+
 pub fn setup_node(
     build: &mut Build,
     archive: OnlineArchive,
     binary_exports: &[&'static str],
     mut data_exports: HashMap<&str, Vec<Cow<str>>>,
 ) -> Result<()> {
-    let node_binary = match std::env::var("NODE_BINARY") {
-        Ok(path) => {
-            assert!(
-                Utf8Path::new(&path).is_absolute(),
-                "NODE_BINARY must be absolute"
-            );
-            path.into()
-        }
-        Err(_) => {
+    let node_binary = match absolute_env_path("NODE_BINARY") {
+        Some(path) => path.into(),
+        None => {
             download_and_extract(
                 build,
                 "node",
@@ -135,18 +150,11 @@ pub fn setup_node(
     };
     build.add_dependency("node_binary", node_binary);
 
-    match std::env::var("YARN_BINARY") {
-        Ok(path) => {
-            assert!(
-                Utf8Path::new(&path).is_absolute(),
-                "YARN_BINARY must be absolute"
-            );
-            build.add_dependency("yarn:bin", inputs![path]);
-        }
-        Err(_) => {
-            build.add_action("yarn", YarnSetup {})?;
-        }
-    };
+    if let Some(path) = absolute_env_path("YARN_BINARY") {
+        build.add_dependency("yarn:bin", inputs![path]);
+    } else {
+        build.add_action("yarn", YarnSetup {})?;
+    }
 
     for binary in binary_exports {
         data_exports.insert(
@@ -160,8 +168,7 @@ pub fn setup_node(
             package_json_and_lock: inputs!["yarn.lock", "package.json"],
             exports: data_exports,
         },
-    )?;
-    Ok(())
+    )
 }
 
 pub struct EsbuildScript<'a> {
@@ -368,17 +375,12 @@ impl BuildAction for GenTypescriptProto<'_> {
 
     fn files(&mut self, build: &mut impl build::FilesHandle) {
         let proto_files = build.expand_inputs(&self.protos);
-        let output_files: Vec<_> = proto_files
-            .iter()
-            .flat_map(|f| {
-                let js_path = f.replace(".proto", "_pb.js");
-                let dts_path = f.replace(".proto", "_pb.d.ts");
-                [
-                    (self.out_path_transform)(&js_path),
-                    (self.out_path_transform)(&dts_path),
-                ]
-            })
-            .collect();
+        let output_files = transformed_output_paths(
+            &proto_files,
+            ".proto",
+            ["_pb.js", "_pb.d.ts"],
+            self.out_path_transform,
+        );
 
         build.create_dir_all("out_dir", self.out_dir);
         build.add_variable(
@@ -446,17 +448,8 @@ impl BuildAction for CompileTypescript<'_> {
         build.add_inputs("", inputs!["yarn.lock"]);
 
         let ts_files = build.expand_inputs(&self.ts_files);
-        let output_files: Vec<_> = ts_files
-            .iter()
-            .flat_map(|f| {
-                let js_path = f.replace(".ts", ".js");
-                let dts_path = f.replace(".ts", ".d.ts");
-                [
-                    (self.out_path_transform)(&js_path),
-                    (self.out_path_transform)(&dts_path),
-                ]
-            })
-            .collect();
+        let output_files =
+            transformed_output_paths(&ts_files, ".ts", [".js", ".d.ts"], self.out_path_transform);
 
         build.create_dir_all("out_dir", self.out_dir);
         build.add_outputs("", output_files);

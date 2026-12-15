@@ -27,20 +27,14 @@ pub struct BuildArgs {
 pub fn run_build(args: BuildArgs) {
     let build_root = &setup_build_root();
 
+    let env_path = env::var("PATH").unwrap();
     let path = if cfg!(windows) {
-        format!(
-            "out\\bin;out\\extracted\\node;node_modules\\.bin;{};\\msys64\\usr\\bin",
-            env::var("PATH").unwrap()
-        )
+        format!("out\\bin;out\\extracted\\node;node_modules\\.bin;{env_path};\\msys64\\usr\\bin")
     } else {
-        format!(
-            "{br}/bin:{br}/extracted/node/bin:{path}",
-            br = build_root
-                .canonicalize_utf8()
-                .expect("resolving build root")
-                .as_str(),
-            path = env::var("PATH").unwrap()
-        )
+        let br = build_root
+            .canonicalize_utf8()
+            .expect("resolving build root");
+        format!("{br}/bin:{br}/extracted/node/bin:{env_path}")
     };
 
     maybe_update_env_file(build_root);
@@ -80,34 +74,34 @@ pub fn run_build(args: BuildArgs) {
         panic!("\nn2 and ninja missing/failed. did you forget 'bash tools/install-n2'?");
     };
     if !status.success() && Instant::now().duration_since(start_time).as_secs() < 3 {
-        // if the build fails quickly, there's a reasonable chance that build.ninja
-        // references a file that has been renamed/deleted. We currently don't
-        // capture stderr, so we can't confirm, but in case that's the case, we
-        // regenerate the build.ninja file then try again.
+        // if the build fails quickly, there's a reasonable chance that
+        // build.ninja references a file that has been renamed/deleted.
+        // We currently don't capture stderr, so we can't confirm, but
+        // in case that's the case, we regenerate the build.ninja file
+        // then try again.
         bootstrap_build();
         status = command.status().expect("ninja missing");
     }
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
     if status.success() {
-        stdout
-            .set_color(ColorSpec::new().set_fg(Some(Color::Green)).set_bold(true))
-            .unwrap();
-        writeln!(
+        let elapsed = start_time.elapsed().as_secs_f32();
+        print_status(
             &mut stdout,
-            "\nBuild succeeded in {:.2}s.",
-            start_time.elapsed().as_secs_f32()
-        )
-        .unwrap();
-        stdout.reset().unwrap();
+            Color::Green,
+            &format!("Build succeeded in {elapsed:.2}s."),
+        );
     } else {
-        stdout
-            .set_color(ColorSpec::new().set_fg(Some(Color::Red)).set_bold(true))
-            .unwrap();
-        writeln!(&mut stdout, "\nBuild failed.").unwrap();
-        stdout.reset().unwrap();
-
+        print_status(&mut stdout, Color::Red, "Build failed.");
         std::process::exit(1);
     }
+}
+
+fn print_status(stdout: &mut StandardStream, color: Color, message: &str) {
+    stdout
+        .set_color(ColorSpec::new().set_fg(Some(color)).set_bold(true))
+        .unwrap();
+    writeln!(stdout, "\n{message}").unwrap();
+    stdout.reset().unwrap();
 }
 
 fn get_ninja_command() -> &'static str {
@@ -123,15 +117,13 @@ fn setup_build_root() -> Utf8PathBuf {
 
     #[cfg(unix)]
     if let Ok(new_target) = env::var("BUILD_ROOT").map(camino::Utf8PathBuf::from) {
-        let create = if let Ok(existing_target) = build_root.read_link_utf8() {
-            if existing_target != new_target {
+        let create = match build_root.read_link_utf8() {
+            Ok(existing) if existing == new_target => false,
+            Ok(_) => {
                 fs::remove_file(build_root).unwrap();
                 true
-            } else {
-                false
             }
-        } else {
-            true
+            Err(_) => true,
         };
         if create {
             println!("Switching build root to {new_target}");
@@ -182,10 +174,8 @@ fn get_buildhash() -> String {
 }
 
 fn write_if_changed(path: &Utf8Path, contents: &str) {
-    if let Ok(old_contents) = fs::read_to_string(path) {
-        if old_contents == contents {
-            return;
-        }
+    if fs::read_to_string(path).is_ok_and(|old_contents| old_contents == contents) {
+        return;
     }
     fs::write(path, contents).unwrap();
 }

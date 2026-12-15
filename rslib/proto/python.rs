@@ -1,7 +1,6 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-use std::io::Cursor;
 use std::io::Write;
 use std::path::Path;
 
@@ -18,7 +17,7 @@ use prost_reflect::MessageDescriptor;
 pub(crate) fn write_python_interface(services: &[BackendService]) -> Result<()> {
     let output_path = Path::new("../../out/pylib/anki/_backend_generated.py");
     create_dir_all(output_path.parent().unwrap())?;
-    let mut out = Cursor::new(Vec::new());
+    let mut out = Vec::new();
     write_header(&mut out)?;
 
     for service in services {
@@ -29,7 +28,7 @@ pub(crate) fn write_python_interface(services: &[BackendService]) -> Result<()> 
             render_method(service, method, &mut out);
         }
     }
-    write_file_if_changed(output_path, out.into_inner())?;
+    write_file_if_changed(output_path, out)?;
 
     Ok(())
 }
@@ -108,7 +107,7 @@ fn maybe_destructured_input(input: &MessageDescriptor) -> (String, String) {
         let method_args = build_method_arguments(input);
         let input_type = full_name_to_python(input.full_name());
         let input_message_args = build_input_message_arguments(input);
-        let assignment = format!("message = {input_type}({input_message_args})",);
+        let assignment = format!("message = {input_type}({input_message_args})");
         (method_args, assignment)
     } else {
         // no destructure
@@ -126,8 +125,7 @@ fn build_method_arguments(input: &MessageDescriptor) -> String {
         args.push("*".to_string());
     }
     for field in fields {
-        let arg = format!("{}: {}", field.name(), python_type(&field, false));
-        args.push(arg);
+        args.push(format!("{}: {}", field.name(), python_type(&field, false)));
     }
     args.join(", ")
 }
@@ -148,17 +146,16 @@ fn build_input_message_arguments(input: &MessageDescriptor) -> String {
 // field value directly. Returns (expr, type), where expr is 'output' or
 // 'output.<only_field>'.
 fn maybe_destructured_output(output: &MessageDescriptor) -> (String, String) {
-    let first_field = output.fields().next();
-    if output.fields().len() == 1 && !matches!(first_field.as_ref().unwrap().kind(), Kind::Enum(_))
-    {
-        let field = first_field.unwrap();
-        (
-            format!("output.{}", field.name()),
-            python_type(&field, true),
-        )
-    } else {
-        ("output".into(), full_name_to_python(output.full_name()))
+    if output.fields().len() == 1 {
+        let field = output.fields().next().unwrap();
+        if !matches!(field.kind(), Kind::Enum(_)) {
+            return (
+                format!("output.{}", field.name()),
+                python_type(&field, true),
+            );
+        }
     }
+    ("output".into(), full_name_to_python(output.full_name()))
 }
 
 /// e.g. uint32 -> int; repeated bool -> Sequence[bool]
@@ -200,13 +197,9 @@ fn python_type(field: &FieldDescriptor, output: bool) -> String {
 // e.g. anki.import_export.ImportResponse ->
 // anki.import_export_pb2.ImportResponse
 fn full_name_to_python(name: &str) -> String {
-    let mut name = name.splitn(3, '.');
-    format!(
-        "{}.{}_pb2.{}",
-        name.next().unwrap(),
-        name.next().unwrap(),
-        name.next().unwrap()
-    )
+    let (package, rest) = name.split_once('.').unwrap();
+    let (module, type_name) = rest.split_once('.').unwrap();
+    format!("{package}.{module}_pb2.{type_name}")
 }
 
 fn write_header(out: &mut impl Write) -> Result<()> {
