@@ -250,10 +250,9 @@ impl Collection {
         self.transact(op, |col| {
             let candidates = col.advance_postpone_candidates_in_order(request)?;
             let today = candidates.today;
-            let mut rescheduler = (request.mode == AdvancePostponeMode::Postpone
-                && col.get_config_bool(BoolKey::LoadBalancerEnabled))
-            .then(|| Rescheduler::new(col))
-            .transpose()?;
+            let mut rescheduler = (request.mode == AdvancePostponeMode::Postpone)
+                .then(|| Rescheduler::new(col))
+                .transpose()?;
             let review_fuzz_config = col.review_fuzz_config();
             let mut outcome = AdvancePostponeOutcome {
                 without_curve: candidates.without_curve,

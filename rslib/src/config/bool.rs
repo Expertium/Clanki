@@ -75,8 +75,6 @@ pub enum BoolKey {
 impl Collection {
     pub fn get_config_bool(&self, key: BoolKey) -> bool {
         match key {
-            BoolKey::FsrsLearningQueuesDisabled => self.get_config_optional(key).unwrap_or(false),
-
             // some keys default to true
             BoolKey::InterruptAudioWhenAnswering
             | BoolKey::ShowIntervalsAboveAnswerButtons
