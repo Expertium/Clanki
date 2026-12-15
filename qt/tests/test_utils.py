@@ -5,22 +5,13 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import pytest
 
 
-@pytest.fixture(scope="module")
-def app() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_ensure_widget_in_screen_boundaries_does_nothing_for_a_deleted_widget(
-    app: Any,
+    qapp: Any,
 ) -> None:
     """A delayed screen-boundary retry (aqt.mw.progress.timer, 50ms) can fire
     after the widget it was scheduled for, e.g. a closed Card Info dialog,
@@ -37,7 +28,7 @@ def test_ensure_widget_in_screen_boundaries_does_nothing_for_a_deleted_widget(
 
 
 def test_show_info_on_a_deleted_parent_falls_back_to_the_main_window(
-    app: Any, monkeypatch: pytest.MonkeyPatch
+    qapp: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An operation's success handler (e.g. rename_tag's empty-rename notice)
     may run after the widget it was built for has closed. showInfo (and so
@@ -51,7 +42,7 @@ def test_show_info_on_a_deleted_parent_falls_back_to_the_main_window(
         pass
 
     mw = FakeMw()
-    mw.app = app  # type: ignore[attr-defined]
+    mw.app = qapp  # type: ignore[attr-defined]
     monkeypatch.setattr(aqt, "mw", mw, raising=False)
 
     captured: list[Any] = []

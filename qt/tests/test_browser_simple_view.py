@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 from typing import Any
 
@@ -43,14 +42,6 @@ KEPT = [
     ("menuqt_accel_view", "actionFullScreen"),
     ("menuqt_accel_view", "actionToggleSidebar"),
 ]
-
-
-@pytest.fixture(scope="module")
-def qapp() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture

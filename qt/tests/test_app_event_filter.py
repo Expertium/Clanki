@@ -7,19 +7,8 @@ predictions pass waits for a pause) and moves the global cursor."""
 
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 from typing import Any
-
-import pytest
-
-
-@pytest.fixture(scope="module")
-def app() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 class _Filter:
@@ -56,7 +45,7 @@ class _Filter:
         return aqt.AnkiApp.eventFilter(self.app, source, event)  # type: ignore[arg-type]
 
 
-def test_only_input_events_move_the_last_input_time(app: Any) -> None:
+def test_only_input_events_move_the_last_input_time(qapp: Any) -> None:
     from aqt.qt import QEvent
 
     kinds = QEvent.Type
@@ -86,7 +75,7 @@ def test_only_input_events_move_the_last_input_time(app: Any) -> None:
 
 
 def test_the_cursor_is_a_pointer_over_enabled_buttons_and_closed_combo_boxes(
-    app: Any,
+    qapp: Any,
 ) -> None:
     from aqt.qt import (
         QCheckBox,
@@ -122,7 +111,7 @@ def test_the_cursor_is_a_pointer_over_enabled_buttons_and_closed_combo_boxes(
 
 
 def test_the_cursor_is_restored_when_the_pointer_leaves_or_a_window_closes(
-    app: Any,
+    qapp: Any,
 ) -> None:
     from aqt.qt import QEvent, QPushButton
 

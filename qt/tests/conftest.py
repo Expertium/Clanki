@@ -3,9 +3,20 @@
 
 from __future__ import annotations
 
+import os
+from typing import Any
+
 import pytest
 
 import anki.lang
+
+
+@pytest.fixture(scope="module")
+def qapp() -> Any:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from aqt.qt import QApplication
+
+    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture(autouse=True, scope="session")

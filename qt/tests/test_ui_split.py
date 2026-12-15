@@ -9,7 +9,6 @@ split in both directions."""
 from __future__ import annotations
 
 import copy
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -281,14 +280,6 @@ def _mw(advanced: bool, choices: dict[str, bool] | None = None, **kwargs: Any) -
     for name, value in kwargs.items():
         setattr(col, name, value)
     return SimpleNamespace(advanced_ui=lambda: advanced, col=col)
-
-
-@pytest.fixture(scope="module")
-def qapp() -> Any:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from aqt.qt import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 # The registry
