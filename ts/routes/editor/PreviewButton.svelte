@@ -36,4 +36,4 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     {tr.actionsPreview()}
 </LabelButton>
 
-<Shortcut keyCombination="Control+Shift+P" on:action={preview} />
+<Shortcut {keyCombination} on:action={preview} />

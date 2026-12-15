@@ -67,20 +67,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     const inputsStore = writable<EditingInputAPI[]>([]);
     $: editingInputs = $inputsStore;
 
-    function getAvailableInput(): EditingInputAPI | undefined {
-        return editingInputs.find((input) => input.focusable);
-    }
-
     function focus(): void {
         editingArea.contains(document.activeElement);
     }
 
     function refocus(): void {
-        const availableInput = getAvailableInput();
-
-        if (availableInput) {
-            availableInput.refocus();
-        }
+        editingInputs.find((input) => input.focusable)?.refocus();
     }
 
     let apiPartial: Partial<EditingAreaAPI>;

@@ -18,12 +18,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
 
         if (element.style.verticalAlign === "sub") {
-            return match.clear((): void => {
+            match.clear(() => {
                 if (
                     removeStyleProperties(element, "vertical-align") &&
                     element.className.length === 0
                 ) {
-                    return match.remove();
+                    match.remove();
                 }
             });
         }

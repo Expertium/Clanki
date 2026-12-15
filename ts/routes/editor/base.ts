@@ -10,7 +10,7 @@ import "./editor-base.scss";
 import "@tslib/runtime-require";
 import "$lib/sveltelib/export-runtime";
 
-import { setupI18n } from "@tslib/i18n";
+import { ModuleName, setupI18n } from "@tslib/i18n";
 import { uiResolve } from "@tslib/ui";
 
 import * as contextKeys from "$lib/components/context-keys";
@@ -29,8 +29,6 @@ declare global {
     }
 }
 
-import { modalsKey } from "$lib/components/context-keys";
-import { ModuleName } from "@tslib/i18n";
 import { mount } from "svelte";
 import type { EditorMode } from "./types";
 
@@ -66,7 +64,7 @@ export async function setupEditor(mode: EditorMode, isLegacy = false) {
         return;
     }
     const context = new Map();
-    context.set(modalsKey, new Map());
+    context.set(contextKeys.modalsKey, new Map());
     await setupI18n({ modules: editorModules });
     mount(NoteEditor, { target: document.body, props: { uiResolve, mode, isLegacy }, context });
 }

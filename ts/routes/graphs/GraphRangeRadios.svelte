@@ -26,9 +26,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         onFollowRevlog(revlogRange);
     }
 
-    const month = timeSpan(1 * MONTH);
+    const month = timeSpan(MONTH);
     const month3 = timeSpan(3 * MONTH);
-    const year = timeSpan(1 * YEAR);
+    const year = timeSpan(YEAR);
     const all = tr.statisticsRangeAllTime();
 </script>
 

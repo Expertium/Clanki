@@ -18,12 +18,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
 
         if (["italic", "oblique"].includes(element.style.fontStyle)) {
-            return match.clear((): void => {
+            match.clear(() => {
                 if (
                     removeStyleProperties(element, "font-style") &&
                     element.className.length === 0
                 ) {
-                    return match.remove();
+                    match.remove();
                 }
             });
         }

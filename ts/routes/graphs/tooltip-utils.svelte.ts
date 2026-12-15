@@ -17,17 +17,13 @@ let tooltip: Record<string, any> | null = null;
 let props: TooltipProps = { html: "", x: 0, y: 0, show: false };
 
 function getOrCreateTooltip(): TooltipProps {
-    if (tooltip) {
-        return props;
+    if (!tooltip) {
+        const target = document.createElement("div");
+        const p = $state(props);
+        props = p;
+        tooltip = mount(Tooltip, { target, props });
+        document.body.appendChild(target);
     }
-
-    const target = document.createElement("div");
-    const p = $state(props);
-    props = p;
-    tooltip = mount(Tooltip, { target, props });
-
-    document.body.appendChild(target);
-
     return props;
 }
 
