@@ -2300,16 +2300,27 @@ class AnkiConnect:
 
         return result
 
+    def _mod_times(
+        self, table: str, ids: list[int], mod_column: str = "mod"
+    ) -> dict[int, Any]:
+        result: dict[int, Any] = {}
+        # 999 is the maximum number of variables sqlite allows
+        for batch in _batched(ids, 999):
+            placeholders = ",".join("?" * len(batch))
+            result.update(
+                self.database().all(
+                    f"select id, {mod_column} from {table} where id in ({placeholders})",
+                    *batch,
+                )
+            )
+        return result
+
     @api()
     def cardsModTime(self, cards: list[int]) -> list[Any]:
-        result: list[Any] = []
-        for cid in cards:
-            try:
-                card = self.getCard(cid)
-                result.append({"cardId": card.id, "mod": card.mod})
-            except NotFoundError:
-                result.append({})
-        return result
+        mods = self._mod_times("cards", cards, "cast(mod as integer)")
+        return [
+            {"cardId": cid, "mod": mods[cid]} if cid in mods else {} for cid in cards
+        ]
 
     @api(changes=_CARDS, preserve=_card_ids)
     def forgetCards(self, cards: list[int]) -> None:
@@ -2613,14 +2624,10 @@ class AnkiConnect:
 
     @api()
     def notesModTime(self, notes: list[int]) -> list[Any]:
-        result: list[Any] = []
-        for nid in notes:
-            try:
-                note = self.getNote(nid)
-                result.append({"noteId": note.id, "mod": note.mod})
-            except NotFoundError:
-                result.append({})
-        return result
+        mods = self._mod_times("notes", notes)
+        return [
+            {"noteId": nid, "mod": mods[nid]} if nid in mods else {} for nid in notes
+        ]
 
     @api(changes=_NOTES, preserve=_note_ids)
     def deleteNotes(self, notes: list[int]) -> None:

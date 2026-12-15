@@ -831,6 +831,33 @@ def test_add_note_and_notes_info(server: Server) -> None:
     assert mod == [{"noteId": nid, "mod": note["mod"]}, {}]
 
 
+def test_mod_time_batch_order_duplicates_and_missing(server: Server) -> None:
+    nid1 = server.add_basic("a")
+    nid2 = server.add_basic("b")
+    (cid1,) = server.cards_of(nid1)
+    (cid2,) = server.cards_of(nid2)
+    card_mods = {
+        d["cardId"]: d["mod"] for d in server.invoke("cardsInfo", cards=[cid1, cid2])
+    }
+    note_mods = {
+        d["noteId"]: d["mod"] for d in server.invoke("notesInfo", notes=[nid1, nid2])
+    }
+    assert server.invoke("cardsModTime", cards=[cid2, 1, cid1, cid2]) == [
+        {"cardId": cid2, "mod": card_mods[cid2]},
+        {},
+        {"cardId": cid1, "mod": card_mods[cid1]},
+        {"cardId": cid2, "mod": card_mods[cid2]},
+    ]
+    assert server.invoke("notesModTime", notes=[nid2, 1, nid1, nid2]) == [
+        {"noteId": nid2, "mod": note_mods[nid2]},
+        {},
+        {"noteId": nid1, "mod": note_mods[nid1]},
+        {"noteId": nid2, "mod": note_mods[nid2]},
+    ]
+    assert server.invoke("cardsModTime", cards=[]) == []
+    assert server.invoke("notesModTime", notes=[]) == []
+
+
 def test_add_note_field_names_ignore_case(server: Server) -> None:
     nid = server.invoke(
         "addNote",
