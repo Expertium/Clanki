@@ -39,9 +39,7 @@ impl crate::services::DeckConfigService for Collection {
             .into_iter()
             .map(Into::into)
             .collect();
-        serde_json::to_vec(&conf)
-            .map_err(Into::into)
-            .map(Into::into)
+        Ok(serde_json::to_vec(&conf)?.into())
     }
 
     fn get_deck_config(
@@ -58,14 +56,11 @@ impl crate::services::DeckConfigService for Collection {
         input: anki_proto::deck_config::DeckConfigId,
     ) -> Result<generic::Json> {
         let conf = Collection::get_deck_config(self, input.into(), true)?.unwrap();
-        let conf: DeckConfSchema11 = conf.into();
-        Ok(serde_json::to_vec(&conf)?.into())
+        Ok(serde_json::to_vec(&DeckConfSchema11::from(conf))?.into())
     }
 
     fn new_deck_config_legacy(&mut self) -> Result<generic::Json> {
-        serde_json::to_vec(&DeckConfSchema11::default())
-            .map_err(Into::into)
-            .map(Into::into)
+        Ok(serde_json::to_vec(&DeckConfSchema11::default())?.into())
     }
 
     fn remove_deck_config(&mut self, input: anki_proto::deck_config::DeckConfigId) -> Result<()> {
