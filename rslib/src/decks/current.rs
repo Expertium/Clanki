@@ -30,13 +30,9 @@ impl Collection {
     }
 
     fn set_current_deck_inner(&mut self, deck: DeckId) -> Result<()> {
-        if self.set_current_deck_id(deck)? {
+        if self.set_config(ConfigKey::CurrentDeckId, &deck)? {
             self.state.card_queues = None;
         }
         Ok(())
-    }
-
-    fn set_current_deck_id(&mut self, did: DeckId) -> Result<bool> {
-        self.set_config(ConfigKey::CurrentDeckId, &did)
     }
 }

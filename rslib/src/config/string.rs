@@ -36,10 +36,7 @@ impl Collection {
         } else {
             Op::SkipUndo
         };
-        self.transact(op, |col| {
-            col.set_config_string_inner(key, val)?;
-            Ok(())
-        })
+        self.transact(op, |col| col.set_config_string_inner(key, val).map(|_| ()))
     }
 }
 

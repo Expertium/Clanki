@@ -75,10 +75,9 @@ impl crate::services::MediaService for Collection {
         let ntid = NotetypeId::from(ntid);
         let notetype = self.storage.get_notetype(ntid)?.or_not_found(ntid)?;
         let mut files: HashSet<String> = HashSet::new();
-        let mut inserter = |name: String| {
+        notetype.gather_media_names(&mut |name| {
             files.insert(name);
-        };
-        notetype.gather_media_names(&mut inserter);
+        });
 
         Ok(files.into_iter().collect::<Vec<_>>().into())
     }

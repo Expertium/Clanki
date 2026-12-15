@@ -21,13 +21,12 @@ impl DeckConfigKey {
 }
 
 impl Collection {
-    pub(crate) fn clear_aux_config_for_deck(&mut self, ntid: DeckId) -> Result<()> {
-        self.remove_config_prefix(&build_aux_deck_key(ntid, ""))
+    pub(crate) fn clear_aux_config_for_deck(&mut self, did: DeckId) -> Result<()> {
+        self.remove_config_prefix(&build_aux_deck_key(did, ""))
     }
 
     pub(crate) fn get_last_notetype_for_deck(&self, id: DeckId) -> Option<NotetypeId> {
-        let key = DeckConfigKey::LastNotetype.for_deck(id);
-        self.get_config_optional(key.as_str())
+        self.get_config_optional(DeckConfigKey::LastNotetype.for_deck(id).as_str())
     }
 
     pub(crate) fn set_last_notetype_for_deck(

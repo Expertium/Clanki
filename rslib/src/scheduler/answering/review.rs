@@ -22,9 +22,7 @@ impl CardStateUpdater {
         self.card.ease_factor = (next.ease_factor * 1000.0).round() as u16;
         self.card.lapses = next.lapses;
         self.card.remaining_steps = 0;
-        if let Some(position) = current.new_position() {
-            self.card.original_position = Some(position)
-        }
+        self.card.original_position = current.new_position().or(self.card.original_position);
         self.card.memory_state = self.memory_state_for_storage(next.memory_state)?;
 
         Ok(RevlogEntryPartial::new(

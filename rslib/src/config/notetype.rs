@@ -35,15 +35,7 @@ impl Collection {
             &format!("{key}_{ordinal}"),
         ))
     }
-}
 
-impl NotetypeConfigKey {
-    fn for_notetype(self, ntid: NotetypeId) -> String {
-        get_aux_notetype_config_key(ntid, <&'static str>::from(self))
-    }
-}
-
-impl Collection {
     #[allow(dead_code)]
     pub(crate) fn get_current_notetype_id(&self) -> Option<NotetypeId> {
         self.get_config_optional(ConfigKey::CurrentNotetypeId)
@@ -59,13 +51,18 @@ impl Collection {
     }
 
     pub(crate) fn get_last_deck_added_to_for_notetype(&self, id: NotetypeId) -> Option<DeckId> {
-        let key = NotetypeConfigKey::LastDeckAddedTo.for_notetype(id);
-        self.get_config_optional(key.as_str())
+        self.get_config_optional(NotetypeConfigKey::LastDeckAddedTo.for_notetype(id).as_str())
     }
 
     pub(crate) fn set_last_deck_for_notetype(&mut self, id: NotetypeId, did: DeckId) -> Result<()> {
         let key = NotetypeConfigKey::LastDeckAddedTo.for_notetype(id);
         self.set_config(key.as_str(), &did).map(|_| ())
+    }
+}
+
+impl NotetypeConfigKey {
+    fn for_notetype(self, ntid: NotetypeId) -> String {
+        get_aux_notetype_config_key(ntid, <&'static str>::from(self))
     }
 }
 
