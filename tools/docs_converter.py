@@ -32,6 +32,7 @@ VOID_HTML_TAG_NAME_RE = re.compile(r"^<\s*/?\s*([A-Za-z][A-Za-z0-9:-]*)")
 # Markdown code regions where literal text should be preserved.
 MARKDOWN_FENCED_CODE_RE = re.compile(r"(```[\s\S]*?```)")
 MARKDOWN_INLINE_CODE_RE = re.compile(r"(`[^`\n]*`)")
+ANCHOR_BRACE_RE = re.compile(r"[^{]\{#[A-Za-z0-9][A-Za-z0-9_:\-.]*\}")
 
 # Markdown link cleanup helpers.
 MARKDOWN_LINK_MD_RE = re.compile(
@@ -63,21 +64,15 @@ VOID_HTML_ELEMENTS = {
 }
 
 
-def admonish_callout_rule(
-    admonish_kind: str, callout: str, heading: str = ""
-) -> tuple[str, str, str]:
-    return (admonish_kind, callout, heading)
-
-
-ADMONISH_CALLOUT_REPLACEMENTS = [
-    admonish_callout_rule("summary", "Note", "Summary"),
-    admonish_callout_rule("warning", "Warning"),
-    admonish_callout_rule("note", "Note"),
-    admonish_callout_rule("info", "Info"),
-    admonish_callout_rule("danger", "Danger"),
-    admonish_callout_rule("caution", "Warning"),
-    admonish_callout_rule("example", "Info"),
-]
+ADMONISH_CALLOUT_REPLACEMENTS = {
+    "summary": ("Note", "Summary"),
+    "warning": ("Warning", ""),
+    "note": ("Note", ""),
+    "info": ("Info", ""),
+    "danger": ("Danger", ""),
+    "caution": ("Warning", ""),
+    "example": ("Info", ""),
+}
 
 
 def relative_link_rule(domain: str, prefix: str) -> tuple[str, re.Pattern[str], str]:
@@ -105,27 +100,20 @@ def format_page(
     title_match = TITLE_RE.search(content)
     content = TITLE_REPLACE_RE.sub("", content, 1)
 
-    def title_hash(title: str) -> str:
-        return re.sub(r"[^\w]", "", title.lower())
-
-    def sanitize_title(title: str) -> str:
-        return title.replace('"', '\\"').strip()
-
     if title_match:
         title = title_match.group(1)
-        sidebar_title = (
-            "" if title_hash(sidebar_title) == title_hash(title) else sidebar_title
-        )
-        title = sanitize_title(title)
-        sidebar_title = sanitize_title(sidebar_title)
-        content = (
-            "---\n"
-            f'title: "{title}"\n'
-            f"""{f'sidebarTitle: "{sidebar_title}"\n' if sidebar_title else ""}"""
-            f"""{f'description: "{sidebar_title}"\n' if sidebar_title else ""}"""
-            "---\n"
-            f"{content}"
-        )
+        if re.sub(r"[^\w]", "", sidebar_title.lower()) == re.sub(
+            r"[^\w]", "", title.lower()
+        ):
+            sidebar_title = ""
+        title = title.replace('"', '\\"').strip()
+        sidebar_title = sidebar_title.replace('"', '\\"').strip()
+        metadata = f'title: "{title}"\n'
+        if sidebar_title:
+            metadata += (
+                f'sidebarTitle: "{sidebar_title}"\ndescription: "{sidebar_title}"\n'
+            )
+        content = f"---\n{metadata}---\n{content}"
     else:
         print(f"WARN: could not find title in {content[:5]} or in SUMMARY.md")
 
@@ -151,14 +139,12 @@ def format_page(
         return f"[{link_title}]({link})"
 
     def replace_admonish(match: re.Match[str]) -> str:
-        kind = match.group("kind").lower()
-        body = match.group("body")
-        for admonish_kind, callout, heading in ADMONISH_CALLOUT_REPLACEMENTS:
-            if kind != admonish_kind:
-                continue
-            title = f"**{heading}**\n\n" if heading else ""
-            return f"<{callout}>\n{title}{body}\n</{callout}>"
-        return match.group(0)
+        rule = ADMONISH_CALLOUT_REPLACEMENTS.get(match.group("kind").lower())
+        if rule is None:
+            return match.group(0)
+        callout, heading = rule
+        title = f"**{heading}**\n\n" if heading else ""
+        return f"<{callout}>\n{title}{match.group('body')}\n</{callout}>"
 
     content = ADMONISH_BLOCK_RE.sub(replace_admonish, content)
     content = QUICKLINK_RE.sub(replace_quicklink, content)
@@ -231,16 +217,6 @@ def extract_summary_titles(summary_path: Path) -> dict[str, str]:
     return entries
 
 
-ORDERED_TABS = [
-    "Manual",
-    "AnkiMobile",
-    "FAQs",
-    "Add-ons",
-    "Developers",
-    "Translators",
-    "Releases",
-]
-
 FOLDER_TO_TAB_TITLE = {
     "manual": "Manual",
     "ankimobile": "AnkiMobile",
@@ -250,6 +226,20 @@ FOLDER_TO_TAB_TITLE = {
     "translators": "Translators",
     "releases": "Releases",
 }
+ORDERED_TABS = list(FOLDER_TO_TAB_TITLE.values())
+
+
+def escape_braces(text: str) -> str:
+    anchors: dict[str, str] = {}
+    for match in ANCHOR_BRACE_RE.finditer(text):
+        anchor = match.group(0)
+        placeholder = f"\x00ANCHOR_{len(anchors)}\x00"
+        anchors[placeholder] = anchor
+        text = text.replace(anchor, placeholder)
+    text = text.replace("{", "\\{").replace("}", "\\}")
+    for placeholder, anchor in anchors.items():
+        text = text.replace(placeholder, anchor)
+    return text
 
 
 def escape_text_preserve_html(raw: str) -> str:
@@ -259,35 +249,24 @@ def escape_text_preserve_html(raw: str) -> str:
     in_escaped_block = False
     in_other_indent = False
     for idx, line in enumerate(lines):
-
-        def exit_current_tabbed_area():
-            nonlocal in_tabbed_area
+        if line.startswith("```"):
+            in_escaped_block = not in_escaped_block
+        if line.startswith(("-", "*", "+")) or line.strip().startswith("$$"):
+            in_other_indent = True
             if in_tabbed_area:
                 lines.insert(idx - 1, "```\n")
                 in_tabbed_area = False
-
-        if line.startswith("```"):
-            in_escaped_block = not in_escaped_block
-        if (
-            line.startswith("-")
-            or line.startswith("*")
-            or line.startswith("+")
-            or line.strip().startswith("$$")
-        ):
-            in_other_indent = True
-            exit_current_tabbed_area()
-        elif line.strip() == "":
+        elif not line.strip():
             in_other_indent = False
-        if len(line.strip()) > 0 and not in_escaped_block and not in_other_indent:
-            tabbed = (
-                line.startswith("    ") or line.startswith("\t") or line.startswith(">")
-            )
+        if line.strip() and not in_escaped_block and not in_other_indent:
+            tabbed = line.startswith(("    ", "\t", ">"))
             if tabbed and not in_tabbed_area:
                 code_type = "python" if "import" in line else "text"
                 lines.insert(idx, f"```{code_type}\n")
                 in_tabbed_area = True
             elif not tabbed and in_tabbed_area:
-                exit_current_tabbed_area()
+                lines.insert(idx - 1, "```\n")
+                in_tabbed_area = False
 
     if in_tabbed_area:
         lines.append("```\n")
@@ -297,30 +276,24 @@ def escape_text_preserve_html(raw: str) -> str:
     # Split into HTML tags and non-tag text so they can be normalized separately.
     parts = MARKDOWN_FENCED_CODE_RE.split(raw)
     for idx, part in enumerate(parts):
+        if MARKDOWN_FENCED_CODE_RE.fullmatch(part):
+            continue
         html_parts = HTML_TAG_RE.split(part)
         for f_idx, html_part in enumerate(html_parts):
-            if MARKDOWN_FENCED_CODE_RE.fullmatch(part):
-                continue
-
             if HTML_TAG_RE.fullmatch(html_part):
                 # Normalize HTML attributes for MDX parser compatibility.
                 tag = HTML_UNQUOTED_ATTR_RE.sub(r'\g<name>="\g<value>"', html_part)
                 tag = tag.replace("../img/", "/media/")
                 tag_name_match = VOID_HTML_TAG_NAME_RE.match(tag)
-                if (
-                    tag_name_match
-                    and tag.startswith("</")
+                is_void = (
+                    tag_name_match is not None
                     and tag_name_match.group(1).lower() in VOID_HTML_ELEMENTS
-                ):
+                )
+                if is_void and tag.startswith("</"):
                     # Drop invalid closing tags for void elements like </br>.
                     html_parts[f_idx] = ""
                     continue
-                if (
-                    tag_name_match
-                    and not tag.startswith("</")
-                    and not tag.rstrip().endswith("/>")
-                    and tag_name_match.group(1).lower() in VOID_HTML_ELEMENTS
-                ):
+                if is_void and not tag.rstrip().endswith("/>"):
                     # Ensure void elements are self-closing, e.g. <br />.
                     tag = tag[:-1].rstrip() + " />"
                 html_parts[f_idx] = tag
@@ -330,30 +303,6 @@ def escape_text_preserve_html(raw: str) -> str:
             for i_idx, inline_part in enumerate(inline_parts):
                 if MARKDOWN_INLINE_CODE_RE.fullmatch(inline_part):
                     continue
-
-                # This code deals with the parts that aren't inline
-                # Preserve {#anchor} patterns while escaping other curly braces
-                def escape_braces(text: str) -> str:
-                    # Find all {#anchor} patterns and protect them
-                    anchor_pattern = r"[^{]\{#[A-Za-z0-9][A-Za-z0-9_:\-.]*\}"
-                    anchors: dict[str, str] = {}
-                    placeholder_prefix = "\x00ANCHOR_"
-
-                    # Replace anchors with placeholders
-                    for match in re.finditer(anchor_pattern, text):
-                        anchor = match.group(0)
-                        placeholder = f"{placeholder_prefix}{len(anchors)}\x00"
-                        anchors[placeholder] = anchor
-                        text = text.replace(anchor, placeholder)
-
-                    # Escape remaining braces
-                    text = text.replace("{", "\\{").replace("}", "\\}")
-
-                    # Restore anchors
-                    for placeholder, anchor in anchors.items():
-                        text = text.replace(placeholder, anchor)
-
-                    return text
 
                 inline_part = escape_braces(inline_part)
                 inline_part = inline_part.replace("<!--", "{/*").replace("-->", "*/}")
@@ -439,7 +388,7 @@ def main():
         f"{tab_name} tab",
     )
     main_group = default_tab["groups"][0]
-    default_language_pages = group_pages(main_group)
+    default_language_pages = set(group_pages(main_group))
     summary_titles = extract_summary_titles(src_docs_dir / "SUMMARY.md")
 
     source_contents = sorted(
@@ -452,17 +401,13 @@ def main():
     for path in source_contents:
         relative_src = path.relative_to(src_docs_dir)
         root_dest = Path(tab_folder) / relative_src.with_suffix("")
-        dest = language_code_path / root_dest if language_code_path else root_dest
+        dest = language_code_path / root_dest
         paths.append(Page(src=path, root_dest=root_dest, dest=dest))
 
     to_move = [
         page for page in paths if page.root_dest.as_posix() in default_language_pages
     ]
-    unmoved = [
-        page
-        for page in paths
-        if page.root_dest.as_posix() not in default_language_pages
-    ]
+    unmoved = [page for page in paths if page not in to_move]
 
     if unmoved:
         print(f"unimported pages: {unmoved}")
@@ -482,24 +427,16 @@ def main():
 
     new_tab = deepcopy(default_tab)
     new_group = new_tab["groups"][0]
+    imported_root_dests = {page.root_dest for page in to_move}
 
     def update_page_paths(group: dict | str):
         if isinstance(group, str):
             path = Path(group)
-            if (
-                any(path == page.root_dest for page in to_move)
-                or "hooks-reference" in group
-            ):
-                return (
-                    (language_code_path / path).as_posix()
-                    if language_code_path
-                    else path.as_posix()
-                )
-            else:
-                return None
+            if path in imported_root_dests or "hooks-reference" in group:
+                return (language_code_path / path).as_posix()
+            return None
 
-        pages = group["pages"]
-        group["pages"] = [update_page_paths(p) for p in pages]
+        group["pages"] = [update_page_paths(p) for p in group["pages"]]
         group["pages"] = [p for p in group["pages"] if p is not None]
         return group
 
