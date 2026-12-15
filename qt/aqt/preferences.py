@@ -89,6 +89,7 @@ class Preferences(QDialog):
 
         self._setup_webview()
         self.silentlyClose = True
+        self._four_button_notice_pending = False
         self.setup_collection()
         self.setup_profile()
         self.setup_global()
@@ -108,15 +109,15 @@ class Preferences(QDialog):
         Create a group box in Preferences with widgets that let the user edit answer keys.
         """
         ease_labels = (
-            (1, tr.studying_again()),
-            (2, tr.studying_hard()),
-            (3, tr.studying_good()),
-            (4, tr.studying_easy()),
+            tr.studying_again(),
+            tr.studying_hard(),
+            tr.studying_good(),
+            tr.studying_easy(),
         )
         group = self.form.preferences_answer_keys
         group.setLayout(layout := QFormLayout())
         tab_widget: QWidget = self.form.url_schemes
-        for ease, label in ease_labels:
+        for ease, label in enumerate(ease_labels, start=1):
             layout.addRow(
                 label,
                 line_edit := QLineEdit(self.mw.pm.get_answer_key(ease) or ""),
@@ -200,8 +201,8 @@ class Preferences(QDialog):
         form.monthly_backups.setValue(self.prefs.backups.monthly)
         form.minutes_between_backups.setValue(self.prefs.backups.minimum_interval_mins)
 
-        add_ellipsis_to_action_label(self.form.url_schemes)
-        qconnect(self.form.url_schemes.clicked, show_url_schemes_dialog)
+        add_ellipsis_to_action_label(form.url_schemes)
+        qconnect(form.url_schemes.clicked, show_url_schemes_dialog)
 
         # the Review Heatmap tab, after Review (spec ui.review-heatmap)
         from aqt.review_heatmap_prefs import ReviewHeatmapPreferences
@@ -209,8 +210,8 @@ class Preferences(QDialog):
         self.heatmap_tab = ReviewHeatmapPreferences(
             self.mw, reviewing.review_heatmap_enabled
         )
-        self.form.tabWidget.insertTab(
-            self.form.tabWidget.indexOf(self.form.tab_3) + 1,
+        form.tabWidget.insertTab(
+            form.tabWidget.indexOf(form.tab_3) + 1,
             self.heatmap_tab,
             tr.preferences_heatmap_tab(),
         )
@@ -220,14 +221,15 @@ class Preferences(QDialog):
 
     def update_collection(self, on_done: Callable[[], None]) -> None:
         form = self.form
+        prefs = self.prefs
 
-        scheduling = self.prefs.scheduling
+        scheduling = prefs.scheduling
         scheduling.learn_ahead_secs = form.lrnCutoff.value() * 60
         scheduling.rollover = form.dayOffset.value()
         scheduling.apply_all_parent_limits = form.applyAllParentLimits.isChecked()
         scheduling.fsrs_reschedule = form.fsrsReschedule.isChecked()
 
-        reviewing = self.prefs.reviewing
+        reviewing = prefs.reviewing
         reviewing.show_remaining_due_counts = form.showProgress.isChecked()
         reviewing.show_intervals_on_buttons = form.showEstimates.isChecked()
         reviewing.show_colored_buttons = form.showColoredButtons.isChecked()
@@ -239,32 +241,31 @@ class Preferences(QDialog):
             self.old_prefs.reviewing.two_button_mode and not reviewing.two_button_mode
         )
         reviewing.time_limit_secs = form.timeLimit.value() * 60
-        reviewing.hide_audio_play_buttons = not self.form.showPlayButtons.isChecked()
-        reviewing.interrupt_audio_when_answering = self.form.interrupt_audio.isChecked()
+        reviewing.hide_audio_play_buttons = not form.showPlayButtons.isChecked()
+        reviewing.interrupt_audio_when_answering = form.interrupt_audio.isChecked()
         reviewing.show_fuzz_delta_on_buttons = form.showFuzzDelta.isChecked()
         reviewing.review_heatmap_enabled = self.heatmap_tab.is_enabled()
         heatmap_settings_changed = self.heatmap_tab.save()
 
-        editing = self.prefs.editing
+        editing = prefs.editing
         editing.adding_defaults_to_current_deck = not form.useCurrent.currentIndex()
-        editing.paste_images_as_png = self.form.pastePNG.isChecked()
-        editing.paste_strips_formatting = self.form.paste_strips_formatting.isChecked()
-        editing.render_latex = self.form.render_latex.isChecked()
-        editing.default_search_text = self.form.default_search_text.text()
-        editing.ignore_accents_in_search = (
-            self.form.ignore_accents_in_search.isChecked()
-        )
+        editing.paste_images_as_png = form.pastePNG.isChecked()
+        editing.paste_strips_formatting = form.paste_strips_formatting.isChecked()
+        editing.render_latex = form.render_latex.isChecked()
+        editing.default_search_text = form.default_search_text.text()
+        editing.ignore_accents_in_search = form.ignore_accents_in_search.isChecked()
 
-        self.prefs.backups.daily = form.daily_backups.value()
-        self.prefs.backups.weekly = form.weekly_backups.value()
-        self.prefs.backups.monthly = form.monthly_backups.value()
-        self.prefs.backups.minimum_interval_mins = form.minutes_between_backups.value()
+        backups = prefs.backups
+        backups.daily = form.daily_backups.value()
+        backups.weekly = form.weekly_backups.value()
+        backups.monthly = form.monthly_backups.value()
+        backups.minimum_interval_mins = form.minutes_between_backups.value()
 
         def after_prefs_update(changes: OpChanges | None = None) -> None:
             self.mw.apply_collection_options()
             on_done()
 
-        if self.prefs == self.old_prefs:
+        if prefs == self.old_prefs:
             if heatmap_settings_changed:
                 from aqt import review_heatmap
 
@@ -273,14 +274,14 @@ class Preferences(QDialog):
                     heatmap.redraw_current_screen()
             after_prefs_update()
         else:
-            set_preferences(parent=self, preferences=self.prefs).success(
+            set_preferences(parent=self, preferences=prefs).success(
                 after_prefs_update
             ).run_in_background()
 
     def _show_four_button_notice_if_pending(self) -> None:
         """Explain the four answer buttons once, when they were just turned
         on (spec review.four-button-notice)."""
-        if not getattr(self, "_four_button_notice_pending", False):
+        if not self._four_button_notice_pending:
             return
         self._four_button_notice_pending = False
         four_button_notice.show(self.mw)
@@ -299,53 +300,53 @@ class Preferences(QDialog):
     ######################################################################
 
     def setup_network(self) -> None:
-        self.form.media_log.setText(tr.sync_media_log_button())
-        qconnect(self.form.media_log.clicked, self.on_media_log)
-        self.form.syncOnProgramOpen.setChecked(self.mw.pm.auto_syncing_enabled())
-        self.form.syncMedia.setChecked(self.mw.pm.media_syncing_enabled())
-        self.form.autoSyncMedia.setChecked(
-            self.mw.pm.periodic_sync_media_minutes() != 0
-        )
-        self.form.custom_sync_url.setText(self.mw.pm.custom_sync_url())
-        self.form.network_timeout.setValue(self.mw.pm.network_timeout())
+        form = self.form
+        pm = self.mw.pm
 
-        self.form.check_for_updates.setChecked(self.mw.pm.check_for_updates())
-        self.form.check_for_updates.setEnabled(not aqt.is_portable())
-        qconnect(self.form.check_for_updates.stateChanged, self.mw.pm.set_update_check)
+        form.media_log.setText(tr.sync_media_log_button())
+        qconnect(form.media_log.clicked, self.on_media_log)
+        form.syncOnProgramOpen.setChecked(pm.auto_syncing_enabled())
+        form.syncMedia.setChecked(pm.media_syncing_enabled())
+        form.autoSyncMedia.setChecked(pm.periodic_sync_media_minutes() != 0)
+        form.custom_sync_url.setText(pm.custom_sync_url())
+        form.network_timeout.setValue(pm.network_timeout())
 
-        self.form.check_for_addon_updates.setChecked(
-            self.mw.pm.check_for_addon_updates()
-        )
+        form.check_for_updates.setChecked(pm.check_for_updates())
+        form.check_for_updates.setEnabled(not aqt.is_portable())
+        qconnect(form.check_for_updates.stateChanged, pm.set_update_check)
+
+        form.check_for_addon_updates.setChecked(pm.check_for_addon_updates())
         qconnect(
-            self.form.check_for_addon_updates.stateChanged,
-            self.mw.pm.set_check_for_addon_updates,
+            form.check_for_addon_updates.stateChanged, pm.set_check_for_addon_updates
         )
 
         self.update_login_status()
-        qconnect(self.form.syncLogout.clicked, self.sync_logout)
-        qconnect(self.form.syncLogin.clicked, self.sync_login)
-        qconnect(self.form.syncAnkiHubLogout.clicked, self.ankihub_sync_logout)
-        qconnect(self.form.syncAnkiHubLogin.clicked, self.ankihub_sync_login)
+        qconnect(form.syncLogout.clicked, self.sync_logout)
+        qconnect(form.syncLogin.clicked, self.sync_login)
+        qconnect(form.syncAnkiHubLogout.clicked, self.ankihub_sync_logout)
+        qconnect(form.syncAnkiHubLogin.clicked, self.ankihub_sync_login)
 
     def update_login_status(self) -> None:
         assert self.prof is not None
-        if not self.prof.get("syncKey"):
-            self.form.syncUser.setText(tr.preferences_ankiweb_intro())
-            self.form.syncLogin.setVisible(True)
-            self.form.syncLogout.setVisible(False)
-        else:
-            self.form.syncUser.setText(self.prof.get("syncUser", ""))
-            self.form.syncLogin.setVisible(False)
-            self.form.syncLogout.setVisible(True)
+        form = self.form
 
-        if not self.mw.pm.ankihub_token():
-            self.form.syncAnkiHubUser.setText(tr.preferences_ankihub_intro())
-            self.form.syncAnkiHubLogin.setVisible(True)
-            self.form.syncAnkiHubLogout.setVisible(False)
-        else:
-            self.form.syncAnkiHubUser.setText(self.mw.pm.ankihub_username())
-            self.form.syncAnkiHubLogin.setVisible(False)
-            self.form.syncAnkiHubLogout.setVisible(True)
+        logged_in = bool(self.prof.get("syncKey"))
+        form.syncUser.setText(
+            self.prof.get("syncUser", "")
+            if logged_in
+            else tr.preferences_ankiweb_intro()
+        )
+        form.syncLogin.setVisible(not logged_in)
+        form.syncLogout.setVisible(logged_in)
+
+        logged_in = bool(self.mw.pm.ankihub_token())
+        form.syncAnkiHubUser.setText(
+            self.mw.pm.ankihub_username()
+            if logged_in
+            else tr.preferences_ankihub_intro()
+        )
+        form.syncAnkiHubLogin.setVisible(not logged_in)
+        form.syncAnkiHubLogout.setVisible(logged_in)
 
     def on_media_log(self) -> None:
         self.mw.media_syncer.show_sync_log()
@@ -390,84 +391,69 @@ class Preferences(QDialog):
 
     def update_network(self) -> None:
         assert self.prof is not None
-        self.prof["autoSync"] = self.form.syncOnProgramOpen.isChecked()
-        self.prof["syncMedia"] = self.form.syncMedia.isChecked()
-        self.mw.pm.set_periodic_sync_media_minutes(
-            self.form.autoSyncMedia.isChecked() and 15 or 0
-        )
-        if self.form.fullSync.isChecked():
+        form = self.form
+        pm = self.mw.pm
+        self.prof["autoSync"] = form.syncOnProgramOpen.isChecked()
+        self.prof["syncMedia"] = form.syncMedia.isChecked()
+        pm.set_periodic_sync_media_minutes(15 if form.autoSyncMedia.isChecked() else 0)
+        if form.fullSync.isChecked():
             self.mw.col.mod_schema(check=False)
-        self.mw.pm.set_custom_sync_url(self.form.custom_sync_url.text())
-        self.mw.pm.set_network_timeout(self.form.network_timeout.value())
+        pm.set_custom_sync_url(form.custom_sync_url.text())
+        pm.set_network_timeout(form.network_timeout.value())
 
     # Global preferences
     ######################################################################
 
     def setup_global(self) -> None:
         "Setup options global to all profiles."
-        self.form.reduce_motion.setChecked(self.mw.pm.reduce_motion())
-        qconnect(self.form.reduce_motion.stateChanged, self.mw.pm.set_reduce_motion)
+        form = self.form
+        pm = self.mw.pm
 
-        self.form.minimalist_mode.setChecked(self.mw.pm.minimalist_mode())
-        qconnect(self.form.minimalist_mode.stateChanged, self.mw.pm.set_minimalist_mode)
+        form.reduce_motion.setChecked(pm.reduce_motion())
+        qconnect(form.reduce_motion.stateChanged, pm.set_reduce_motion)
 
-        self.form.spacebar_rates_card.setChecked(self.mw.pm.spacebar_rates_card())
-        qconnect(
-            self.form.spacebar_rates_card.stateChanged,
-            self.mw.pm.set_spacebar_rates_card,
-        )
+        form.minimalist_mode.setChecked(pm.minimalist_mode())
+        qconnect(form.minimalist_mode.stateChanged, pm.set_minimalist_mode)
+
+        form.spacebar_rates_card.setChecked(pm.spacebar_rates_card())
+        qconnect(form.spacebar_rates_card.stateChanged, pm.set_spacebar_rates_card)
 
         hide_choices = [tr.preferences_full_screen_only(), tr.preferences_always()]
 
-        self.form.hide_top_bar.setChecked(self.mw.pm.hide_top_bar())
-        qconnect(self.form.hide_top_bar.stateChanged, self.mw.pm.set_hide_top_bar)
-        qconnect(
-            self.form.hide_top_bar.stateChanged,
-            self.form.topBarComboBox.setVisible,
-        )
-        self.form.topBarComboBox.addItems(hide_choices)
-        self.form.topBarComboBox.setCurrentIndex(self.mw.pm.top_bar_hide_mode())
-        self.form.topBarComboBox.setVisible(self.form.hide_top_bar.isChecked())
+        form.hide_top_bar.setChecked(pm.hide_top_bar())
+        qconnect(form.hide_top_bar.stateChanged, pm.set_hide_top_bar)
+        qconnect(form.hide_top_bar.stateChanged, form.topBarComboBox.setVisible)
+        form.topBarComboBox.addItems(hide_choices)
+        form.topBarComboBox.setCurrentIndex(pm.top_bar_hide_mode())
+        form.topBarComboBox.setVisible(form.hide_top_bar.isChecked())
+        qconnect(form.topBarComboBox.currentIndexChanged, pm.set_top_bar_hide_mode)
 
+        form.hide_bottom_bar.setChecked(pm.hide_bottom_bar())
+        qconnect(form.hide_bottom_bar.stateChanged, pm.set_hide_bottom_bar)
+        qconnect(form.hide_bottom_bar.stateChanged, form.bottomBarComboBox.setVisible)
+        form.bottomBarComboBox.addItems(hide_choices)
+        form.bottomBarComboBox.setCurrentIndex(pm.bottom_bar_hide_mode())
+        form.bottomBarComboBox.setVisible(form.hide_bottom_bar.isChecked())
         qconnect(
-            self.form.topBarComboBox.currentIndexChanged,
-            self.mw.pm.set_top_bar_hide_mode,
-        )
-
-        self.form.hide_bottom_bar.setChecked(self.mw.pm.hide_bottom_bar())
-        qconnect(self.form.hide_bottom_bar.stateChanged, self.mw.pm.set_hide_bottom_bar)
-        qconnect(
-            self.form.hide_bottom_bar.stateChanged,
-            self.form.bottomBarComboBox.setVisible,
-        )
-        self.form.bottomBarComboBox.addItems(hide_choices)
-        self.form.bottomBarComboBox.setCurrentIndex(self.mw.pm.bottom_bar_hide_mode())
-        self.form.bottomBarComboBox.setVisible(self.form.hide_bottom_bar.isChecked())
-
-        qconnect(
-            self.form.bottomBarComboBox.currentIndexChanged,
-            self.mw.pm.set_bottom_bar_hide_mode,
+            form.bottomBarComboBox.currentIndexChanged, pm.set_bottom_bar_hide_mode
         )
 
-        self.form.uiScale.setValue(int(self.mw.pm.uiScale() * 100))
+        form.uiScale.setValue(int(pm.uiScale() * 100))
         themes = [
             tr.preferences_theme_follow_system(),
             tr.preferences_theme_light(),
             tr.preferences_theme_dark(),
         ]
-        self.form.theme.addItems(themes)
-        self.form.theme.setCurrentIndex(self.mw.pm.theme().value)
-        qconnect(self.form.theme.currentIndexChanged, self.on_theme_changed)
+        form.theme.addItems(themes)
+        form.theme.setCurrentIndex(pm.theme().value)
+        qconnect(form.theme.currentIndexChanged, self.on_theme_changed)
 
-        self.form.styleComboBox.addItems(["Anki"] + (["Native"] if not is_win else []))
-        self.form.styleComboBox.setCurrentIndex(self.mw.pm.get_widget_style())
-        qconnect(
-            self.form.styleComboBox.currentIndexChanged,
-            self.mw.pm.set_widget_style,
-        )
-        self.form.styleLabel.setVisible(not is_win)
-        self.form.styleComboBox.setVisible(not is_win)
-        qconnect(self.form.resetWindowSizes.clicked, self.on_reset_window_sizes)
+        form.styleComboBox.addItems(["Anki"] + (["Native"] if not is_win else []))
+        form.styleComboBox.setCurrentIndex(pm.get_widget_style())
+        qconnect(form.styleComboBox.currentIndexChanged, pm.set_widget_style)
+        form.styleLabel.setVisible(not is_win)
+        form.styleComboBox.setVisible(not is_win)
+        qconnect(form.resetWindowSizes.clicked, self.on_reset_window_sizes)
 
         self.setup_language()
         self.setup_video_driver()
@@ -572,10 +558,7 @@ class Preferences(QDialog):
     def current_lang_index(self) -> int:
         codes = [x[1] for x in anki.lang.langs]
         lang = anki.lang.current_lang
-        if lang in anki.lang.compatMap:
-            lang = anki.lang.compatMap[lang]
-        else:
-            lang = lang.replace("-", "_")
+        lang = anki.lang.compatMap.get(lang, lang.replace("-", "_"))
         try:
             return codes.index(lang)
         except Exception:
@@ -608,16 +591,14 @@ def video_driver_name_for_platform(driver: VideoDriver) -> str:
     if qtmajor < 6:
         if driver == VideoDriver.ANGLE:
             return tr.preferences_video_driver_angle()
-        elif driver == VideoDriver.Software:
+        if driver == VideoDriver.Software:
             if is_mac:
                 return tr.preferences_video_driver_software_mac()
-            else:
-                return tr.preferences_video_driver_software_other()
-        elif driver == VideoDriver.OpenGL:
+            return tr.preferences_video_driver_software_other()
+        if driver == VideoDriver.OpenGL:
             if is_mac:
                 return tr.preferences_video_driver_opengl_mac()
-            else:
-                return tr.preferences_video_driver_opengl_other()
+            return tr.preferences_video_driver_opengl_other()
 
     label = driver.name
     if driver == VideoDriver.default_for_platform():

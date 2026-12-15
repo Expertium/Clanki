@@ -16,7 +16,6 @@ import wave
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from concurrent.futures import Future
-from operator import itemgetter
 from pathlib import Path
 from typing import Any, cast
 
@@ -106,10 +105,7 @@ class SoundOrVideoPlayer(Player):
     default_rank = 0
 
     def rank_for_tag(self, tag: AVTag) -> int | None:
-        if isinstance(tag, SoundOrVideoTag):
-            return self.default_rank
-        else:
-            return None
+        return self.default_rank if isinstance(tag, SoundOrVideoTag) else None
 
 
 class SoundPlayer(Player):
@@ -118,8 +114,7 @@ class SoundPlayer(Player):
     def rank_for_tag(self, tag: AVTag) -> int | None:
         if isinstance(tag, SoundOrVideoTag) and is_audio_file(tag.filename):
             return self.default_rank
-        else:
-            return None
+        return None
 
 
 class VideoPlayer(Player):
@@ -128,8 +123,7 @@ class VideoPlayer(Player):
     def rank_for_tag(self, tag: AVTag) -> int | None:
         if isinstance(tag, SoundOrVideoTag) and not is_audio_file(tag.filename):
             return self.default_rank
-        else:
-            return None
+        return None
 
 
 # Main playing interface
@@ -162,7 +156,7 @@ class AVPlayer:
         self._play_next_if_idle()
 
     def queue_is_empty(self) -> bool:
-        return not bool(self._enqueued)
+        return not self._enqueued
 
     def stop_and_clear_queue(self) -> None:
         self._enqueued = []
@@ -251,18 +245,13 @@ class AVPlayer:
             tooltip(f"no players found for {tag}")
 
     def _best_player_for_tag(self, tag: AVTag) -> Player | None:
-        ranked = []
+        best_rank = None
+        best_player = None
         for p in self.players:
             rank = p.rank_for_tag(tag)
-            if rank is not None:
-                ranked.append((rank, p))
-
-        ranked.sort(key=itemgetter(0))
-
-        if ranked:
-            return ranked[-1][1]
-        else:
-            return None
+            if rank is not None and (best_rank is None or rank >= best_rank):
+                best_rank, best_player = rank, p
+        return best_player
 
 
 av_player = AVPlayer()
@@ -277,8 +266,8 @@ def _packagedCmd(cmd: list[str]) -> tuple[Any, dict[str, str]]:
     cmd = cmd[:]
     env = os.environ.copy()
     # keep LD_LIBRARY_PATH when in snap environment
-    if "LD_LIBRARY_PATH" in env and "SNAP" not in env:
-        del env["LD_LIBRARY_PATH"]
+    if "SNAP" not in env:
+        env.pop("LD_LIBRARY_PATH", None)
 
     # Try to find binary in anki-audio package for Windows/Mac
     if is_win or is_mac:
@@ -319,7 +308,7 @@ si = startup_info()
 
 # osx throws interrupted system call errors frequently
 def retryWait(proc: subprocess.Popen) -> int:
-    while 1:
+    while True:
         try:
             return proc.wait()
         except OSError:
@@ -381,29 +370,23 @@ class SimpleProcessPlayer(Player):
                     print("player did not terminate, killing it")
                     self._process.kill()
                     self._process.wait()
-                try:
-                    if self._process.stdin:
-                        self._process.stdin.close()
-                except Exception as e:
-                    print("unable to close stdin:", e)
-                self._process = None
-                return
+                break
 
             # wait for completion
             try:
                 self._process.wait(0.1)
                 if self._process.returncode != 0:
                     print(f"player got return code: {self._process.returncode}")
-                try:
-                    if self._process.stdin:
-                        self._process.stdin.close()
-                except Exception as e:
-                    print("unable to close stdin:", e)
-                self._process = None
-                return
+                break
             except subprocess.TimeoutExpired:
                 # process still running, repeat loop
                 pass
+        try:
+            if self._process.stdin:
+                self._process.stdin.close()
+        except Exception as e:
+            print("unable to close stdin:", e)
+        self._process = None
 
     def _on_done(self, ret: Future, cb: OnDoneCallback) -> None:
         try:
@@ -478,11 +461,8 @@ class MpvManager(MPV, SoundOrVideoPlayer):
             self.mpv_version = None
 
         try:
-            self.command("keybind", "q", "stop")
-            self.command("keybind", "Q", "stop")
-            self.command("keybind", "CLOSE_WIN", "stop")
-            self.command("keybind", "ctrl+w", "stop")
-            self.command("keybind", "ctrl+c", "stop")
+            for key in ("q", "Q", "CLOSE_WIN", "ctrl+w", "ctrl+c"):
+                self.command("keybind", key, "stop")
         except MPVCommandError:
             print("mpv too old for key rebinding")
 
@@ -1063,11 +1043,11 @@ def setup_audio(taskman: TaskManager, base_folder: str, media_folder: str) -> No
 
         av_player.players.append(WindowsTTSPlayer(taskman))
 
-        if (
-            # If Windows 10, ensure it's October 2018 update or later
-            platform.release() == "10"
-            and int(platform.version().split(".")[-1]) >= 17763
-        ) or platform.release() == "11":
+        release = platform.release()
+        # If Windows 10, ensure it's October 2018 update or later
+        if release == "11" or (
+            release == "10" and int(platform.version().split(".")[-1]) >= 17763
+        ):
             from aqt.tts import WindowsRTTTSFilePlayer
 
             av_player.players.append(WindowsRTTTSFilePlayer(taskman))

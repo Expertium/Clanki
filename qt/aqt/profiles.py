@@ -60,29 +60,28 @@ class VideoDriver(Enum):
         return self
 
     def next(self) -> VideoDriver:
-        all = VideoDriver.all_for_platform()
+        drivers = VideoDriver.all_for_platform()
         try:
-            idx = (all.index(self) + 1) % len(all)
+            return drivers[(drivers.index(self) + 1) % len(drivers)]
         except ValueError:
-            idx = 0
-        return all[idx]
+            return drivers[0]
 
     @staticmethod
     def all_for_platform() -> list[VideoDriver]:
-        all = []
+        drivers = []
         if qtmajor > 5:
             if is_win:
-                all.append(VideoDriver.Direct3D)
+                drivers.append(VideoDriver.Direct3D)
             if is_mac:
-                all.append(VideoDriver.Metal)
-        all.append(VideoDriver.OpenGL)
+                drivers.append(VideoDriver.Metal)
+        drivers.append(VideoDriver.OpenGL)
         if qtmajor > 5 and not is_mac:
-            all.append(VideoDriver.Vulkan)
+            drivers.append(VideoDriver.Vulkan)
         if is_win and qtmajor < 6:
-            all.append(VideoDriver.ANGLE)
-        all.append(VideoDriver.Software)
+            drivers.append(VideoDriver.ANGLE)
+        drivers.append(VideoDriver.Software)
 
-        return all
+        return drivers
 
 
 metaConf = dict(
@@ -162,15 +161,12 @@ class ProfileManager:
     ######################################################################
 
     def profiles(self) -> list[str]:
-        def names() -> list[str]:
-            return self.db.list("select name from profiles where name != '_global'")
-
-        n = names()
-        if not n:
+        sql = "select name from profiles where name != '_global'"
+        names = self.db.list(sql)
+        if not names:
             self._ensureProfile()
-            n = names()
-
-        return n
+            names = self.db.list(sql)
+        return names
 
     def _unpickle(self, data: bytes) -> Any:
         class Unpickler(pickle.Unpickler):
@@ -187,14 +183,12 @@ class ProfileManager:
                             if module.startswith("PyQt4"):
                                 # can't trust str objects from python 2
                                 return QByteArray()
-                            else:
-                                # return the bytes directly
-                                return args[0]
+                            # return the bytes directly
+                            return args[0]
                         elif name == "_unpickle_enum":
                             # old style enums can't be unpickled
                             return None
-                        else:
-                            return sip._unpickle_type(module, klass, args)  # type: ignore
+                        return sip._unpickle_type(module, klass, args)  # type: ignore
 
                     return unpickle_type
                 else:
@@ -245,25 +239,22 @@ class ProfileManager:
             self.db = None
 
     def create(self, name: str) -> None:
-        prof = profileConf.copy()
         if self.db.scalar("select 1 from profiles where name = ? collate nocase", name):
             return
         self.db.execute(
             "insert or ignore into profiles values (?, ?)",
             name,
-            self._pickle(prof),
+            self._pickle(profileConf.copy()),
         )
         self.db.commit()
 
     def remove(self, name: str) -> None:
-        path = self.profileFolder(create=False)
-        send_to_trash(Path(path))
+        send_to_trash(Path(self.profileFolder(create=False)))
         self.db.execute("delete from profiles where name = ? collate nocase", name)
         self.db.commit()
 
     def trashCollection(self) -> None:
-        path = self.collectionPath()
-        send_to_trash(Path(path))
+        send_to_trash(Path(self.collectionPath()))
 
     def rename(self, name: str) -> None:
         oldName = self.name
@@ -271,10 +262,10 @@ class ProfileManager:
         self.name = name
         newFolder = self.profileFolder(create=False)
         if os.path.exists(newFolder):
-            if (oldFolder != newFolder) and (oldFolder.lower() == newFolder.lower()):
+            if oldFolder != newFolder and oldFolder.lower() == newFolder.lower():
                 # OS is telling us the folder exists because it does not take
                 # case into account; use a temporary folder location
-                midFolder = "".join([oldFolder, "-temp"])
+                midFolder = f"{oldFolder}-temp"
                 if not os.path.exists(midFolder):
                     os.rename(oldFolder, midFolder)
                     oldFolder = midFolder
@@ -296,9 +287,9 @@ class ProfileManager:
             os.rename(oldFolder, newFolder)
         except Exception as e:
             self.db.rollback()
-            if "WinError 5" in str(e):
-                showWarning(tr.profiles_anki_could_not_rename_your_profile())
-            elif isinstance(e, OSError) and e.errno == errno.ENAMETOOLONG:
+            if "WinError 5" in str(e) or (
+                isinstance(e, OSError) and e.errno == errno.ENAMETOOLONG
+            ):
                 showWarning(tr.profiles_anki_could_not_rename_your_profile())
             else:
                 raise
@@ -388,7 +379,6 @@ class ProfileManager:
 
     def _loadMeta(self, retrying: bool = False) -> LoadMetaResult:
         result = LoadMetaResult()
-        result.firstTime = False
         result.loadError = retrying
 
         opath = os.path.join(self.base, "prefs.db")
@@ -413,12 +403,11 @@ class ProfileManager:
         # open DB file and read data
         try:
             self.db = DB(path)
-            if not self.db.scalar("pragma integrity_check") == "ok":
+            if self.db.scalar("pragma integrity_check") != "ok":
                 raise Exception("corrupt db")
             self.db.execute(
-                """
-create table if not exists profiles
-(name text primary key collate nocase, data blob not null);"""
+                "create table if not exists profiles "
+                "(name text primary key collate nocase, data blob not null)"
             )
             data = self.db.scalar(
                 "select cast(data as blob) from profiles where name = '_global'"
@@ -488,9 +477,7 @@ create table if not exists profiles
 
     def _onLangSelected(self) -> None:
         f = self.langForm
-        obj = anki.lang.langs[f.lang.currentRow()]
-        code = obj[1]
-        name = obj[0]
+        name, code = anki.lang.langs[f.lang.currentRow()]
         r = QMessageBox.question(
             None,
             APP_NAME,
@@ -513,11 +500,7 @@ create table if not exists profiles
     ######################################################################
 
     def _gldriver_path(self) -> str:
-        if qtmajor < 6:
-            fname = "gldriver"
-        else:
-            fname = "gldriver6"
-        return os.path.join(self.base, fname)
+        return os.path.join(self.base, "gldriver" if qtmajor < 6 else "gldriver6")
 
     def video_driver(self) -> VideoDriver:
         path = self._gldriver_path()
@@ -539,8 +522,7 @@ create table if not exists profiles
     ######################################################################
 
     def uiScale(self) -> float:
-        scale = self.meta.get("uiScale", 1.0)
-        return max(scale, 1)
+        return max(self.meta.get("uiScale", 1.0), 1)
 
     def setUiScale(self, scale: float) -> None:
         self.meta["uiScale"] = scale
