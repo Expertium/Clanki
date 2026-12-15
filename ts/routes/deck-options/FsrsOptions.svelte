@@ -561,8 +561,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         return true;
     }
 
-    async function checkParams(): Promise<void> {
-        if (checkingParams) {
+    async function runEvaluation(
+        isChecking: () => boolean,
+        setChecking: (busy: boolean) => void,
+        evaluate: (
+            search: string,
+            params: number[],
+        ) => Promise<{ logLoss: number; rmseBins: number }>,
+    ): Promise<void> {
+        if (isChecking()) {
             await setWantsAbort({});
             return;
         }
@@ -571,21 +578,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             return;
         }
         const params = $config.fsrsParams7;
-        checkingParams = true;
+        setChecking(true);
         computeParamsProgress = undefined;
         try {
             requireValidFsrsParams("current", params);
             await runWithBackendProgress(
                 async () => {
-                    const search = evaluateSearchFilter();
-                    const resp = await evaluateParamsLegacy(
-                        {
-                            search,
-                            ignoreRevlogsBeforeMs: getIgnoreRevlogsBeforeMs(),
-                            params,
-                        },
-                        { alertOnError: false },
-                    );
+                    const resp = await evaluate(evaluateSearchFilter(), params);
                     if (computeParamsProgress) {
                         computeParamsProgress.current = computeParamsProgress.total;
                     }
@@ -610,68 +609,45 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 alert(optimizationFailureFeedback(err, params));
             }
         } finally {
-            checkingParams = false;
+            setChecking(false);
         }
     }
 
+    async function checkParams(): Promise<void> {
+        await runEvaluation(
+            () => checkingParams,
+            (busy) => (checkingParams = busy),
+            (search, params) =>
+                evaluateParamsLegacy(
+                    {
+                        search,
+                        ignoreRevlogsBeforeMs: getIgnoreRevlogsBeforeMs(),
+                        params,
+                    },
+                    { alertOnError: false },
+                ),
+        );
+    }
+
     async function checkHealth(): Promise<void> {
-        if (checkingHealth) {
-            await setWantsAbort({});
-            return;
-        }
-        if (state.presetAssignmentsChanged()) {
-            alert(tr.deckConfigPleaseSaveYourChangesFirst());
-            return;
-        }
-        const params = $config.fsrsParams7;
-        checkingHealth = true;
-        computeParamsProgress = undefined;
-        try {
-            requireValidFsrsParams("current", params);
-            await runWithBackendProgress(
-                async () => {
-                    const search = evaluateSearchFilter();
-                    const searchForTraining = optimizeSearchFilter();
-                    const resp = await evaluateParams(
-                        {
-                            search,
-                            searchForTraining,
-                            ignoreRevlogsBeforeMs: getIgnoreRevlogsBeforeMs(),
-                            numOfRelearningSteps: getNumOfRelearningStepsInDay(),
-                            // required on the wire; the backend runs FSRS-7
-                            // whatever it says (spec sched.fsrs7-only)
-                            fsrsVersion: DeckConfig_Config_FsrsVersion.SEVEN,
-                            enableSchedulingPenalties:
-                                enableSchedulingPenaltiesOverride(),
-                        },
-                        { alertOnError: false },
-                    );
-                    if (computeParamsProgress) {
-                        computeParamsProgress.current = computeParamsProgress.total;
-                    }
-                    setTimeout(
-                        () =>
-                            alert(
-                                `Log loss: ${resp.logLoss.toFixed(4)}, RMSE(bins): ${(
-                                    resp.rmseBins * 100
-                                ).toFixed(2)}%. ${tr.deckConfigSmallerIsBetter()}`,
-                            ),
-                        200,
-                    );
-                },
-                (progress) => {
-                    if (progress.value.case === "computeParams") {
-                        computeParamsProgress = progress.value.value;
-                    }
-                },
-            );
-        } catch (err) {
-            if (!isInterrupted(err)) {
-                alert(optimizationFailureFeedback(err, params));
-            }
-        } finally {
-            checkingHealth = false;
-        }
+        await runEvaluation(
+            () => checkingHealth,
+            (busy) => (checkingHealth = busy),
+            (search) =>
+                evaluateParams(
+                    {
+                        search,
+                        searchForTraining: optimizeSearchFilter(),
+                        ignoreRevlogsBeforeMs: getIgnoreRevlogsBeforeMs(),
+                        numOfRelearningSteps: getNumOfRelearningStepsInDay(),
+                        // required on the wire; the backend runs FSRS-7
+                        // whatever it says (spec sched.fsrs7-only)
+                        fsrsVersion: DeckConfig_Config_FsrsVersion.SEVEN,
+                        enableSchedulingPenalties: enableSchedulingPenaltiesOverride(),
+                    },
+                    { alertOnError: false },
+                ),
+        );
     }
 
     $: computeParamsProgressString = renderWeightProgress(computeParamsProgress);
