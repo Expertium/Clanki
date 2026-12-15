@@ -19,8 +19,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     $: foundNotes = response.log?.foundNotes ?? 0;
 
     const gutterBlockSize = 0.5;
-    const computedStyle = getComputedStyle(document.documentElement);
-    const rootFontSize = parseInt(computedStyle.fontSize);
+    const rootFontSize = parseInt(getComputedStyle(document.documentElement).fontSize);
     // Container padding + Row padding + Row margin + TitledContainer padding
     const bottomOffset = (3 * gutterBlockSize + 0.75) * rootFontSize;
 </script>

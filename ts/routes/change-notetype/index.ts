@@ -19,11 +19,11 @@ export async function setupChangeNotetypePage(
     oldNotetypeId: bigint,
     newNotetypeId: bigint,
 ): Promise<ChangeNotetypePage> {
-    const changeNotetypeInfo = getChangeNotetypeInfo({
-        oldNotetypeId,
-        newNotetypeId,
-    });
-    const [names, info] = await Promise.all([notetypeNames, changeNotetypeInfo, i18n]);
+    const [names, info] = await Promise.all([
+        notetypeNames,
+        getChangeNotetypeInfo({ oldNotetypeId, newNotetypeId }),
+        i18n,
+    ]);
 
     checkNightMode();
 

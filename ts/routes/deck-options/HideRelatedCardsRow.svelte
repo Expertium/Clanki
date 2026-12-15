@@ -10,7 +10,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
     import * as tr from "@generated/ftl";
-    import { get, type Writable } from "svelte/store";
+    import type { Writable } from "svelte/store";
 
     import GlossaryTerm from "$lib/components/GlossaryTerm.svelte";
     import SettingTitle from "$lib/components/SettingTitle.svelte";
@@ -33,16 +33,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     const parts = hideRelatedCardsTitleParts();
     const hover = hideRelatedCardsHover();
 
-    let burySiblings = burySiblingsFromConfig($config);
     $: burySiblings = burySiblingsFromConfig($config);
-
-    function setBurySiblings(on: boolean): void {
-        if (burySiblingsFromConfig(get(config)) !== on) {
-            config.update((current) => applyBurySiblings(current, on));
+    $: {
+        if (burySiblingsFromConfig($config) !== burySiblings) {
+            config.update((current) => applyBurySiblings(current, burySiblings));
         }
     }
-
-    $: setBurySiblings(burySiblings);
 </script>
 
 <SwitchRow bind:value={burySiblings} defaultValue={burySiblingsFromConfig(defaults)}>

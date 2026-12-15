@@ -36,12 +36,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     $: {
-        stringValue = render(value);
+        stringValue = value.map((v) => v.toFixed(4)).join(", ");
         tick().then(updateHeight);
-    }
-
-    function render(params: number[]): string {
-        return params.map((v) => v.toFixed(4)).join(", ");
     }
 
     function update(e: Event): void {
