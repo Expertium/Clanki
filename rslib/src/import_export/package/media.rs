@@ -329,7 +329,6 @@ impl MediaCopier {
     ) -> Result<(usize, Sha1Hash)> {
         let mut size = 0;
         let mut hasher = Sha1::new();
-        self.buf = [0; 64 * 1024];
         let mut wrapped_writer = MaybeEncodedWriter::new(writer, self.encoder());
 
         loop {
@@ -352,6 +351,21 @@ impl MediaCopier {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn copy_reuses_the_same_copier_for_small_and_empty_files() {
+        let mut copier = MediaCopier::new(false);
+        let mut output = Vec::new();
+        let inputs: [&[u8]; 3] = [b"", b"alpha", b"a longer second file"];
+        let mut expected = Vec::new();
+        for input in inputs {
+            let mut reader = input;
+            let (size, _) = copier.copy(&mut reader, &mut output).unwrap();
+            assert_eq!(size, input.len());
+            expected.extend_from_slice(input);
+        }
+        assert_eq!(output, expected);
+    }
 
     #[test]
     fn normalization() {
