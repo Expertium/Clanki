@@ -21,9 +21,7 @@ impl Collection {
         new_server_mtime: TimestampMillis,
     ) -> Result<()> {
         self.storage.set_last_sync(new_server_mtime)?;
-        let mut usn = state.server_usn;
-        usn.0 += 1;
-        self.storage.set_usn(usn)?;
+        self.storage.set_usn(Usn(state.server_usn.0 + 1))?;
         self.storage.set_modified_time(new_server_mtime)
     }
 }

@@ -182,26 +182,14 @@ impl Collection {
         pending_usn: Usn,
         fsrs_conflicts: &mut HashMap<CardId, FsrsSyncConflict>,
     ) -> Result<()> {
-        self.merge_revlog(chunk.revlog)?;
-        self.merge_cards(chunk.cards, pending_usn, fsrs_conflicts)?;
-        self.merge_notes(chunk.notes, pending_usn)
-    }
-
-    fn merge_revlog(&self, entries: Vec<RevlogEntry>) -> Result<()> {
-        for entry in entries {
+        for entry in chunk.revlog {
             self.storage.add_revlog_entry(&entry, false)?;
         }
-        Ok(())
-    }
-
-    fn merge_cards(
-        &self,
-        entries: Vec<CardEntry>,
-        pending_usn: Usn,
-        fsrs_conflicts: &mut HashMap<CardId, FsrsSyncConflict>,
-    ) -> Result<()> {
-        for entry in entries {
+        for entry in chunk.cards {
             self.add_or_update_card_if_newer(entry, pending_usn, fsrs_conflicts)?;
+        }
+        for entry in chunk.notes {
+            self.add_or_update_note_if_newer(entry, pending_usn)?;
         }
         Ok(())
     }
@@ -212,7 +200,7 @@ impl Collection {
         pending_usn: Usn,
         fsrs_conflicts: &mut HashMap<CardId, FsrsSyncConflict>,
     ) -> Result<()> {
-        let proceed = if let Some(existing_card) = self.storage.get_card(entry.id)? {
+        if let Some(existing_card) = self.storage.get_card(entry.id)? {
             if existing_card.usn.is_pending_sync(pending_usn) {
                 if let Some(conflict) = fsrs_sync_conflict(&existing_card, &entry) {
                     fsrs_conflicts
@@ -220,39 +208,29 @@ impl Collection {
                         .and_modify(|existing| existing.merge(conflict))
                         .or_insert(conflict);
                 }
+                if existing_card.mtime >= entry.mtime {
+                    return Ok(());
+                }
             }
-            !existing_card.usn.is_pending_sync(pending_usn) || existing_card.mtime < entry.mtime
-        } else {
-            true
-        };
-        if proceed {
-            let card = entry.into();
-            self.storage.add_or_update_card(&card)?;
         }
-        Ok(())
-    }
-
-    fn merge_notes(&mut self, entries: Vec<NoteEntry>, pending_usn: Usn) -> Result<()> {
-        for entry in entries {
-            self.add_or_update_note_if_newer(entry, pending_usn)?;
-        }
+        let card = entry.into();
+        self.storage.add_or_update_card(&card)?;
         Ok(())
     }
 
     fn add_or_update_note_if_newer(&mut self, entry: NoteEntry, pending_usn: Usn) -> Result<()> {
-        let proceed = if let Some(existing_note) = self.storage.get_note(entry.id)? {
-            !existing_note.usn.is_pending_sync(pending_usn) || existing_note.mtime < entry.mtime
-        } else {
-            true
-        };
-        if proceed {
-            let mut note: Note = entry.into();
-            let nt = self
-                .get_notetype(note.notetype_id)?
-                .or_invalid("note missing notetype")?;
-            note.prepare_for_update(&nt, false)?;
-            self.storage.add_or_update_note(&note)?;
+        if let Some(existing_note) = self.storage.get_note(entry.id)? {
+            if existing_note.usn.is_pending_sync(pending_usn) && existing_note.mtime >= entry.mtime
+            {
+                return Ok(());
+            }
         }
+        let mut note: Note = entry.into();
+        let nt = self
+            .get_notetype(note.notetype_id)?
+            .or_invalid("note missing notetype")?;
+        note.prepare_for_update(&nt, false)?;
+        self.storage.add_or_update_note(&note)?;
         Ok(())
     }
 

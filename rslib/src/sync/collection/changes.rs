@@ -75,12 +75,8 @@ impl NormalSyncer<'_> {
             "sending"
         );
 
-        self.progress.update(false, |p| {
-            p.local_update += local.notetypes.len()
-                + local.decks_and_config.decks.len()
-                + local.decks_and_config.config.len()
-                + local.tags.len();
-        })?;
+        self.progress
+            .update(false, |p| p.local_update += local.item_count())?;
         let remote = self
             .server
             .apply_changes(ApplyChangesRequest { changes: local }.try_into_sync_request()?)
@@ -100,12 +96,8 @@ impl NormalSyncer<'_> {
             !remote.decks_and_config.decks.is_empty() || !remote.decks_and_config.config.is_empty(),
         );
 
-        self.progress.update(false, |p| {
-            p.remote_update += remote.notetypes.len()
-                + remote.decks_and_config.decks.len()
-                + remote.decks_and_config.config.len()
-                + remote.tags.len();
-        })?;
+        self.progress
+            .update(false, |p| p.remote_update += remote.item_count())?;
 
         self.col.apply_changes(remote, state.server_usn)?;
         self.progress.check_cancelled()?;
@@ -114,13 +106,15 @@ impl NormalSyncer<'_> {
 }
 
 impl UnchunkedChanges {
+    fn item_count(&self) -> usize {
+        self.notetypes.len()
+            + self.decks_and_config.decks.len()
+            + self.decks_and_config.config.len()
+            + self.tags.len()
+    }
+
     fn contains_collection_changes(&self) -> bool {
-        !self.notetypes.is_empty()
-            || !self.decks_and_config.decks.is_empty()
-            || !self.decks_and_config.config.is_empty()
-            || !self.tags.is_empty()
-            || self.config.is_some()
-            || self.creation_stamp.is_some()
+        self.item_count() > 0 || self.config.is_some() || self.creation_stamp.is_some()
     }
 }
 
@@ -263,39 +257,32 @@ impl Collection {
     fn merge_notetypes(&mut self, notetypes: Vec<NotetypeSchema11>, latest_usn: Usn) -> Result<()> {
         for nt in notetypes {
             let mut nt: Notetype = nt.into();
-            let proceed = if let Some(existing_nt) = self.storage.get_notetype(nt.id)? {
-                if existing_nt.mtime_secs <= nt.mtime_secs {
-                    if (existing_nt.fields.len() != nt.fields.len())
-                        || (existing_nt.templates.len() != nt.templates.len())
-                    {
-                        return Err(AnkiError::sync_error(
-                            "notetype schema changed",
-                            SyncErrorKind::ResyncRequired,
-                        ));
-                    }
-                    true
-                } else {
-                    false
+            if let Some(existing_nt) = self.storage.get_notetype(nt.id)? {
+                if existing_nt.mtime_secs > nt.mtime_secs {
+                    continue;
                 }
-            } else {
-                true
-            };
-            if proceed {
-                self.ensure_notetype_name_unique(&mut nt, latest_usn)?;
-                self.storage.add_or_update_notetype_with_existing_id(&nt)?;
-                self.state.notetype_cache.remove(&nt.id);
+                if existing_nt.fields.len() != nt.fields.len()
+                    || existing_nt.templates.len() != nt.templates.len()
+                {
+                    return Err(AnkiError::sync_error(
+                        "notetype schema changed",
+                        SyncErrorKind::ResyncRequired,
+                    ));
+                }
             }
+            self.ensure_notetype_name_unique(&mut nt, latest_usn)?;
+            self.storage.add_or_update_notetype_with_existing_id(&nt)?;
+            self.state.notetype_cache.remove(&nt.id);
         }
         Ok(())
     }
 
     fn merge_decks(&mut self, decks: Vec<DeckSchema11>, latest_usn: Usn) -> Result<()> {
         for deck in decks {
-            let proceed = if let Some(existing_deck) = self.storage.get_deck(deck.id())? {
-                existing_deck.mtime_secs <= deck.common().mtime
-            } else {
-                true
-            };
+            let proceed = self
+                .storage
+                .get_deck(deck.id())?
+                .map_or(true, |existing| existing.mtime_secs <= deck.common().mtime);
             if proceed {
                 let mut deck = deck.into();
                 self.ensure_deck_name_unique(&mut deck, latest_usn)?;
@@ -308,11 +295,10 @@ impl Collection {
 
     fn merge_deck_config(&self, dconf: Vec<DeckConfSchema11>) -> Result<()> {
         for conf in dconf {
-            let proceed = if let Some(existing_conf) = self.storage.get_deck_config(conf.id)? {
-                existing_conf.mtime_secs <= conf.mtime
-            } else {
-                true
-            };
+            let proceed = self
+                .storage
+                .get_deck_config(conf.id)?
+                .map_or(true, |existing| existing.mtime_secs <= conf.mtime);
             if proceed {
                 let conf = conf.into();
                 self.storage
