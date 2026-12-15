@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import Future
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -438,9 +439,13 @@ def page_ready(views: _DeckOptionsWebViews, web: FakeView) -> None:
     views.on_page_ready(web.generation)
 
 
-def warmed_spare(views) -> FakeView:
+def _start_warm_up(views) -> None:
     views.on_profile_did_open()
     views.timers.pop()()
+
+
+def warmed_spare(views) -> FakeView:
+    _start_warm_up(views)
     spare = views._spare
     page_ready(views, spare)
     return spare
@@ -465,8 +470,7 @@ def test_the_warm_up_reads_the_current_deck_off_the_main_thread(views) -> None:
     collection; a read on the main thread froze the window until they let go
     (425-1,041 ms measured while Stats opened)."""
     views.hold_tasks = True
-    views.on_profile_did_open()
-    views.timers.pop()()
+    _start_warm_up(views)
     views.mw.col.decks.get_current_id.assert_not_called()
     assert views._spare is None
 
@@ -477,8 +481,7 @@ def test_the_warm_up_reads_the_current_deck_off_the_main_thread(views) -> None:
 
 def test_the_spare_waits_when_things_changed_during_the_read(views) -> None:
     views.hold_tasks = True
-    views.on_profile_did_open()
-    views.timers.pop()()
+    _start_warm_up(views)
     views.mw.state = "review"
     views.tasks.pop()()
     assert views._spare is None
@@ -518,9 +521,8 @@ def test_without_a_spare_the_window_loads_its_deck(views) -> None:
 
 
 def test_the_spare_is_made_after_start_up_and_never_shown(views) -> None:
-    views.on_profile_did_open()
     views.loading.return_value = True
-    views.timers.pop()()
+    _start_warm_up(views)
     # start-up work still running: try again later
     assert views._spare is None
     views.loading.return_value = False
@@ -548,8 +550,7 @@ def test_the_spare_switches_to_the_chosen_deck_and_reloads_its_data(views) -> No
 
 
 def test_a_spare_still_loading_gets_a_full_load(views) -> None:
-    views.on_profile_did_open()
-    views.timers.pop()()
+    _start_warm_up(views)
     spare = views._spare
     stale = spare.generation
     dialog = fake_dialog(5)
@@ -622,8 +623,6 @@ def test_the_generation_comes_from_the_page_url(referrer, generation) -> None:
 
 # Pins spec/deck-options.md#deck-options.fsrs-advanced-not-collapsed
 def test_the_fsrs_advanced_settings_are_not_in_an_expander() -> None:
-    from pathlib import Path
-
     page = (
         Path(__file__).parents[2]
         / "ts"
@@ -651,8 +650,6 @@ SM2_FIELDS = (
 
 # Pins spec/deck-options.md#deck-options.no-sm2-settings
 def test_the_deck_options_page_has_no_sm2_settings() -> None:
-    from pathlib import Path
-
     from aqt import ui_split
 
     pages = Path(__file__).parents[2] / "ts" / "routes" / "deck-options"
@@ -677,7 +674,6 @@ def test_the_deck_options_page_has_no_sm2_settings() -> None:
 # Pins spec/deck-options.md#deck-options.no-sm2-settings
 def test_options_never_open_the_old_qt_dialog() -> None:
     import aqt.deckconf
-    import aqt.deckoptions
 
     deck = {"id": 1, "dyn": 0, "name": "Default"}
     with (

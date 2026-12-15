@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import sys
 import threading
 import time
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -80,17 +82,84 @@ def setup_mw() -> tuple[AnkiQt, list[str], Progress]:
     return mw, calls, progress
 
 
-def test_study_queue_mutation_invalidates_rwkv_before_screen_refresh(
-    monkeypatch,
-) -> None:
-    calls: list[str] = []
+def _operation_window(monkeypatch, calls: list[str]) -> AnkiQt:
     mw = AnkiQt.__new__(AnkiQt)
     mw.state = "deckBrowser"
-    mw.reviewer = object()
     mw.deckBrowser = SimpleNamespace(
         op_executed=lambda _changes, _handler, _focused: calls.append("screen") or False
     )
     monkeypatch.setattr(aqt.main, "current_window", lambda: mw)
+    return mw
+
+
+def _sync_window(
+    monkeypatch,
+    calls: list[Any],
+    *,
+    log_start: bool = True,
+    log_finish: bool = True,
+    log_clear: bool = True,
+    log_reset: bool = True,
+) -> AnkiQt:
+    mw = AnkiQt.__new__(AnkiQt)
+    mw.col = SimpleNamespace(
+        models=SimpleNamespace(
+            _clear_cache=lambda: calls.append("clear models") if log_clear else None
+        )
+    )
+    mw.reset = lambda: calls.append("reset") if log_reset else None  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        aqt.main.gui_hooks,
+        "sync_will_start",
+        lambda: calls.append("sync start") if log_start else None,
+    )
+    monkeypatch.setattr(
+        aqt.main.gui_hooks,
+        "sync_did_finish",
+        lambda: calls.append("sync finish") if log_finish else None,
+    )
+    return mw
+
+
+def _sync_collection_stub(
+    monkeypatch,
+    changes: aqt.sync.RemoteCollectionChanges,
+) -> None:
+    def sync_collection(
+        _mw: object,
+        on_done: Callable[[], None],
+        *,
+        on_remote_collection_changes: Callable[
+            [aqt.sync.RemoteCollectionChanges], None
+        ],
+    ) -> None:
+        on_remote_collection_changes(changes)
+        on_done()
+
+    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
+
+
+def _close_wait_mw(
+    monkeypatch,
+) -> tuple[AnkiQt, list[str], Progress, list[float]]:
+    mw, calls, progress = setup_mw()
+    mw._background_op_count = 1
+    clock = [1000.0]
+    monkeypatch.setattr(aqt.main.time, "monotonic", lambda: clock[0])
+    return mw, calls, progress, clock
+
+
+def _pass_close_wait_grace(progress: Progress, clock: list[float]) -> None:
+    clock[0] += AnkiQt.CLOSE_WAIT_GRACE_SECS + 0.1
+    progress.scheduled.pop()()
+
+
+def test_study_queue_mutation_invalidates_rwkv_before_screen_refresh(
+    monkeypatch,
+) -> None:
+    calls: list[str] = []
+    mw = _operation_window(monkeypatch, calls)
+    mw.reviewer = object()
     monkeypatch.setattr(
         aqt.rwkv_scheduler,
         "study_queues_did_change",
@@ -110,12 +179,7 @@ def test_non_queue_preset_mutation_invalidates_rwkv_before_screen_refresh(
     monkeypatch,
 ) -> None:
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.state = "deckBrowser"
-    mw.deckBrowser = SimpleNamespace(
-        op_executed=lambda _changes, _handler, _focused: calls.append("screen") or False
-    )
-    monkeypatch.setattr(aqt.main, "current_window", lambda: mw)
+    mw = _operation_window(monkeypatch, calls)
     monkeypatch.setattr(
         aqt.rwkv_scheduler,
         "fsrs_preset_resolution_did_change",
@@ -133,13 +197,8 @@ def test_note_content_mutation_preserves_unchanged_rwkv_state_before_refresh(
     monkeypatch,
 ) -> None:
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.state = "deckBrowser"
-    mw.deckBrowser = SimpleNamespace(
-        op_executed=lambda _changes, _handler, _focused: calls.append("screen") or False
-    )
+    mw = _operation_window(monkeypatch, calls)
     initiator = object()
-    monkeypatch.setattr(aqt.main, "current_window", lambda: mw)
     monkeypatch.setattr(
         aqt.rwkv_scheduler,
         "collection_content_did_change",
@@ -189,37 +248,10 @@ def test_sync_can_finish_without_separate_rwkv_refresh(
     monkeypatch,
 ) -> None:
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.col = SimpleNamespace(
-        models=SimpleNamespace(_clear_cache=lambda: calls.append("clear models"))
+    mw = _sync_window(monkeypatch, calls)
+    _sync_collection_stub(
+        monkeypatch, aqt.sync.RemoteCollectionChanges(collection_changed=True)
     )
-    mw.reset = lambda: calls.append("reset")  # type: ignore[method-assign]
-
-    monkeypatch.setattr(
-        aqt.main.gui_hooks,
-        "sync_will_start",
-        lambda: calls.append("sync start"),
-    )
-    monkeypatch.setattr(
-        aqt.main.gui_hooks,
-        "sync_did_finish",
-        lambda: calls.append("sync finish"),
-    )
-
-    def sync_collection(
-        _mw: object,
-        on_done: Callable[[], None],
-        *,
-        on_remote_collection_changes: Callable[
-            [aqt.sync.RemoteCollectionChanges], None
-        ],
-    ) -> None:
-        on_remote_collection_changes(
-            aqt.sync.RemoteCollectionChanges(collection_changed=True)
-        )
-        on_done()
-
-    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
     monkeypatch.setattr(
         aqt.rwkv_scheduler,
         "refresh_rwkv_state_after_sync",
@@ -244,35 +276,8 @@ def test_sync_skips_rwkv_refresh_without_remote_collection_changes(
     monkeypatch,
 ) -> None:
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.col = SimpleNamespace(
-        models=SimpleNamespace(_clear_cache=lambda: calls.append("clear models"))
-    )
-    mw.reset = lambda: calls.append("reset")  # type: ignore[method-assign]
-
-    monkeypatch.setattr(
-        aqt.main.gui_hooks,
-        "sync_will_start",
-        lambda: calls.append("sync start"),
-    )
-    monkeypatch.setattr(
-        aqt.main.gui_hooks,
-        "sync_did_finish",
-        lambda: calls.append("sync finish"),
-    )
-
-    def sync_collection(
-        _mw: object,
-        on_done: Callable[[], None],
-        *,
-        on_remote_collection_changes: Callable[
-            [aqt.sync.RemoteCollectionChanges], None
-        ],
-    ) -> None:
-        on_remote_collection_changes(aqt.sync.RemoteCollectionChanges())
-        on_done()
-
-    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
+    mw = _sync_window(monkeypatch, calls)
+    _sync_collection_stub(monkeypatch, aqt.sync.RemoteCollectionChanges())
     monkeypatch.setattr(
         aqt.rwkv_scheduler,
         "refresh_rwkv_state_after_sync",
@@ -315,28 +320,8 @@ def test_only_a_finished_sync_that_brought_nothing_keeps_the_rwkv_state(
     monkeypatch, changes: aqt.sync.RemoteCollectionChanges, kept: bool
 ) -> None:
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.col = SimpleNamespace(
-        models=SimpleNamespace(_clear_cache=lambda: calls.append("clear models"))
-    )
-    mw.reset = lambda: calls.append("reset")  # type: ignore[method-assign]
-    monkeypatch.setattr(aqt.main.gui_hooks, "sync_will_start", lambda: None)
-    monkeypatch.setattr(
-        aqt.main.gui_hooks, "sync_did_finish", lambda: calls.append("sync finish")
-    )
-
-    def sync_collection(
-        _mw: object,
-        on_done: Callable[[], None],
-        *,
-        on_remote_collection_changes: Callable[
-            [aqt.sync.RemoteCollectionChanges], None
-        ],
-    ) -> None:
-        on_remote_collection_changes(changes)
-        on_done()
-
-    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
+    mw = _sync_window(monkeypatch, calls, log_start=False)
+    _sync_collection_stub(monkeypatch, changes)
     monkeypatch.setattr(
         aqt.rwkv_scheduler,
         "keep_rwkv_state_through_next_reset",
@@ -379,40 +364,14 @@ def test_sync_resets_ui_before_refreshing_rwkv_for_remote_collection_changes(
     monkeypatch,
 ) -> None:
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.col = SimpleNamespace(
-        models=SimpleNamespace(_clear_cache=lambda: calls.append("clear models"))
+    mw = _sync_window(monkeypatch, calls)
+    _sync_collection_stub(
+        monkeypatch,
+        aqt.sync.RemoteCollectionChanges(
+            collection_changed=True,
+            review_ids=(123,),
+        ),
     )
-    mw.reset = lambda: calls.append("reset")  # type: ignore[method-assign]
-
-    monkeypatch.setattr(
-        aqt.main.gui_hooks,
-        "sync_will_start",
-        lambda: calls.append("sync start"),
-    )
-    monkeypatch.setattr(
-        aqt.main.gui_hooks,
-        "sync_did_finish",
-        lambda: calls.append("sync finish"),
-    )
-
-    def sync_collection(
-        _mw: object,
-        on_done: Callable[[], None],
-        *,
-        on_remote_collection_changes: Callable[
-            [aqt.sync.RemoteCollectionChanges], None
-        ],
-    ) -> None:
-        on_remote_collection_changes(
-            aqt.sync.RemoteCollectionChanges(
-                collection_changed=True,
-                review_ids=(123,),
-            )
-        )
-        on_done()
-
-    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
 
     def refresh(
         _mw: object,
@@ -455,33 +414,21 @@ def test_a_full_upload_that_kept_the_rwkv_state_skips_the_post_sync_refresh(
     window) runs. A full download, or an upload whose state can no longer be
     kept, refreshes as before."""
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.col = SimpleNamespace(models=SimpleNamespace(_clear_cache=lambda: None))
-    mw.reset = lambda: calls.append("reset")  # type: ignore[method-assign]
-    monkeypatch.setattr(aqt.main.gui_hooks, "sync_will_start", lambda: None)
-    monkeypatch.setattr(aqt.main.gui_hooks, "sync_did_finish", lambda: None)
-
-    def sync_collection(
-        _mw: object,
-        on_done: Callable[[], None],
-        *,
-        on_remote_collection_changes: Callable[
-            [aqt.sync.RemoteCollectionChanges], None
-        ],
-    ) -> None:
-        # what a full sync reports
-        on_remote_collection_changes(
-            aqt.sync.RemoteCollectionChanges(
-                collection_changed=True, non_review_collection_changed=True
-            )
-        )
-        on_done()
+    mw = _sync_window(
+        monkeypatch, calls, log_start=False, log_finish=False, log_clear=False
+    )
+    # what a full sync reports
+    _sync_collection_stub(
+        monkeypatch,
+        aqt.sync.RemoteCollectionChanges(
+            collection_changed=True, non_review_collection_changed=True
+        ),
+    )
 
     def keep(_mw: object) -> bool:
         calls.append("keep")
         return still_kept
 
-    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
     monkeypatch.setattr(
         aqt.rwkv_scheduler, "rwkv_state_kept_through_reopen", lambda: upload_kept
     )
@@ -522,27 +469,21 @@ def test_the_rwkv_refresh_keeps_a_marked_stored_state_except_at_close(
     saved before a delete or a move. The refresh of the sync at close, after
     which the state goes, builds and saves an exact state instead."""
     calls: list[object] = []
-    mw = AnkiQt.__new__(AnkiQt)
-    mw.col = SimpleNamespace(models=SimpleNamespace(_clear_cache=lambda: None))
-    mw.reset = lambda: None  # type: ignore[method-assign]
+    mw = _sync_window(
+        monkeypatch,
+        calls,
+        log_start=False,
+        log_finish=False,
+        log_clear=False,
+        log_reset=False,
+    )
     mw.can_auto_sync = lambda: True  # type: ignore[method-assign]
-    monkeypatch.setattr(aqt.main.gui_hooks, "sync_will_start", lambda: None)
-    monkeypatch.setattr(aqt.main.gui_hooks, "sync_did_finish", lambda: None)
-
-    def sync_collection(
-        _mw: object,
-        on_done: Callable[[], None],
-        *,
-        on_remote_collection_changes: Callable[
-            [aqt.sync.RemoteCollectionChanges], None
-        ],
-    ) -> None:
-        on_remote_collection_changes(
-            aqt.sync.RemoteCollectionChanges(
-                collection_changed=True, normal_sync_finished=True
-            )
-        )
-        on_done()
+    _sync_collection_stub(
+        monkeypatch,
+        aqt.sync.RemoteCollectionChanges(
+            collection_changed=True, normal_sync_finished=True
+        ),
+    )
 
     def refresh(
         _mw: object,
@@ -554,7 +495,6 @@ def test_the_rwkv_refresh_keeps_a_marked_stored_state_except_at_close(
         calls.append(("refresh keeps", keep_after_history_change))
         on_done()
 
-    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
     monkeypatch.setattr(
         aqt.rwkv_scheduler, "rwkv_state_kept_through_reopen", lambda: False
     )
@@ -592,32 +532,24 @@ def test_only_a_full_download_takes_the_rwkv_mark_off(
     the start-up restore. The reopen after a full upload leaves it too; the
     reopen after any other full sync (a download) takes it off."""
     calls: list[str] = []
-    mw = AnkiQt.__new__(AnkiQt)
+    mw = _sync_window(
+        monkeypatch,
+        calls,
+        log_start=False,
+        log_finish=False,
+        log_clear=False,
+        log_reset=False,
+    )
     mw.col = SimpleNamespace(
         models=SimpleNamespace(_clear_cache=lambda: None),
         reopen=lambda after_full_sync: calls.append(f"reopen {after_full_sync}"),
     )
-    mw.reset = lambda: None  # type: ignore[method-assign]
-    monkeypatch.setattr(aqt.main.gui_hooks, "sync_will_start", lambda: None)
-    monkeypatch.setattr(aqt.main.gui_hooks, "sync_did_finish", lambda: None)
     monkeypatch.setattr(
         aqt.main.gui_hooks, "collection_did_temporarily_close", lambda _col: None
     )
-
-    def sync_collection(
-        _mw: object,
-        on_done: Callable[[], None],
-        *,
-        on_remote_collection_changes: Callable[
-            [aqt.sync.RemoteCollectionChanges], None
-        ],
-    ) -> None:
-        on_remote_collection_changes(
-            aqt.sync.RemoteCollectionChanges(collection_changed=True)
-        )
-        on_done()
-
-    monkeypatch.setattr(aqt.main, "sync_collection", sync_collection)
+    _sync_collection_stub(
+        monkeypatch, aqt.sync.RemoteCollectionChanges(collection_changed=True)
+    )
     monkeypatch.setattr(
         aqt.rwkv_scheduler,
         "forget_rwkv_state_cache_history_change",
@@ -726,41 +658,21 @@ def test_cleanup_and_exit_closes_profile_manager(monkeypatch) -> None:
     progress = Progress()
     calls: list[str] = []
 
-    mw.errorHandler = type(
-        "ErrorHandler", (), {"unload": lambda self: calls.append("unload_errors")}
-    )()
-    mw.mediaServer = type(
-        "MediaServer", (), {"shutdown": lambda self: calls.append("shutdown_media")}
-    )()
-    mw.backend = type(
-        "Backend",
-        (),
-        {
-            "await_backup_completion": lambda self: calls.append(
-                "await_backup_completion"
-            )
-        },
-    )()
-    mw.pm = type(
-        "ProfileManager", (), {"close": lambda self: calls.append("close_pm")}
-    )()
-    mw.toolbarWeb = type(
-        "ToolbarWeb", (), {"cleanup": lambda self: calls.append("cleanup_toolbar")}
-    )()
-    mw.web = type("Web", (), {"cleanup": lambda self: calls.append("cleanup_web")})()
-    mw.bottomWeb = type(
-        "BottomWeb", (), {"cleanup": lambda self: calls.append("cleanup_bottom")}
-    )()
-    mw.app = type(
-        "App",
-        (),
-        {
-            "_unset_windows_shutdown_block_reason": lambda self: calls.append(
-                "unset_shutdown_block"
-            ),
-            "exit": lambda self, code: calls.append(f"exit:{code}"),
-        },
-    )()
+    mw.errorHandler = SimpleNamespace(unload=lambda: calls.append("unload_errors"))
+    mw.mediaServer = SimpleNamespace(shutdown=lambda: calls.append("shutdown_media"))
+    mw.backend = SimpleNamespace(
+        await_backup_completion=lambda: calls.append("await_backup_completion")
+    )
+    mw.pm = SimpleNamespace(close=lambda: calls.append("close_pm"))
+    mw.toolbarWeb = SimpleNamespace(cleanup=lambda: calls.append("cleanup_toolbar"))
+    mw.web = SimpleNamespace(cleanup=lambda: calls.append("cleanup_web"))
+    mw.bottomWeb = SimpleNamespace(cleanup=lambda: calls.append("cleanup_bottom"))
+    mw.app = SimpleNamespace(
+        _unset_windows_shutdown_block_reason=lambda: calls.append(
+            "unset_shutdown_block"
+        ),
+        exit=lambda code: calls.append(f"exit:{code}"),
+    )
     mw.progress = progress
     mw.deleteLater = lambda: calls.append("delete_later")  # type: ignore[method-assign]
     monkeypatch.setattr(aqt.main.gc, "collect", lambda: calls.append("gc"))
@@ -797,8 +709,7 @@ def test_error_handler_unload_keeps_excepthook_and_detaches_logging_stream(
     logger = logging.getLogger("test_error_handler_unload")
     logger.handlers.clear()
 
-    handler = type("ErrorHandler", (), {})()
-    handler._oldstderr = old_stderr
+    handler = SimpleNamespace(_oldstderr=old_stderr)
     stream_handler = logging.StreamHandler(stream=handler)
     logger.addHandler(stream_handler)
 
@@ -874,8 +785,6 @@ def test_collection_busy_counts_queued_and_running_collection_tasks() -> None:
 
 def test_start_up_objects_are_frozen_but_later_cycles_are_still_collected() -> None:
     """The window's manual collections must not walk what start-up created."""
-    import gc
-
     mw = AnkiQt.__new__(AnkiQt)
     frozen_before = gc.get_freeze_count()
     try:
@@ -893,7 +802,6 @@ def test_start_up_objects_are_frozen_but_later_cycles_are_still_collected() -> N
 def test_start_up_garbage_is_not_frozen_with_the_rest() -> None:
     """Start-up runs with automatic collection off, so it leaves cycles
     behind; freezing them would keep them for the rest of the session."""
-    import gc
     import weakref
 
     class Node:
@@ -917,8 +825,6 @@ def test_start_up_garbage_is_not_frozen_with_the_rest() -> None:
 # Pins spec/ui.md#ui.background-change-dim: a screen dimmed by a background
 # change returns to full opacity when the window gets focus again.
 def test_focus_undims_the_deck_list_and_the_overview() -> None:
-    from types import SimpleNamespace
-
     for state in ("deckBrowser", "overview"):
         mw = AnkiQt.__new__(AnkiQt)
         mw.state = state
@@ -953,17 +859,13 @@ def test_a_close_with_nothing_running_opens_no_window() -> None:
 
 
 def test_a_close_that_waits_says_what_it_waits_for(monkeypatch) -> None:
-    mw, calls, progress = setup_mw()
-    mw._background_op_count = 1
-    clock = [1000.0]
-    monkeypatch.setattr(aqt.main.time, "monotonic", lambda: clock[0])
+    mw, calls, progress, clock = _close_wait_mw(monkeypatch)
 
     mw.closeEvent(CloseEvent())  # type: ignore[arg-type]
     # inside the grace period: still silent
     assert progress.started == []
 
-    clock[0] += AnkiQt.CLOSE_WAIT_GRACE_SECS + 0.1
-    progress.scheduled.pop()()
+    _pass_close_wait_grace(progress, clock)
 
     assert len(progress.started) == 1
     started = progress.started[0]
@@ -980,14 +882,10 @@ def test_a_close_that_waits_says_what_it_waits_for(monkeypatch) -> None:
 
 
 def test_the_close_wait_window_closes_when_the_work_finishes(monkeypatch) -> None:
-    mw, calls, progress = setup_mw()
-    mw._background_op_count = 1
-    clock = [1000.0]
-    monkeypatch.setattr(aqt.main.time, "monotonic", lambda: clock[0])
+    mw, calls, progress, clock = _close_wait_mw(monkeypatch)
 
     mw.closeEvent(CloseEvent())  # type: ignore[arg-type]
-    clock[0] += AnkiQt.CLOSE_WAIT_GRACE_SECS + 0.1
-    progress.scheduled.pop()()
+    _pass_close_wait_grace(progress, clock)
     assert len(progress.started) == 1
 
     mw._background_op_count = 0
@@ -1000,14 +898,10 @@ def test_the_close_wait_window_closes_when_the_work_finishes(monkeypatch) -> Non
 def test_cancelling_the_close_wait_keeps_the_app_open(monkeypatch) -> None:
     """Cancel abandons the close. Closing regardless is what the wait exists
     to prevent (docs/collection-shutdown.MD)."""
-    mw, calls, progress = setup_mw()
-    mw._background_op_count = 1
-    clock = [1000.0]
-    monkeypatch.setattr(aqt.main.time, "monotonic", lambda: clock[0])
+    mw, calls, progress, clock = _close_wait_mw(monkeypatch)
 
     mw.closeEvent(CloseEvent())  # type: ignore[arg-type]
-    clock[0] += AnkiQt.CLOSE_WAIT_GRACE_SECS + 0.1
-    progress.scheduled.pop()()
+    _pass_close_wait_grace(progress, clock)
 
     progress.cancel_wanted = True
     progress.scheduled.pop()()
@@ -1033,10 +927,7 @@ def test_the_close_wait_keeps_polling_while_its_own_window_is_open(
     even_with_progress it would wait for itself and never close
     (spec ui.close-says-what-it-waits-for).
     """
-    mw, calls, progress = setup_mw()
-    mw._background_op_count = 1
-    clock = [1000.0]
-    monkeypatch.setattr(aqt.main.time, "monotonic", lambda: clock[0])
+    mw, calls, progress, clock = _close_wait_mw(monkeypatch)
     asked: list[bool] = []
     real_single_shot = progress.single_shot
 
@@ -1055,8 +946,7 @@ def test_the_close_wait_keeps_polling_while_its_own_window_is_open(
     progress.single_shot = recording_single_shot  # type: ignore[method-assign]
 
     mw.closeEvent(CloseEvent())  # type: ignore[arg-type]
-    clock[0] += AnkiQt.CLOSE_WAIT_GRACE_SECS + 0.1
-    progress.scheduled.pop()()
+    _pass_close_wait_grace(progress, clock)
     assert len(progress.started) == 1
 
     # the retry after the window opened asked to run anyway, and was scheduled

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,7 +15,14 @@ from unittest import mock
 
 import pytest
 
+import aqt
+import aqt.rwkv_scheduler as rwkv
+from anki import decks_pb2, image_occlusion_pb2, notes_pb2
+from anki.stats_pb2 import CardStatsResponse, GraphsRequest, GraphsResponse
+from aqt import mediasrv, stats_prefetch
 from aqt.mediasrv import (
+    RWKV_RETRIEVABILITY_LATER_HEADER,
+    RWKV_STATS_PENDING_HEADER,
     TRUSTED_PAGE_CSP,
     UNTRUSTED_MEDIA_CSP,
     BundledFileRequest,
@@ -22,24 +30,36 @@ from aqt.mediasrv import (
     LocalFileRequest,
     PageContext,
     UnsafePathException,
+    _add_rwkv_curve,
+    _check_dynamic_request_permissions,
     _editor_content_security_policy,
+    _extract_collection_post_request,
     _handle_builtin_file_request,
     _handle_local_file_request,
     _legacy_editor_content_security_policy,
     _rwkv_raw_backend_mutation_note_ids,
     _should_log_request,
     _untrusted_sveltekit_content_security_policy,
+    app,
+    card_stats,
     ensure_safe_path,
     get_sveltekit_route,
+    graphs,
     is_localhost_origin,
     legacy_page_data,
     post_handler_list,
+    post_handlers,
+    reschedule_rwkv_review_cards,
+)
+from aqt.rwkv_scheduler import (
+    RwkvIntervalOverride,
+    RwkvReviewPrediction,
+    RwkvStatsPreparationStatus,
+    set_reviewer_backend,
 )
 
 
 def test_rwkv_raw_backend_mutation_scopes() -> None:
-    from anki import image_occlusion_pb2, notes_pb2
-
     update_notes = notes_pb2.UpdateNotesRequest(
         notes=[notes_pb2.Note(id=10), notes_pb2.Note(id=20)]
     )
@@ -178,9 +198,6 @@ def _fake_main_window(
     """A main window for the graphs handler: a backend, a collection state
     and a task runner. The returned list holds the background tasks; they
     run only when `run_in_background` is given."""
-    import aqt
-    from aqt import stats_prefetch
-
     stats_prefetch.clear()
     tasks: list[Any] = []
 
@@ -211,6 +228,19 @@ def _fake_main_window(
     return tasks
 
 
+def _record_prepare(calls: list[str], status: Any) -> Any:
+    def prepare(reviewer: object, search: str, **kwargs: object) -> Any:
+        calls.append(search)
+        return status
+
+    return prepare
+
+
+def _serve_graphs(request: GraphsRequest) -> Any:
+    with app.test_request_context(data=request.SerializeToString()):
+        return graphs()
+
+
 class TestGraphs:
     @pytest.mark.parametrize(
         ("status", "expected_header"),
@@ -225,27 +255,14 @@ class TestGraphs:
         status: str,
         expected_header: str | None,
     ) -> None:
-        from anki.stats_pb2 import GraphsRequest
-        from aqt.mediasrv import RWKV_STATS_PENDING_HEADER, app, graphs
-        from aqt.rwkv_scheduler import RwkvStatsPreparationStatus
-
         calls: list[str] = []
-
-        def prepare(
-            reviewer: object, search: str, **kwargs: object
-        ) -> RwkvStatsPreparationStatus:
-            calls.append(search)
-            return getattr(RwkvStatsPreparationStatus, status)
-
         _fake_main_window(monkeypatch, lambda data: b"graph-data")
         monkeypatch.setattr(
-            "aqt.rwkv_scheduler.prepare_stats_retrievability_scores",
-            prepare,
+            rwkv,
+            "prepare_stats_retrievability_scores",
+            _record_prepare(calls, getattr(RwkvStatsPreparationStatus, status)),
         )
-
-        data = GraphsRequest(search="rated:7", days=365).SerializeToString()
-        with app.test_request_context(data=data):
-            response = graphs()
+        response = _serve_graphs(GraphsRequest(search="rated:7", days=365))
 
         assert calls == ["rated:7"]
         assert response.get_data() == b"graph-data"
@@ -266,32 +283,20 @@ class TestGraphs:
         graphs: tuple[str, ...],
         prepared: bool,
     ) -> None:
-        from anki.stats_pb2 import GraphsRequest
-        from aqt.mediasrv import RWKV_STATS_PENDING_HEADER, app
-        from aqt.mediasrv import graphs as graphs_handler
-        from aqt.rwkv_scheduler import RwkvStatsPreparationStatus
-
         calls: list[str] = []
-
-        def prepare(
-            reviewer: object, search: str, **kwargs: object
-        ) -> RwkvStatsPreparationStatus:
-            calls.append(search)
-            return RwkvStatsPreparationStatus.PENDING
-
         _fake_main_window(monkeypatch, lambda data: b"graph-data")
         monkeypatch.setattr(
-            "aqt.rwkv_scheduler.prepare_stats_retrievability_scores",
-            prepare,
+            rwkv,
+            "prepare_stats_retrievability_scores",
+            _record_prepare(calls, RwkvStatsPreparationStatus.PENDING),
         )
-
-        data = GraphsRequest(
-            search="deck:current",
-            days=365,
-            graphs=[getattr(GraphsRequest, name) for name in graphs],
-        ).SerializeToString()
-        with app.test_request_context(data=data):
-            response = graphs_handler()
+        response = _serve_graphs(
+            GraphsRequest(
+                search="deck:current",
+                days=365,
+                graphs=[getattr(GraphsRequest, name) for name in graphs],
+            )
+        )
 
         assert calls == (["deck:current"] if prepared else [])
         assert response.get_data() == b"graph-data"
@@ -305,23 +310,8 @@ class TestGraphs:
     ) -> None:
         # Pins spec/ui.md#ui.stats-one-algorithm: under RWKV the other graphs
         # do not wait for RWKV to score the search
-        from anki.stats_pb2 import GraphsRequest
-        from aqt.mediasrv import (
-            RWKV_RETRIEVABILITY_LATER_HEADER,
-            RWKV_STATS_PENDING_HEADER,
-            app,
-        )
-        from aqt.mediasrv import graphs as graphs_handler
-        from aqt.rwkv_scheduler import RwkvStatsPreparationStatus
-
         prepared: list[str] = []
         backend_requests: list[GraphsRequest] = []
-
-        def prepare(
-            reviewer: object, search: str, **kwargs: object
-        ) -> RwkvStatsPreparationStatus:
-            prepared.append(search)
-            return RwkvStatsPreparationStatus.PENDING
 
         def graphs_raw(data: bytes) -> bytes:
             backend_request = GraphsRequest()
@@ -331,17 +321,18 @@ class TestGraphs:
 
         _fake_main_window(monkeypatch, graphs_raw)
         monkeypatch.setattr(
-            "aqt.rwkv_scheduler.prepare_stats_retrievability_scores", prepare
+            "aqt.rwkv_scheduler.prepare_stats_retrievability_scores",
+            _record_prepare(prepared, RwkvStatsPreparationStatus.PENDING),
         )
         monkeypatch.setattr(
             "aqt.rwkv_scheduler.rwkv_collection_active", lambda reviewer: rwkv
         )
 
-        data = GraphsRequest(
-            search="deck:current", days=365, rwkv_retrievability_later=True
-        ).SerializeToString()
-        with app.test_request_context(data=data):
-            response = graphs_handler()
+        response = _serve_graphs(
+            GraphsRequest(
+                search="deck:current", days=365, rwkv_retrievability_later=True
+            )
+        )
 
         if rwkv:
             # every graph but Retrievability, and no RWKV scoring yet
@@ -368,16 +359,12 @@ class TestStatsPrefetch:
 
     @pytest.fixture(autouse=True)
     def _clear(self) -> Any:
-        from aqt import stats_prefetch
-
         stats_prefetch.clear()
         yield
         stats_prefetch.clear()
 
     @staticmethod
     def _simple_request() -> Any:
-        from anki.stats_pb2 import GraphsRequest
-
         return GraphsRequest(
             search="deck:current",
             days=365,
@@ -388,10 +375,10 @@ class TestStatsPrefetch:
             ],
         )
 
-    def test_the_advanced_request_of_a_simple_one(self) -> None:
-        from anki.stats_pb2 import GraphsRequest
-        from aqt import stats_prefetch
+    def _advanced_request(self) -> Any:
+        return stats_prefetch.advanced_request(self._simple_request())
 
+    def test_the_advanced_request_of_a_simple_one(self) -> None:
         advanced = stats_prefetch.advanced_request(self._simple_request())
         assert advanced is not None
         assert advanced.search == "deck:current"
@@ -409,9 +396,7 @@ class TestStatsPrefetch:
         )
 
     def test_the_identical_request_takes_the_result_once(self) -> None:
-        from aqt import stats_prefetch
-
-        request = stats_prefetch.advanced_request(self._simple_request())
+        request = self._advanced_request()
         stats_prefetch.start(
             request, (100, 5), lambda req: (b"out", {"h": "1"}), lambda task: task()
         )
@@ -429,10 +414,7 @@ class TestStatsPrefetch:
     def test_anything_else_computes_again(
         self, days: int, state: tuple[int, int]
     ) -> None:
-        from anki.stats_pb2 import GraphsRequest
-        from aqt import stats_prefetch
-
-        request = stats_prefetch.advanced_request(self._simple_request())
+        request = self._advanced_request()
         stats_prefetch.start(
             request, (100, 5), lambda req: (b"out", {}), lambda task: task()
         )
@@ -442,19 +424,15 @@ class TestStatsPrefetch:
         assert stats_prefetch.take(other, lambda: state) is None
 
     def test_a_failed_prefetch_computes_again(self) -> None:
-        from aqt import stats_prefetch
-
         def fail(request: Any) -> Any:
             raise RuntimeError("backend")
 
-        request = stats_prefetch.advanced_request(self._simple_request())
+        request = self._advanced_request()
         stats_prefetch.start(request, (1, 1), fail, lambda task: task())
         assert stats_prefetch.take(request, lambda: (1, 1)) is None
 
     def test_the_same_request_is_not_started_twice(self) -> None:
-        from aqt import stats_prefetch
-
-        request = stats_prefetch.advanced_request(self._simple_request())
+        request = self._advanced_request()
         started: list[Any] = []
         for _ in range(3):
             stats_prefetch.start(
@@ -468,10 +446,6 @@ class TestStatsPrefetch:
     def test_the_handler_prefetches_after_a_simple_request_and_serves_it(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from anki.stats_pb2 import GraphsRequest, GraphsResponse
-        from aqt.mediasrv import app
-        from aqt.mediasrv import graphs as graphs_handler
-
         backend_calls: list[GraphsRequest] = []
 
         def graphs_raw(data: bytes) -> bytes:
@@ -490,15 +464,13 @@ class TestStatsPrefetch:
             advanced_ui=True,
         )
         monkeypatch.setattr(
-            "aqt.rwkv_scheduler.prepare_stats_retrievability_scores",
-            lambda reviewer, search, **kwargs: _ready_status(),
+            rwkv,
+            "prepare_stats_retrievability_scores",
+            lambda reviewer, search, **kwargs: RwkvStatsPreparationStatus.READY,
         )
-        monkeypatch.setattr(
-            "aqt.rwkv_scheduler.rwkv_collection_active", lambda reviewer: True
-        )
+        monkeypatch.setattr(rwkv, "rwkv_collection_active", lambda reviewer: True)
 
-        with app.test_request_context(data=self._simple_request().SerializeToString()):
-            graphs_handler()
+        _serve_graphs(self._simple_request())
         # the Simple request, then the Advanced one in the background
         simple_call, advanced_call = backend_calls
         assert list(simple_call.graphs) == [
@@ -515,8 +487,7 @@ class TestStatsPrefetch:
         advanced = GraphsRequest(
             search="deck:current", days=365, graphs=[], rwkv_retrievability_later=True
         )
-        with app.test_request_context(data=advanced.SerializeToString()):
-            response = graphs_handler()
+        response = _serve_graphs(advanced)
         served = GraphsResponse()
         served.ParseFromString(response.get_data())
         assert served.rollover_hour == len(advanced_call.graphs)
@@ -524,10 +495,8 @@ class TestStatsPrefetch:
         assert len(backend_calls) == 2
 
     def test_writing_the_ui_mode_flag_keeps_the_prefetch(self) -> None:
-        from aqt import stats_prefetch
-
         col = SimpleNamespace(mod=100)
-        request = stats_prefetch.advanced_request(self._simple_request())
+        request = self._advanced_request()
         stats_prefetch.start(
             request, (100, 5), lambda req: (b"out", {}), lambda task: task()
         )
@@ -537,10 +506,8 @@ class TestStatsPrefetch:
         assert stats_prefetch.take(request, lambda: (101, 5)) == (b"out", {})
 
     def test_any_other_write_during_the_ui_mode_write_ends_it(self) -> None:
-        from aqt import stats_prefetch
-
         col = SimpleNamespace(mod=100)
-        request = stats_prefetch.advanced_request(self._simple_request())
+        request = self._advanced_request()
         stats_prefetch.start(
             request, (100, 5), lambda req: (b"out", {}), lambda task: task()
         )
@@ -548,12 +515,6 @@ class TestStatsPrefetch:
             col.mod = 101
         # a review answered afterwards moves the modification time again
         assert stats_prefetch.take(request, lambda: (102, 5)) is None
-
-
-def _ready_status() -> Any:
-    from aqt.rwkv_scheduler import RwkvStatsPreparationStatus
-
-    return RwkvStatsPreparationStatus.READY
 
 
 def _make_media_file(tmpdir: str, filename: str, content: bytes = b"test") -> str:
@@ -575,22 +536,26 @@ def _csp_directives(csp: str) -> dict[str, str]:
     return directives
 
 
+def _local_file_response(
+    filename: str, content: bytes, *, untrusted: bool = True
+) -> Any:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        fname = _make_media_file(tmpdir, filename, content)
+        req = LocalFileRequest(root=tmpdir, path=fname, untrusted=untrusted)
+        with app.test_request_context():
+            return _handle_local_file_request(req)
+
+
 class TestMediaFileCSP:
     """CSP headers on media file responses should block script execution."""
 
     @pytest.mark.parametrize("doctype", ["html", "svg"])
     def test_doc_has_csp_header(self, doctype: str) -> None:
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
-            fname = _make_media_file(
-                tmpdir, f"test.{doctype}", f"<{doctype}></{doctype}>".encode()
-            )
-            req = LocalFileRequest(root=tmpdir, path=fname)
-            from aqt.mediasrv import app
-
-            with app.test_request_context():
-                resp = _handle_local_file_request(req)
-            csp = _get_csp(resp)
-            assert csp is not None, f"{doctype} response must have CSP header"
+        resp = _local_file_response(
+            f"test.{doctype}", f"<{doctype}></{doctype}>".encode()
+        )
+        csp = _get_csp(resp)
+        assert csp is not None, f"{doctype} response must have CSP header"
 
     def test_csp_blocks_connect_to_local_api(self) -> None:
         """Scripts must not be able to fetch() the local /_anki/ API.
@@ -598,44 +563,32 @@ class TestMediaFileCSP:
         Even if script-src somehow gets relaxed in the future, connect-src
         should not allow http: (which includes http://127.0.0.1).
         """
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
-            fname = _make_media_file(tmpdir, "test.svg", b"<svg></svg>")
-            req = LocalFileRequest(root=tmpdir, path=fname)
-            from aqt.mediasrv import app
+        resp = _local_file_response("test.svg", b"<svg></svg>")
+        csp = _get_csp(resp)
+        assert csp is not None
 
-            with app.test_request_context():
-                resp = _handle_local_file_request(req)
-            csp = _get_csp(resp)
-            assert csp is not None
-
-            directives = _csp_directives(csp)
-            connect_src = directives.get("connect-src", directives.get("default-src"))
-            assert connect_src == "'none'", (
-                f"CSP must not allow connections (enables local API access): {csp}"
-            )
+        directives = _csp_directives(csp)
+        connect_src = directives.get("connect-src", directives.get("default-src"))
+        assert connect_src == "'none'", (
+            f"CSP must not allow connections (enables local API access): {csp}"
+        )
 
     def test_untrusted_media_is_sandboxed(self) -> None:
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
-            fname = _make_media_file(tmpdir, "test.svg", b"<svg></svg>")
-            req = LocalFileRequest(root=tmpdir, path=fname)
-            from aqt.mediasrv import app
+        resp = _local_file_response("test.svg", b"<svg></svg>")
+        csp = _get_csp(resp)
+        assert csp == UNTRUSTED_MEDIA_CSP
 
-            with app.test_request_context():
-                resp = _handle_local_file_request(req)
-            csp = _get_csp(resp)
-            assert csp == UNTRUSTED_MEDIA_CSP
-
-            directives = _csp_directives(csp)
-            assert directives["default-src"] == "'none'"
-            assert directives["script-src"] == "'none'"
-            assert directives["connect-src"] == "'none'"
-            assert directives["object-src"] == "'none'"
-            assert directives["frame-src"] == "'none'"
-            assert directives["child-src"] == "'none'"
-            assert directives["base-uri"] == "'none'"
-            assert directives["form-action"] == "'none'"
-            assert directives["sandbox"] == "allow-same-origin"
-            assert "frame-ancestors" not in directives
+        directives = _csp_directives(csp)
+        assert directives["default-src"] == "'none'"
+        assert directives["script-src"] == "'none'"
+        assert directives["connect-src"] == "'none'"
+        assert directives["object-src"] == "'none'"
+        assert directives["frame-src"] == "'none'"
+        assert directives["child-src"] == "'none'"
+        assert directives["base-uri"] == "'none'"
+        assert directives["form-action"] == "'none'"
+        assert directives["sandbox"] == "allow-same-origin"
+        assert "frame-ancestors" not in directives
 
     def test_untrusted_media_can_load_its_own_presentation(self) -> None:
         """Media embedded via <object>/<iframe> is a document of its own, and has to
@@ -658,14 +611,8 @@ class TestMediaFileCSP:
 
     def test_trusted_local_file_does_not_get_untrusted_media_csp(self) -> None:
         """Add-on exports use LocalFileRequest too, but should not be sandboxed."""
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
-            fname = _make_media_file(tmpdir, "addon.html", b"<html></html>")
-            req = LocalFileRequest(root=tmpdir, path=fname, untrusted=False)
-            from aqt.mediasrv import app
-
-            with app.test_request_context():
-                resp = _handle_local_file_request(req)
-            assert _get_csp(resp) is None
+        resp = _local_file_response("addon.html", b"<html></html>", untrusted=False)
+        assert _get_csp(resp) is None
 
 
 class TestRwkvReschedule:
@@ -675,10 +622,6 @@ class TestRwkvReschedule:
         monkeypatch: pytest.MonkeyPatch,
         deck_id: int | None,
     ) -> None:
-        import aqt
-        from anki import decks_pb2
-        from aqt.mediasrv import app, reschedule_rwkv_review_cards
-
         mw = object()
         calls: list[tuple[object, int | None]] = []
 
@@ -705,8 +648,6 @@ class TestRwkvReschedule:
 def test_web_page_backend_request_counts_as_collection_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import aqt
-    from aqt.mediasrv import _extract_collection_post_request, app, post_handlers
     from aqt.taskman import TaskManager
 
     mw = SimpleNamespace(col=object())
@@ -728,8 +669,6 @@ def test_web_page_backend_request_counts_as_collection_use(
 
 
 def _card_stats_with_two_reviews() -> Any:
-    from anki.stats_pb2 import CardStatsResponse
-
     response = CardStatsResponse()
     response.memory_state.stability = 30.0
     # newest first; a manual entry (no answer button) on top
@@ -742,15 +681,20 @@ def _card_stats_with_two_reviews() -> Any:
     return response
 
 
+def _enable_rwkv_card_info(monkeypatch: pytest.MonkeyPatch, curve_result: Any) -> None:
+    monkeypatch.setattr(rwkv, "rwkv_review_enabled", lambda reviewer, card: True)
+    monkeypatch.setattr(
+        rwkv, "rwkv_curve_last_replayed_review_id", lambda reviewer, card: 200_000
+    )
+    monkeypatch.setattr(rwkv, "rwkv_card_info_curve_result", curve_result)
+
+
 @pytest.mark.parametrize("has_curve", [True, False])
 def test_card_info_gets_rwkv_curves_own_curve_and_s90(
     monkeypatch: pytest.MonkeyPatch, has_curve: bool
 ) -> None:
     """Pins spec/ui.md#ui.card-info-rwkv-curve and
     #ui.card-info-one-algorithm"""
-    import aqt.rwkv_scheduler as rwkv
-    from aqt.mediasrv import _add_rwkv_curve
-
     curve = rwkv.RwkvCardCurve(
         elapsed_days=(0.0, 1.0), recall=(1.0, 0.8), s90=0.4, current_recall=0.93
     )
@@ -762,11 +706,7 @@ def test_card_info_gets_rwkv_curves_own_curve_and_s90(
         elapsed.append(elapsed_days)
         return rwkv.RwkvCardCurveResult(curve=curve if has_curve else None)
 
-    monkeypatch.setattr(rwkv, "rwkv_review_enabled", lambda reviewer, card: True)
-    monkeypatch.setattr(
-        rwkv, "rwkv_curve_last_replayed_review_id", lambda reviewer, card: 200_000
-    )
-    monkeypatch.setattr(rwkv, "rwkv_card_info_curve_result", card_info_curve)
+    _enable_rwkv_card_info(monkeypatch, card_info_curve)
     monkeypatch.setattr("aqt.mediasrv.time.time", lambda: 200 + 2 * 86_400)
     response = _card_stats_with_two_reviews()
 
@@ -804,9 +744,6 @@ def test_card_info_sends_rwkv_curves_of_the_earlier_reviews(
     """Pins spec/ui.md#ui.card-info-rwkv-curve: each earlier answered review
     with a saved curve reaches card info at its revlog time; the last
     answered review's segment is the curve RWKV holds now."""
-    import aqt.rwkv_scheduler as rwkv
-    from aqt.mediasrv import _add_rwkv_curve
-
     curve = rwkv.RwkvCardCurve(
         elapsed_days=(0.0, 1.0),
         recall=(1.0, 0.8),
@@ -816,13 +753,8 @@ def test_card_info_sends_rwkv_curves_of_the_earlier_reviews(
             rwkv.RwkvPastCurve(review_id=200_456, recall=(1.0, 0.8), s90=0.4),
         ),
     )
-    monkeypatch.setattr(rwkv, "rwkv_review_enabled", lambda reviewer, card: True)
-    monkeypatch.setattr(
-        rwkv, "rwkv_curve_last_replayed_review_id", lambda reviewer, card: 200_000
-    )
-    monkeypatch.setattr(
-        rwkv,
-        "rwkv_card_info_curve_result",
+    _enable_rwkv_card_info(
+        monkeypatch,
         lambda reviewer, card, *, elapsed_days=None: rwkv.RwkvCardCurveResult(
             curve=curve
         ),
@@ -843,16 +775,8 @@ def test_card_info_marks_the_rwkv_curve_pending_until_rwkv_is_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pins spec/ui.md#ui.card-info-curve-messages"""
-    import aqt.rwkv_scheduler as rwkv
-    from aqt.mediasrv import _add_rwkv_curve
-
-    monkeypatch.setattr(rwkv, "rwkv_review_enabled", lambda reviewer, card: True)
-    monkeypatch.setattr(
-        rwkv, "rwkv_curve_last_replayed_review_id", lambda reviewer, card: 200_000
-    )
-    monkeypatch.setattr(
-        rwkv,
-        "rwkv_card_info_curve_result",
+    _enable_rwkv_card_info(
+        monkeypatch,
         lambda reviewer, card, *, elapsed_days=None: rwkv.RwkvCardCurveResult(
             curve=None, pending=True
         ),
@@ -874,9 +798,6 @@ def test_card_info_measures_rwkv_curve_r_from_the_replayed_review(
     """Pins spec/ui.md#ui.card-info-one-algorithm: a preview newer than the
     last replayed review moves neither the curve's R nor the review that
     shows its S90, and keeps no FSRS-7 memory state."""
-    import aqt.rwkv_scheduler as rwkv
-    from aqt.mediasrv import _add_rwkv_curve
-
     curve = rwkv.RwkvCardCurve(
         elapsed_days=(0.0, 1.0), recall=(1.0, 0.8), s90=0.4, current_recall=0.9
     )
@@ -888,15 +809,9 @@ def test_card_info_measures_rwkv_curve_r_from_the_replayed_review(
         elapsed.append(elapsed_days)
         return rwkv.RwkvCardCurveResult(curve=curve)
 
-    monkeypatch.setattr(rwkv, "rwkv_review_enabled", lambda reviewer, card: True)
     # the review at time 200 is the replayed one
-    monkeypatch.setattr(
-        rwkv, "rwkv_curve_last_replayed_review_id", lambda reviewer, card: 200_000
-    )
-    monkeypatch.setattr(rwkv, "rwkv_card_info_curve_result", card_info_curve)
+    _enable_rwkv_card_info(monkeypatch, card_info_curve)
     monkeypatch.setattr("aqt.mediasrv.time.time", lambda: 200 + 3 * 86_400)
-    from anki.stats_pb2 import CardStatsResponse
-
     response = CardStatsResponse()
     # newest first: a preview one day after the replayed review
     for review_time in (200 + 86_400, 200, 100):
@@ -915,9 +830,6 @@ def test_card_info_measures_rwkv_curve_r_from_the_replayed_review(
 def test_card_info_has_no_rwkv_curve_for_other_algorithms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import aqt.rwkv_scheduler as rwkv
-    from aqt.mediasrv import _add_rwkv_curve
-
     monkeypatch.setattr(rwkv, "rwkv_review_enabled", lambda reviewer, card: False)
     response = _card_stats_with_two_reviews()
 
@@ -936,10 +848,6 @@ def test_card_info_has_no_rwkv_curve_for_other_algorithms(
 def test_card_info_starts_the_recording_pass(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import aqt
-    import aqt.rwkv_scheduler as rwkv
-    from aqt.mediasrv import card_stats
-
     asked: list[object] = []
     monkeypatch.setattr(rwkv, "start_rwkv_recordings_pass_if_needed", asked.append)
     monkeypatch.setattr(rwkv, "rwkv_review_active", lambda reviewer, card: True)
@@ -959,7 +867,6 @@ def test_card_info_starts_the_recording_pass(
         reviewer=None,
     )
     monkeypatch.setattr(aqt, "mw", mw, raising=False)
-    from aqt.mediasrv import app
 
     with app.test_request_context(method="POST", data=b""):
         card_stats()
@@ -971,12 +878,7 @@ class TestCheckDynamicRequestPermissions:
     """A missing Content-type header must abort(403), not raise KeyError."""
 
     def test_missing_content_type_header_aborts_403(self, monkeypatch) -> None:
-        from unittest import mock
-
         from werkzeug.exceptions import Forbidden
-
-        import aqt
-        from aqt.mediasrv import _check_dynamic_request_permissions, app
 
         monkeypatch.setattr(aqt, "mw", mock.Mock(), raising=False)
 
@@ -1034,20 +936,22 @@ class TestTrustedPageCSP:
     )
 
     def _mock_mw(self, monkeypatch) -> mock.Mock:
-        import aqt
-
         mw = mock.Mock()
         mw.mediaServer.getPort.return_value = 12345
         monkeypatch.setattr(aqt, "mw", mw, raising=False)
         return mw
 
     def _serve_builtin(self, monkeypatch, request: BundledFileRequest, data: bytes):
-        from aqt import mediasrv
-
         self._mock_mw(monkeypatch)
         monkeypatch.setattr(mediasrv, "_builtin_data", lambda path: data)
         with mediasrv.app.test_request_context():
             return _handle_builtin_file_request(request)
+
+    def _legacy_page_response(self, monkeypatch, page: LegacyPage):
+        mw = self._mock_mw(monkeypatch)
+        mw.mediaServer.get_page.return_value = page
+        with app.test_request_context("/_anki/legacyPageData?id=1"):
+            return legacy_page_data()
 
     def test_trusted_sveltekit_page_refuses_framing(self, monkeypatch) -> None:
         request = BundledFileRequest(
@@ -1090,8 +994,6 @@ class TestTrustedPageCSP:
         ],
     )
     def test_own_scripts_styles_and_images_are_cached(self, monkeypatch, path) -> None:
-        from aqt import mediasrv
-
         monkeypatch.setattr(mediasrv, "dev_mode", False)
         resp = self._serve_builtin(monkeypatch, BundledFileRequest(path), b"x")
         assert resp.headers["Cache-Control"] == "max-age=31536000"
@@ -1101,8 +1003,6 @@ class TestTrustedPageCSP:
         assert "Cache-Control" not in resp.headers
 
     def test_pages_are_not_cached(self, monkeypatch) -> None:
-        from aqt import mediasrv
-
         monkeypatch.setattr(mediasrv, "dev_mode", False)
         for request in (
             BundledFileRequest("pages/deckconfig.html"),
@@ -1115,24 +1015,58 @@ class TestTrustedPageCSP:
         "context", [PageContext.REVIEWER, PageContext.PREVIEWER, PageContext.UNKNOWN]
     )
     def test_legacy_page_refuses_framing(self, monkeypatch, context) -> None:
-        from aqt.mediasrv import app
-
-        mw = self._mock_mw(monkeypatch)
-        mw.mediaServer.get_page.return_value = LegacyPage("<html></html>", context)
-        with app.test_request_context("/_anki/legacyPageData?id=1"):
-            resp = legacy_page_data()
+        resp = self._legacy_page_response(
+            monkeypatch, LegacyPage("<html></html>", context)
+        )
         assert _get_csp(resp) == TRUSTED_PAGE_CSP
 
     def test_legacy_editor_page_gets_editor_csp(self, monkeypatch) -> None:
-        from aqt.mediasrv import app
-
-        mw = self._mock_mw(monkeypatch)
-        mw.mediaServer.get_page.return_value = LegacyPage(
-            "<html></html>", PageContext.EDITOR
+        resp = self._legacy_page_response(
+            monkeypatch, LegacyPage("<html></html>", PageContext.EDITOR)
         )
-        with app.test_request_context("/_anki/legacyPageData?id=1"):
-            resp = legacy_page_data()
         assert _get_csp(resp) == _legacy_editor_content_security_policy(12345)
+
+
+@contextmanager
+def _reviewer_backend(backend: Any) -> Any:
+    previous = set_reviewer_backend(backend)
+    try:
+        yield
+    finally:
+        set_reviewer_backend(previous)
+
+
+def _card_stats_collection(
+    response: CardStatsResponse, card: object, deck_config: Any = None
+) -> Any:
+    def get_card(card_id: int) -> object:
+        assert card_id == 123
+        return card
+
+    def card_stats_raw(_data: bytes) -> bytes:
+        return response.SerializeToString()
+
+    col = SimpleNamespace(
+        _backend=SimpleNamespace(card_stats_raw=card_stats_raw),
+        get_card=get_card,
+    )
+    if deck_config is not None:
+
+        def config_for_deck(deck_id: int) -> Any:
+            assert deck_id == 10
+            return deck_config
+
+        col.decks = SimpleNamespace(config_dict_for_deck_id=config_for_deck)
+    return col
+
+
+def _card_stats_response(monkeypatch: pytest.MonkeyPatch, mw: Any) -> CardStatsResponse:
+    monkeypatch.setattr(aqt, "mw", mw)
+    with app.test_request_context(data=b""):
+        raw_output = card_stats()
+    output = CardStatsResponse()
+    output.ParseFromString(raw_output)
+    return output
 
 
 class TestCardStats:
@@ -1153,15 +1087,6 @@ class TestCardStats:
     def test_card_info_includes_rwkv_diagnostics_without_reviewer_cache(
         self, monkeypatch: pytest.MonkeyPatch, deck_config: dict[str, object]
     ) -> None:
-        import aqt
-        from anki.stats_pb2 import CardStatsResponse
-        from aqt.mediasrv import app, card_stats
-        from aqt.rwkv_scheduler import (
-            RwkvIntervalOverride,
-            RwkvReviewPrediction,
-            set_reviewer_backend,
-        )
-
         card = SimpleNamespace(id=123, did=10)
         response = CardStatsResponse(card_id=123)
 
@@ -1191,38 +1116,12 @@ class TestCardStats:
             ) -> None:
                 pass
 
-        class RawBackend:
-            def card_stats_raw(self, data: bytes) -> bytes:
-                return response.SerializeToString()
-
-        class Decks:
-            def config_dict_for_deck_id(self, deck_id: int) -> dict[str, object]:
-                assert deck_id == 10
-                return deck_config
-
-        class Collection:
-            _backend = RawBackend()
-            decks = Decks()
-
-            def get_card(self, card_id: int) -> object:
-                assert card_id == 123
-                return card
-
-        collection = Collection()
-        mw = SimpleNamespace(col=collection)
+        mw = SimpleNamespace(col=_card_stats_collection(response, card, deck_config))
         reviewer = SimpleNamespace(mw=mw)
         mw.reviewer = reviewer
 
-        previous = set_reviewer_backend(Backend())
-        try:
-            monkeypatch.setattr(aqt, "mw", mw)
-            with app.test_request_context(data=b""):
-                raw_output = card_stats()
-        finally:
-            set_reviewer_backend(previous)
-
-        output = CardStatsResponse()
-        output.ParseFromString(raw_output)
+        with _reviewer_backend(Backend()):
+            output = _card_stats_response(monkeypatch, mw)
 
         assert [(row.label, row.value) for row in output.extra_rows] == [
             ("RWKV computed R", "61%"),
@@ -1231,45 +1130,18 @@ class TestCardStats:
     def test_card_info_reports_rwkv_unavailable_when_backend_missing(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import aqt
-        from anki.stats_pb2 import CardStatsResponse
-        from aqt.mediasrv import app, card_stats
-        from aqt.rwkv_scheduler import set_reviewer_backend
-
         card = SimpleNamespace(id=123, did=10)
         response = CardStatsResponse(card_id=123)
         response.memory_state.stability = 1.0
-
-        class RawBackend:
-            def card_stats_raw(self, data: bytes) -> bytes:
-                return response.SerializeToString()
-
-        class Decks:
-            def config_dict_for_deck_id(self, deck_id: int) -> dict[str, object]:
-                assert deck_id == 10
-                return {"id": 1, "rwkvReviewInstantOrderEnabled": True}
-
-        class Collection:
-            _backend = RawBackend()
-            decks = Decks()
-
-            def get_card(self, card_id: int) -> object:
-                assert card_id == 123
-                return card
+        col = _card_stats_collection(
+            response, card, {"id": 1, "rwkvReviewInstantOrderEnabled": True}
+        )
 
         monkeypatch.delenv("ANKI_RWKV_BENCHMARK_PATH", raising=False)
         monkeypatch.delenv("ANKI_RWKV_MODEL_PATH", raising=False)
-        monkeypatch.setattr("aqt.rwkv_scheduler.embedded_rwkv_model_path", lambda: None)
-        monkeypatch.setattr(aqt, "mw", SimpleNamespace(col=Collection()))
-        previous = set_reviewer_backend(None)
-        try:
-            with app.test_request_context(data=b""):
-                raw_output = card_stats()
-        finally:
-            set_reviewer_backend(previous)
-
-        output = CardStatsResponse()
-        output.ParseFromString(raw_output)
+        monkeypatch.setattr(rwkv, "embedded_rwkv_model_path", lambda: None)
+        with _reviewer_backend(None):
+            output = _card_stats_response(monkeypatch, SimpleNamespace(col=col))
 
         # no model: an error instead of a wait (spec sched.rwkv-no-model-error)
         assert [(row.label, row.value) for row in output.extra_rows] == [
@@ -1279,40 +1151,22 @@ class TestCardStats:
     def test_card_info_hook_can_append_rows(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import aqt
-        from anki.stats_pb2 import CardStatsResponse
         from aqt import gui_hooks
         from aqt.browser.card_info import CardInfoRow
-        from aqt.mediasrv import app, card_stats
 
         card = object()
         response = CardStatsResponse(card_id=123)
-
-        class Backend:
-            def card_stats_raw(self, data: bytes) -> bytes:
-                return response.SerializeToString()
-
-        class Collection:
-            _backend = Backend()
-
-            def get_card(self, card_id: int) -> object:
-                assert card_id == 123
-                return card
+        col = _card_stats_collection(response, card)
 
         def add_row(rows: list[CardInfoRow], hook_card: object) -> None:
             assert hook_card is card
             rows.append(CardInfoRow(label="Dynamic DR", value="0.71"))
 
-        monkeypatch.setattr(aqt, "mw", SimpleNamespace(col=Collection()))
         gui_hooks.card_info_will_add_rows.append(add_row)
         try:
-            with app.test_request_context(data=b""):
-                raw_output = card_stats()
+            output = _card_stats_response(monkeypatch, SimpleNamespace(col=col))
         finally:
             gui_hooks.card_info_will_add_rows.remove(add_row)
-
-        output = CardStatsResponse()
-        output.ParseFromString(raw_output)
 
         assert len(output.extra_rows) == 1
         assert output.extra_rows[0].label == "Dynamic DR"
@@ -1324,11 +1178,6 @@ class TestCardStats:
 # `TaskManager.run_in_background` off the main thread prints a bug warning and
 # skips its pending on-main closures.
 def test_the_stats_prefetch_starts_on_the_main_thread(monkeypatch) -> None:
-    import aqt
-    import aqt.stats_prefetch
-    from anki.stats_pb2 import GraphsRequest
-    from aqt import mediasrv
-
     on_main: list[str] = []
     in_background: list[str] = []
 
@@ -1350,7 +1199,7 @@ def test_the_stats_prefetch_starts_on_the_main_thread(monkeypatch) -> None:
         launchers.append(launch)
 
     monkeypatch.setattr(aqt, "mw", Mw())
-    monkeypatch.setattr(aqt.stats_prefetch, "start", fake_start)
+    monkeypatch.setattr(stats_prefetch, "start", fake_start)
     monkeypatch.setattr(mediasrv, "_collection_state", lambda: (0, 0))
 
     request = GraphsRequest(search="deck:current", days=365)
@@ -1369,7 +1218,6 @@ def test_card_info_can_ask_for_the_exact_fsrs7_recall() -> None:
     from anki._backend import RustBackend
     from anki.cards_pb2 import FsrsMemoryState
     from anki.stats_pb2 import FsrsCurveRecallRequest
-    from aqt.mediasrv import post_handlers
 
     assert "fsrsCurveRecall" in post_handlers
     curve = FsrsCurveRecallRequest.Curve(

@@ -1,11 +1,30 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from anki.decks import DeckTreeNode
+
+
+def _mock_gui_hooks(monkeypatch, **hooks) -> None:
+    from aqt import gui_hooks
+
+    for name in (
+        "webview_will_set_content",
+        "deck_browser_did_render",
+        "deck_browser_will_render_content",
+    ):
+        monkeypatch.setattr(getattr(gui_hooks, name), "_hooks", hooks.get(name, []))
+
+
+def _render_deck_tree(browser, children, *, advanced=True):
+    browser.mw = SimpleNamespace(advanced_ui=lambda: advanced)
+    tree = DeckTreeNode(children=children)
+    browser._render_data = SimpleNamespace(tree=tree, current_deck_id=1)
+    return browser._renderDeckTree(tree)
 
 
 @pytest.fixture
@@ -64,8 +83,6 @@ def test_review_limit_only_shown_when_count_reduced(browser, count, total, expec
 
 
 def test_review_limit_refresh_clears_pending_and_unlimited_labels(browser):
-    import json
-
     node = DeckTreeNode(deck_id=1, review_count=5, review_uncapped=10)
     tree = DeckTreeNode(children=[node])
     scripts = []
@@ -122,11 +139,7 @@ def _collapsible(browser, monkeypatch):
 
 
 def test_collapse_swaps_the_deck_table_without_reloading(browser, monkeypatch):
-    from aqt import gui_hooks
-
-    monkeypatch.setattr(gui_hooks.webview_will_set_content, "_hooks", [])
-    monkeypatch.setattr(gui_hooks.deck_browser_did_render, "_hooks", [])
-    monkeypatch.setattr(gui_hooks.deck_browser_will_render_content, "_hooks", [])
+    _mock_gui_hooks(monkeypatch)
     parent, scripts, reloads, ops = _collapsible(browser, monkeypatch)
 
     browser._collapse(1)
@@ -138,8 +151,6 @@ def test_collapse_swaps_the_deck_table_without_reloading(browser, monkeypatch):
 
 
 def json_arg(script: str) -> str:
-    import json
-
     return json.loads(script[len("replaceDeckTree(") : -len(");")])
 
 
@@ -157,12 +168,7 @@ addon_handler.__module__ = "1234567890.addon"
 def test_collapse_reloads_when_an_addon_decorates_the_page(
     browser, monkeypatch, hook_name
 ):
-    from aqt import gui_hooks
-
-    for name in ("webview_will_set_content", "deck_browser_did_render"):
-        handlers = [addon_handler] if name == hook_name else []
-        monkeypatch.setattr(getattr(gui_hooks, name), "_hooks", handlers)
-    monkeypatch.setattr(gui_hooks.deck_browser_will_render_content, "_hooks", [])
+    _mock_gui_hooks(monkeypatch, **{hook_name: [addon_handler]})
     _, scripts, reloads, _ = _collapsible(browser, monkeypatch)
 
     browser._collapse(1)
@@ -171,17 +177,10 @@ def test_collapse_reloads_when_an_addon_decorates_the_page(
 
 
 def test_collapse_reloads_when_the_stats_section_would_change(browser, monkeypatch):
-    from aqt import gui_hooks
-
-    monkeypatch.setattr(gui_hooks.webview_will_set_content, "_hooks", [])
-    monkeypatch.setattr(gui_hooks.deck_browser_did_render, "_hooks", [])
-
     def add_stats(deck_browser, content):
         content.stats += "<div>new</div>"
 
-    monkeypatch.setattr(
-        gui_hooks.deck_browser_will_render_content, "_hooks", [add_stats]
-    )
+    _mock_gui_hooks(monkeypatch, deck_browser_will_render_content=[add_stats])
     _, scripts, reloads, _ = _collapsible(browser, monkeypatch)
 
     browser._collapse(1)
@@ -190,17 +189,10 @@ def test_collapse_reloads_when_the_stats_section_would_change(browser, monkeypat
 
 
 def test_collapse_reloads_when_the_table_gets_a_script(browser, monkeypatch):
-    from aqt import gui_hooks
-
-    monkeypatch.setattr(gui_hooks.webview_will_set_content, "_hooks", [])
-    monkeypatch.setattr(gui_hooks.deck_browser_did_render, "_hooks", [])
-
     def add_script(deck_browser, content):
         content.tree += "<SCRIPT>decorate()</script>"
 
-    monkeypatch.setattr(
-        gui_hooks.deck_browser_will_render_content, "_hooks", [add_script]
-    )
+    _mock_gui_hooks(monkeypatch, deck_browser_will_render_content=[add_script])
     _, scripts, reloads, _ = _collapsible(browser, monkeypatch)
 
     browser._collapse(1)
@@ -240,10 +232,7 @@ def test_deck_list_get_addons_label_has_no_trailing_dots(
     assert deckbrowser._get_addons_label() == label
 
 
-def test_get_addons_button_opens_the_existing_install_dialog(browser, monkeypatch):
-    """The deck list's Get Add-ons button opens the same GetAddons dialog as
-    Tools > Add-ons > Get Add-ons, unchanged (spec
-    ui.get-decks-and-get-addons)."""
+def _patch_get_addons(monkeypatch, dialog_ids):
     import aqt.addons as addons_module
 
     calls: list[tuple] = []
@@ -251,7 +240,7 @@ def test_get_addons_button_opens_the_existing_install_dialog(browser, monkeypatc
     class FakeGetAddons:
         def __init__(self, parent: object, mgr: object) -> None:
             calls.append((parent, mgr))
-            self.ids = [123]
+            self.ids = dialog_ids
 
     downloaded: list[tuple] = []
     monkeypatch.setattr(addons_module, "GetAddons", FakeGetAddons)
@@ -262,6 +251,14 @@ def test_get_addons_button_opens_the_existing_install_dialog(browser, monkeypatc
             (parent, mgr, ids, force_enable)
         ),
     )
+    return calls, downloaded
+
+
+def test_get_addons_button_opens_the_existing_install_dialog(browser, monkeypatch):
+    """The deck list's Get Add-ons button opens the same GetAddons dialog as
+    Tools > Add-ons > Get Add-ons, unchanged (spec
+    ui.get-decks-and-get-addons)."""
+    calls, downloaded = _patch_get_addons(monkeypatch, [123])
     mw = SimpleNamespace(addonManager="mgr-stub")
     browser.mw = mw
 
@@ -272,19 +269,7 @@ def test_get_addons_button_opens_the_existing_install_dialog(browser, monkeypatc
 
 
 def test_get_addons_button_does_nothing_when_no_code_was_entered(browser, monkeypatch):
-    import aqt.addons as addons_module
-
-    class FakeGetAddons:
-        def __init__(self, parent: object, mgr: object) -> None:
-            self.ids = []
-
-    downloaded: list[tuple] = []
-    monkeypatch.setattr(addons_module, "GetAddons", FakeGetAddons)
-    monkeypatch.setattr(
-        addons_module,
-        "download_addons",
-        lambda *args, **kwargs: downloaded.append((args, kwargs)),
-    )
+    _, downloaded = _patch_get_addons(monkeypatch, [])
     browser.mw = SimpleNamespace(addonManager="mgr-stub")
 
     browser._on_get_addons()
@@ -297,11 +282,7 @@ def test_deck_list_header_hides_learn_column_in_simple_mode(browser, monkeypatch
     from aqt.utils import tr
 
     monkeypatch.setattr(tr, "decks_learn_header", lambda: "LEARN_HEADER_MARKER")
-    browser.mw = SimpleNamespace(advanced_ui=lambda: False)
-    tree = DeckTreeNode(children=[])
-    browser._render_data = SimpleNamespace(tree=tree, current_deck_id=1)
-
-    rendered = browser._renderDeckTree(tree)
+    rendered = _render_deck_tree(browser, [], advanced=False)
 
     assert "LEARN_HEADER_MARKER" not in rendered
 
@@ -310,42 +291,28 @@ def test_deck_list_header_shows_learn_column_in_advanced_mode(browser, monkeypat
     from aqt.utils import tr
 
     monkeypatch.setattr(tr, "decks_learn_header", lambda: "LEARN_HEADER_MARKER")
-    browser.mw = SimpleNamespace(advanced_ui=lambda: True)
-    tree = DeckTreeNode(children=[])
-    browser._render_data = SimpleNamespace(tree=tree, current_deck_id=1)
-
-    rendered = browser._renderDeckTree(tree)
+    rendered = _render_deck_tree(browser, [])
 
     assert "LEARN_HEADER_MARKER" in rendered
 
 
 def test_deck_row_sums_learn_into_due_in_simple_mode(browser):
-    browser.mw = SimpleNamespace(advanced_ui=lambda: False)
     node = DeckTreeNode(deck_id=1, new_count=3, learn_count=4, review_count=5)
-    tree = DeckTreeNode(children=[node])
-    browser._render_data = SimpleNamespace(tree=tree, current_deck_id=1)
-
-    rendered = browser._renderDeckTree(tree)
+    rendered = _render_deck_tree(browser, [node], advanced=False)
 
     assert 'id="deck-1-learn-count"' not in rendered
     assert 'id="deck-1-review-count" class="review-count">9</span>' in rendered
 
 
 def test_deck_row_keeps_learn_and_due_separate_in_advanced_mode(browser):
-    browser.mw = SimpleNamespace(advanced_ui=lambda: True)
     node = DeckTreeNode(deck_id=1, new_count=3, learn_count=4, review_count=5)
-    tree = DeckTreeNode(children=[node])
-    browser._render_data = SimpleNamespace(tree=tree, current_deck_id=1)
-
-    rendered = browser._renderDeckTree(tree)
+    rendered = _render_deck_tree(browser, [node])
 
     assert 'id="deck-1-learn-count" class="learn-count">4</span>' in rendered
     assert 'id="deck-1-review-count" class="review-count">5</span>' in rendered
 
 
 def test_rwkv_deck_count_update_sums_learn_into_due_in_simple_mode(browser):
-    import json
-
     browser.mw = SimpleNamespace(advanced_ui=lambda: False)
     node = DeckTreeNode(deck_id=1, new_count=3, learn_count=4, review_count=5)
     tree = DeckTreeNode(children=[node])
@@ -444,14 +411,9 @@ def _tree(*, collapsed=False, new=1, review=2, child_review=3):
 def refreshable(browser, monkeypatch):
     """A deck browser whose page was drawn once into a fake webview, with the
     background step of the next draw under the test's control."""
-    from aqt import deckbrowser, gui_hooks, review_heatmap, rwkv_scheduler
+    from aqt import deckbrowser, review_heatmap, rwkv_scheduler
 
-    for hook in (
-        gui_hooks.webview_will_set_content,
-        gui_hooks.deck_browser_did_render,
-        gui_hooks.deck_browser_will_render_content,
-    ):
-        monkeypatch.setattr(hook, "_hooks", [])
+    _mock_gui_hooks(monkeypatch)
     monkeypatch.setattr(review_heatmap, "instance", lambda: None)
     monkeypatch.setattr(
         rwkv_scheduler, "clear_deck_browser_rwkv_count_scores", lambda mw: None

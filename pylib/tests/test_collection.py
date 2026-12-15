@@ -8,12 +8,12 @@ import tempfile
 import types
 from typing import Any, cast
 
-import anki.collection as collection
+from anki import collection
 from anki.cards import CardId
 from anki.collection import AddonFsrsPreset, FsrsPresetOverlay, FsrsPresetRule
 from anki.collection import Collection as aopen
 from anki.dbproxy import emulate_named_args
-from anki.lang import TR, without_unicode_isolation
+from anki.lang import without_unicode_isolation
 from anki.stdmodels import _legacy_add_basic_model, get_stock_notetypes
 from anki.utils import is_win
 from tests.shared import assertException, getEmptyCol
@@ -61,9 +61,10 @@ def test_create_open():
     os.unlink(newPath)
 
 
-def test_fsrs_preset_overlay_helper():
-    col = getEmptyCol()
-    overlay = FsrsPresetOverlay(
+def _fsrs_overlay(
+    *, search: str = "tag:medical", preset_id: str = "addon:test:medical"
+) -> FsrsPresetOverlay:
+    return FsrsPresetOverlay(
         presets=[
             AddonFsrsPreset(
                 id="addon:test:medical",
@@ -74,13 +75,13 @@ def test_fsrs_preset_overlay_helper():
                 historical_retention=0.9,
             )
         ],
-        rules=[
-            FsrsPresetRule(
-                search="tag:medical",
-                preset_id="addon:test:medical",
-            )
-        ],
+        rules=[FsrsPresetRule(search=search, preset_id=preset_id)],
     )
+
+
+def test_fsrs_preset_overlay_helper():
+    col = getEmptyCol()
+    overlay = _fsrs_overlay()
 
     col.set_fsrs_preset_overlay(overlay)
     stored = col.get_fsrs_preset_overlay()
@@ -90,53 +91,19 @@ def test_fsrs_preset_overlay_helper():
 
 def test_fsrs_preset_overlay_helper_validates_rules():
     col = getEmptyCol()
-    overlay = FsrsPresetOverlay(
-        presets=[
-            AddonFsrsPreset(
-                id="addon:test:medical",
-                name="Medical",
-                fsrs_version="six",
-                params=[1.0] * 21,
-                desired_retention=0.9,
-                historical_retention=0.9,
-            )
-        ],
-        rules=[
-            FsrsPresetRule(
-                search="prop:d>0.5",
-                preset_id="addon:test:medical",
-            )
-        ],
-    )
+    overlay = _fsrs_overlay(search="prop:d>0.5")
 
     assertException(Exception, lambda: col.set_fsrs_preset_overlay(overlay))
 
 
 def test_fsrs_preset_overlay_helper_validates_rule_preset_ids():
     col = getEmptyCol()
-    overlay = FsrsPresetOverlay(
-        presets=[
-            AddonFsrsPreset(
-                id="addon:test:medical",
-                name="Medical",
-                fsrs_version="six",
-                params=[1.0] * 21,
-                desired_retention=0.9,
-                historical_retention=0.9,
-            )
-        ],
-        rules=[
-            FsrsPresetRule(
-                search="tag:medical",
-                preset_id="addon:test:missing",
-            )
-        ],
-    )
+    overlay = _fsrs_overlay(preset_id="addon:test:missing")
 
     assertException(Exception, lambda: col.set_fsrs_preset_overlay(overlay))
 
 
-def test_compute_memory_state_exposes_internal_stability():
+def _memory_state_col(state: FakeProto) -> collection.Collection:
     col = object.__new__(collection.Collection)
     col._backend = cast(
         Any,
@@ -144,13 +111,16 @@ def test_compute_memory_state_exposes_internal_stability():
             compute_memory_state=lambda _card_id: FakeProto(
                 desired_retention=0.9,
                 decay=0.047,
-                state=FakeProto(
-                    stability=164.3861,
-                    stability_internal=139.0,
-                    difficulty=3.189,
-                ),
+                state=state,
             )
         ),
+    )
+    return col
+
+
+def test_compute_memory_state_exposes_internal_stability():
+    col = _memory_state_col(
+        FakeProto(stability=164.3861, stability_internal=139.0, difficulty=3.189)
     )
 
     memory_state = col.compute_memory_state(CardId(123))
@@ -163,20 +133,7 @@ def test_compute_memory_state_exposes_internal_stability():
 
 
 def test_compute_memory_state_internal_stability_defaults_to_stability():
-    col = object.__new__(collection.Collection)
-    col._backend = cast(
-        Any,
-        types.SimpleNamespace(
-            compute_memory_state=lambda _card_id: FakeProto(
-                desired_retention=0.9,
-                decay=0.047,
-                state=FakeProto(
-                    stability=164.3861,
-                    difficulty=3.189,
-                ),
-            )
-        ),
-    )
+    col = _memory_state_col(FakeProto(stability=164.3861, difficulty=3.189))
 
     memory_state = col.compute_memory_state(CardId(123))
 
@@ -312,7 +269,7 @@ def test_db_named_args(capsys):
     _ = capsys.readouterr()
 
 
-def test_fsrs_interval_at_retrievability_helpers():
+def test_fsrs_interval_at_retrievability_helpers(monkeypatch):
     col = getEmptyCol()
 
     class BatchRequest:
@@ -361,28 +318,22 @@ def test_fsrs_interval_at_retrievability_helpers():
             ]
 
     backend = DummyBackend()
-    original_scheduler_pb2 = collection.scheduler_pb2
-    try:
-        collection.scheduler_pb2 = SchedulerPb2Stub  # type: ignore[assignment]
-        col._backend = backend  # type: ignore[assignment]
+    monkeypatch.setattr(collection, "scheduler_pb2", SchedulerPb2Stub)
+    monkeypatch.setattr(col, "_backend", backend)
 
-        single = col.fsrs_interval_at_retrievability(1001, 9.0, 0.9)
-        batch = col.fsrs_interval_at_retrievability_batch(
-            [(1001, 9.0), (1002, 10.0)], 0.9
-        )
+    single = col.fsrs_interval_at_retrievability(1001, 9.0, 0.9)
+    batch = col.fsrs_interval_at_retrievability_batch([(1001, 9.0), (1002, 10.0)], 0.9)
 
-        assert single == 12.5
-        assert backend.single_args == (1001, 9.0, 0.9)
-        assert backend.batch_args is not None
-        assert backend.batch_args[1] == 0.9
-        assert [item.card_id for item in backend.batch_args[0]] == [1001, 1002]
-        assert [item.stability for item in backend.batch_args[0]] == [9.0, 10.0]
-        assert batch == {1001: 10.0, 1002: 12.0}
-    finally:
-        collection.scheduler_pb2 = original_scheduler_pb2
+    assert single == 12.5
+    assert backend.single_args == (1001, 9.0, 0.9)
+    assert backend.batch_args is not None
+    assert backend.batch_args[1] == 0.9
+    assert [item.card_id for item in backend.batch_args[0]] == [1001, 1002]
+    assert [item.stability for item in backend.batch_args[0]] == [9.0, 10.0]
+    assert batch == {1001: 10.0, 1002: 12.0}
 
 
-def test_fsrs_interval_at_retrievability_by_config_batch_helper():
+def test_fsrs_interval_at_retrievability_by_config_batch_helper(monkeypatch):
     col = getEmptyCol()
 
     class ByConfigBatchRequest:
@@ -421,26 +372,22 @@ def test_fsrs_interval_at_retrievability_by_config_batch_helper():
             ]
 
     backend = DummyBackend()
-    original_scheduler_pb2 = collection.scheduler_pb2
-    try:
-        collection.scheduler_pb2 = SchedulerPb2Stub  # type: ignore[assignment]
-        col._backend = backend  # type: ignore[assignment]
-        intervals = col.fsrs_interval_at_retrievability_by_config_batch(
-            [(101, 7.0), (101, 7.0), (202, 9.0)],
-            0.9,
-        )
+    monkeypatch.setattr(collection, "scheduler_pb2", SchedulerPb2Stub)
+    monkeypatch.setattr(col, "_backend", backend)
+    intervals = col.fsrs_interval_at_retrievability_by_config_batch(
+        [(101, 7.0), (101, 7.0), (202, 9.0)],
+        0.9,
+    )
 
-        assert backend.batch_args is not None
-        assert backend.batch_args[1] == 0.9
-        assert [item.request_index for item in backend.batch_args[0]] == [0, 1, 2]
-        assert [item.config_id for item in backend.batch_args[0]] == [101, 101, 202]
-        assert [item.stability for item in backend.batch_args[0]] == [7.0, 7.0, 9.0]
-        assert intervals == [10.0, 20.0, 30.0]
-    finally:
-        collection.scheduler_pb2 = original_scheduler_pb2
+    assert backend.batch_args is not None
+    assert backend.batch_args[1] == 0.9
+    assert [item.request_index for item in backend.batch_args[0]] == [0, 1, 2]
+    assert [item.config_id for item in backend.batch_args[0]] == [101, 101, 202]
+    assert [item.stability for item in backend.batch_args[0]] == [7.0, 7.0, 9.0]
+    assert intervals == [10.0, 20.0, 30.0]
 
 
-def test_fsrs_interval_at_retrievability_variable_batch_helper():
+def test_fsrs_interval_at_retrievability_variable_batch_helper(monkeypatch):
     col = getEmptyCol()
 
     class VariableBatchRequest:
@@ -483,19 +430,15 @@ def test_fsrs_interval_at_retrievability_variable_batch_helper():
             ]
 
     backend = DummyBackend()
-    original_scheduler_pb2 = collection.scheduler_pb2
-    try:
-        collection.scheduler_pb2 = SchedulerPb2Stub  # type: ignore[assignment]
-        col._backend = backend  # type: ignore[assignment]
-        intervals = col.fsrs_interval_at_retrievability_variable_batch(
-            [(1001, 9.0, 0.9), (1002, 10.0, 0.8)],
-        )
+    monkeypatch.setattr(collection, "scheduler_pb2", SchedulerPb2Stub)
+    monkeypatch.setattr(col, "_backend", backend)
+    intervals = col.fsrs_interval_at_retrievability_variable_batch(
+        [(1001, 9.0, 0.9), (1002, 10.0, 0.8)],
+    )
 
-        assert backend.batch_args is not None
-        assert [item.request_index for item in backend.batch_args] == [0, 1]
-        assert [item.card_id for item in backend.batch_args] == [1001, 1002]
-        assert [item.stability for item in backend.batch_args] == [9.0, 10.0]
-        assert [item.target_retrievability for item in backend.batch_args] == [0.9, 0.8]
-        assert intervals == [10.0, 20.0]
-    finally:
-        collection.scheduler_pb2 = original_scheduler_pb2
+    assert backend.batch_args is not None
+    assert [item.request_index for item in backend.batch_args] == [0, 1]
+    assert [item.card_id for item in backend.batch_args] == [1001, 1002]
+    assert [item.stability for item in backend.batch_args] == [9.0, 10.0]
+    assert [item.target_retrievability for item in backend.batch_args] == [0.9, 0.8]
+    assert intervals == [10.0, 20.0]
