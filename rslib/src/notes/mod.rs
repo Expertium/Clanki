@@ -122,7 +122,15 @@ impl Collection {
         mark_notes_modified: bool,
     ) -> Result<OpOutput<usize>> {
         self.transact(Op::UpdateNote, |col| {
-            col.after_note_updates_inner(nids, generate_cards, mark_notes_modified)
+            col.transform_notes(nids, |_note, _nt| {
+                Ok(TransformNoteOutput {
+                    changed: true,
+                    generate_cards,
+                    mark_modified: mark_notes_modified,
+                    update_tags: true,
+                    mtime: None,
+                })
+            })
         })
     }
 }
@@ -446,16 +454,7 @@ impl Collection {
         let last_deck = self.get_last_deck_added_to_for_notetype(note.notetype_id);
         let ctx = CardGenContext::new(nt.as_ref(), last_deck, self.usn()?);
         let norm = self.get_config_bool(BoolKey::NormalizeNoteText);
-        self.update_note_inner_generating_cards(
-            &ctx,
-            note,
-            &existing_note,
-            true,
-            norm,
-            true,
-            None,
-        )?;
-        Ok(())
+        self.update_note_inner_generating_cards(&ctx, note, &existing_note, true, norm, true, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -501,20 +500,15 @@ impl Collection {
         }
         note.prepare_for_update(notetype, normalize_text)?;
         if mark_note_modified {
-            if let Some(mtime) = mtime {
-                note.set_modified_with_mtime(usn, mtime);
-            } else {
-                note.set_modified(usn);
-            }
+            note.set_modified_with_mtime(usn, mtime.unwrap_or_else(TimestampSecs::now));
         }
         self.update_note_undoable(note, original)
     }
 
     pub(crate) fn remove_notes_inner(&mut self, nids: &[NoteId], usn: Usn) -> Result<usize> {
         let mut card_count = 0;
-        for nid in nids {
-            let nid = *nid;
-            if let Some(_existing_note) = self.storage.get_note(nid)? {
+        for &nid in nids {
+            if self.storage.get_note(nid)?.is_some() {
                 for card in self.storage.all_cards_of_note(nid)? {
                     card_count += 1;
                     self.remove_card_and_add_grave_undoable(card, usn)?;
@@ -523,23 +517,6 @@ impl Collection {
             }
         }
         Ok(card_count)
-    }
-
-    fn after_note_updates_inner(
-        &mut self,
-        nids: &[NoteId],
-        generate_cards: bool,
-        mark_notes_modified: bool,
-    ) -> Result<usize> {
-        self.transform_notes(nids, |_note, _nt| {
-            Ok(TransformNoteOutput {
-                changed: true,
-                generate_cards,
-                mark_modified: mark_notes_modified,
-                update_tags: true,
-                mtime: None,
-            })
-        })
     }
 
     pub(crate) fn transform_notes<F>(
@@ -614,33 +591,27 @@ impl Collection {
         usn: Usn,
         norm: bool,
     ) -> Result<()> {
-        if out.generate_cards {
-            let ctx = genctx.get_or_insert_with(|| {
+        let ctx = out.generate_cards.then(|| {
+            genctx.get_or_insert_with(|| {
                 CardGenContext::new(nt, self.get_last_deck_added_to_for_notetype(nt.id), usn)
-            });
-            self.update_note_inner_without_cards(UpdateNoteInnerWithoutCardsArgs {
-                note,
-                original,
-                notetype: ctx.notetype,
-                usn: ctx.usn,
-                mark_note_modified: out.mark_modified,
-                normalize_text: norm,
-                update_tags: out.update_tags,
-                mtime: out.mtime,
-            })?;
+            })
+        });
+        let (notetype, usn) = ctx
+            .as_ref()
+            .map_or((nt, usn), |ctx| (ctx.notetype, ctx.usn));
+        self.update_note_inner_without_cards(UpdateNoteInnerWithoutCardsArgs {
+            note,
+            original,
+            notetype,
+            usn,
+            mark_note_modified: out.mark_modified,
+            normalize_text: norm,
+            update_tags: out.update_tags,
+            mtime: out.mtime,
+        })?;
+        if let Some(ctx) = ctx {
             let existing = cards_by_note.remove(&note.id).unwrap_or_default();
             self.generate_cards_for_existing_note_with_cards(ctx, note, &existing)?;
-        } else {
-            self.update_note_inner_without_cards(UpdateNoteInnerWithoutCardsArgs {
-                note,
-                original,
-                notetype: nt,
-                usn,
-                mark_note_modified: out.mark_modified,
-                normalize_text: norm,
-                update_tags: out.update_tags,
-                mtime: out.mtime,
-            })?;
         }
         Ok(())
     }
@@ -649,29 +620,27 @@ impl Collection {
     /// note's first field is empty. For cloze notetypes, check whether there
     /// is a cloze at all. Finally, check if the first field is a duplicate.
     pub fn note_fields_check(&mut self, note: &Note) -> Result<NoteFieldsState> {
-        Ok({
-            let cloze_state = self.field_cloze_check(note)?;
-            if cloze_state == NoteFieldsState::FieldNotCloze {
-                NoteFieldsState::FieldNotCloze
-            } else if let Some(text) = note.fields.first() {
-                let field1 = if self.get_config_bool(BoolKey::NormalizeNoteText) {
-                    normalize_to_nfc(text)
-                } else {
-                    text.into()
-                };
-                let stripped = strip_html_preserving_media_filenames(&field1);
-                if stripped.trim().is_empty() {
-                    NoteFieldsState::Empty
-                } else if cloze_state != NoteFieldsState::Normal {
-                    cloze_state
-                } else if self.is_duplicate(&stripped, note)? {
-                    NoteFieldsState::Duplicate
-                } else {
-                    NoteFieldsState::Normal
-                }
-            } else {
-                NoteFieldsState::Empty
-            }
+        let cloze_state = self.field_cloze_check(note)?;
+        if cloze_state == NoteFieldsState::FieldNotCloze {
+            return Ok(cloze_state);
+        }
+        let Some(text) = note.fields.first() else {
+            return Ok(NoteFieldsState::Empty);
+        };
+        let field1 = if self.get_config_bool(BoolKey::NormalizeNoteText) {
+            normalize_to_nfc(text)
+        } else {
+            text.into()
+        };
+        let stripped = strip_html_preserving_media_filenames(&field1);
+        Ok(if stripped.trim().is_empty() {
+            NoteFieldsState::Empty
+        } else if cloze_state != NoteFieldsState::Normal {
+            cloze_state
+        } else if self.is_duplicate(&stripped, note)? {
+            NoteFieldsState::Duplicate
+        } else {
+            NoteFieldsState::Normal
         })
     }
 
@@ -690,29 +659,24 @@ impl Collection {
         let notetype = self
             .get_notetype(note.notetype_id)?
             .or_not_found(note.notetype_id)?;
+        let is_cloze = notetype.is_cloze();
         let cloze_fields = notetype.cloze_fields();
         let mut has_cloze = false;
         let extraneous_cloze = note.fields.iter().enumerate().find_map(|(i, field)| {
-            if notetype.is_cloze() {
-                if contains_cloze(field) {
-                    if cloze_fields.contains(&i) {
-                        has_cloze = true;
-                        None
-                    } else {
-                        Some(NoteFieldsState::FieldNotCloze)
-                    }
-                } else {
-                    None
-                }
-            } else if contains_cloze(field) {
-                Some(NoteFieldsState::NotetypeNotCloze)
-            } else {
+            if !contains_cloze(field) {
                 None
+            } else if !is_cloze {
+                Some(NoteFieldsState::NotetypeNotCloze)
+            } else if cloze_fields.contains(&i) {
+                has_cloze = true;
+                None
+            } else {
+                Some(NoteFieldsState::FieldNotCloze)
             }
         });
         Ok(if let Some(state) = extraneous_cloze {
             state
-        } else if notetype.is_cloze() && !has_cloze {
+        } else if is_cloze && !has_cloze {
             NoteFieldsState::MissingCloze
         } else {
             NoteFieldsState::Normal
