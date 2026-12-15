@@ -62,26 +62,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modalTitle = "";
     let modalSuccess: (text: string) => void = noop;
 
-    function promptToAdd() {
-        modalTitle = tr.deckConfigAddGroup();
-        modalSuccess = onAddConfig;
-        modalStartingValue = "";
+    function prompt(title: string, start: string, ok: (text: string) => void): void {
+        modalTitle = title;
+        modalSuccess = ok;
+        modalStartingValue = start;
         modals.get(modalKey)!.show();
     }
 
-    function promptToClone() {
-        modalTitle = tr.deckConfigCloneGroup();
-        modalSuccess = onCloneConfig;
-        modalStartingValue = state.getCurrentName();
-        modals.get(modalKey)!.show();
-    }
-
-    function promptToRename() {
-        modalTitle = tr.deckConfigRenameGroup();
-        modalSuccess = onRenameConfig;
-        modalStartingValue = state.getCurrentName();
-        modals.get(modalKey)!.show();
-    }
+    const promptToAdd = () => prompt(tr.deckConfigAddGroup(), "", onAddConfig);
+    const promptToClone = () =>
+        prompt(tr.deckConfigCloneGroup(), state.getCurrentName(), onCloneConfig);
+    const promptToRename = () =>
+        prompt(tr.deckConfigRenameGroup(), state.getCurrentName(), onRenameConfig);
 </script>
 
 <TextInputModal

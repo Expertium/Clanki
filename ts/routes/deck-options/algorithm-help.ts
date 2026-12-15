@@ -28,9 +28,7 @@ export function algorithmHelpSettings(): Record<AlgorithmHelpKey, HelpItem> {
         },
         modelParams: {
             title: tr.deckConfigWeights(),
-            help: tr.deckConfigWeightsTooltip2()
-                + "\n\n"
-                + tr.deckConfigComputeOptimalWeightsTooltip2(),
+            help: `${tr.deckConfigWeightsTooltip2()}\n\n${tr.deckConfigComputeOptimalWeightsTooltip2()}`,
             sched: HelpItemScheduler.FSRS,
         },
     };

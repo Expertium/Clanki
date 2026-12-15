@@ -49,7 +49,7 @@ export async function setupDeckOptions(did_: number): Promise<DeckOptionsPage> {
     context.set(modalsKey, new Map());
     context.set(touchDeviceKey, "ontouchstart" in document.documentElement);
 
-    const state = new DeckOptionsState(BigInt(did), info);
+    const state = new DeckOptionsState(did, info);
     state.simpleItems.set(simpleItems);
     return new DeckOptionsPage({
         target: document.body,

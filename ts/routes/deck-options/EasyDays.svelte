@@ -19,15 +19,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let api: Record<string, never>;
 
     const fsrsEnabled = state.fsrs;
-    const settings = {
-        easyDays: {
+    const helpSections: HelpItem[] = [
+        {
             title: tr.deckConfigEasyDaysTitle(),
             help: tr.deckConfigEasyDaysTooltip(),
             url: HelpPage.DeckOptions.fsrs,
             sched: HelpItemScheduler.FSRS,
         },
-    };
-    const helpSections: HelpItem[] = Object.values(settings);
+    ];
 </script>
 
 <TitledContainer title={tr.deckConfigEasyDaysTitle()}>

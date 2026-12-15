@@ -39,9 +39,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelpModal(section: HelpItem): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(helpSections.indexOf(section));
     }
 </script>
 
@@ -62,9 +62,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         choices={delimiterChoices()}
         disabled={$metadata.forceDelimiter}
     >
-        <SettingTitle
-            on:click={() => openHelpModal(Object.keys(settings).indexOf("delimiter"))}
-        >
+        <SettingTitle on:click={() => openHelpModal(settings.delimiter)}>
             {$metadata.forceDelimiter
                 ? settings.delimiter.title
                 : tr.importingFieldSeparatorGuessed()}
@@ -76,9 +74,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         defaultValue={state.defaultIsHtml}
         disabled={$metadata.forceIsHtml}
     >
-        <SettingTitle
-            on:click={() => openHelpModal(Object.keys(settings).indexOf("isHtml"))}
-        >
+        <SettingTitle on:click={() => openHelpModal(settings.isHtml)}>
             {settings.isHtml.title}
         </SettingTitle>
     </SwitchRow>
