@@ -15,16 +15,11 @@ impl GraphsContext {
         let mut difficulty_values = Vec::new();
         for card in &self.cards {
             if let Some(state) = card.memory_state {
-                *difficulty
-                    .eases
-                    .entry(percent_to_bin(state.difficulty() * 100.0, 1))
-                    .or_insert_with(Default::default) += 1;
+                let difficulty_bin = percent_to_bin(state.difficulty() * 100.0, 1);
+                increment_bin(&mut difficulty, difficulty_bin);
                 difficulty_values.push(state.difficulty());
             } else if matches!(card.ctype, CardType::Review | CardType::Relearn) {
-                *eases
-                    .eases
-                    .entry((card.ease_factor / 10) as u32)
-                    .or_insert_with(Default::default) += 1;
+                increment_bin(&mut eases, (card.ease_factor / 10) as u32);
                 ease_values.push(card.ease_factor as f32);
             }
         }
@@ -34,6 +29,10 @@ impl GraphsContext {
 
         (eases, difficulty)
     }
+}
+
+fn increment_bin(eases: &mut Eases, bin: u32) {
+    *eases.eases.entry(bin).or_default() += 1;
 }
 
 /// Helper function to calculate the median of a vector
@@ -55,7 +54,8 @@ pub(super) fn percent_to_bin(x: f32, bin_size: u32) -> u32 {
     if x == 100.0 {
         100 - bin_size
     } else {
-        ((x / bin_size as f32).floor() * bin_size as f32) as u32
+        let size = bin_size as f32;
+        ((x / size).floor() * size) as u32
     }
 }
 

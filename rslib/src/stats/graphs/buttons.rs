@@ -10,26 +10,18 @@ use crate::revlog::RevlogReviewKind;
 
 impl GraphsContext {
     pub(super) fn buttons(&self) -> Buttons {
-        let mut all_time = ButtonCounts {
+        let new_counts = || ButtonCounts {
             learning: vec![0; 4],
             young: vec![0; 4],
             mature: vec![0; 4],
         };
-        let mut conditional_buckets = vec![
-            (
-                self.next_day_start.adding_secs(-86_400 * 365),
-                all_time.clone(),
-            ),
-            (
-                self.next_day_start.adding_secs(-86_400 * 90),
-                all_time.clone(),
-            ),
-            (
-                self.next_day_start.adding_secs(-86_400 * 30),
-                all_time.clone(),
-            ),
+        let mut all_time = new_counts();
+        let mut recent_buckets = [
+            (self.days_ago_start(365), new_counts()),
+            (self.days_ago_start(90), new_counts()),
+            (self.days_ago_start(30), new_counts()),
         ];
-        'outer: for review in &self.revlog {
+        for review in &self.revlog {
             let Some(interval_bucket) = interval_bucket(review) else {
                 continue;
             };
@@ -38,17 +30,17 @@ impl GraphsContext {
             };
             let review_secs = review.id.as_secs();
             increment_button_counts(&mut all_time, interval_bucket, button_idx);
-            for (stamp, bucket) in &mut conditional_buckets {
-                if &review_secs < stamp {
-                    continue 'outer;
+            for (stamp, bucket) in &mut recent_buckets {
+                if review_secs >= *stamp {
+                    increment_button_counts(bucket, interval_bucket, button_idx);
                 }
-                increment_button_counts(bucket, interval_bucket, button_idx);
             }
         }
+        let [(_, one_year), (_, three_months), (_, one_month)] = recent_buckets;
         Buttons {
-            one_month: Some(conditional_buckets.pop().unwrap().1),
-            three_months: Some(conditional_buckets.pop().unwrap().1),
-            one_year: Some(conditional_buckets.pop().unwrap().1),
+            one_month: Some(one_month),
+            three_months: Some(three_months),
+            one_year: Some(one_year),
             all_time: Some(all_time),
         }
     }
@@ -74,11 +66,8 @@ fn interval_bucket(review: &RevlogEntry) -> Option<IntervalBucket> {
         RevlogReviewKind::Learning | RevlogReviewKind::Relearning | RevlogReviewKind::Filtered => {
             Some(IntervalBucket::Learning)
         }
-        RevlogReviewKind::Review => Some(if review.last_interval < 21 {
-            IntervalBucket::Young
-        } else {
-            IntervalBucket::Mature
-        }),
+        RevlogReviewKind::Review if review.last_interval < 21 => Some(IntervalBucket::Young),
+        RevlogReviewKind::Review => Some(IntervalBucket::Mature),
         RevlogReviewKind::Manual | RevlogReviewKind::Rescheduled => None,
     }
 }

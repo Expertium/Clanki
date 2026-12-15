@@ -13,6 +13,7 @@ mod retrievability;
 mod reviews;
 mod today;
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use anki_proto::deck_config::deck_configs_for_update::SchedulingAlgorithm as SchedulingAlgorithmProto;
@@ -50,6 +51,12 @@ struct GraphsContext {
     next_day_start: TimestampSecs,
     days_elapsed: u32,
     local_offset_secs: i64,
+}
+
+impl GraphsContext {
+    fn days_ago_start(&self, days: i64) -> TimestampSecs {
+        self.next_day_start.adding_secs(-days * 86_400)
+    }
 }
 
 /// The graphs a request asks for: every graph when it names none.
@@ -126,12 +133,11 @@ impl Collection {
         let revlog_start = if days > 0 {
             timing
                 .next_day_at
-                .adding_secs(-(((days as i64) + 1) * 86_400))
+                .adding_secs(-((i64::from(days) + 1) * 86_400))
         } else {
             TimestampSecs(0)
         };
-        let offset = self.local_utc_offset_for_user()?;
-        let local_offset_secs = offset.local_minus_utc() as i64;
+        let local_offset_secs = i64::from(self.local_utc_offset_for_user()?.local_minus_utc());
         // only the graphs asked for read the review log or the cards
         let revlog = if !wanted.any(&[
             Graph::Reviews,
@@ -207,7 +213,7 @@ impl Collection {
         let mut fsrs_curve_by_preset = HashMap::new();
         let mut fsrs_preset_by_card = HashMap::new();
         // only FSRS-7's retrievability reads the cards' FSRS presets
-        if retrievability && algorithm == SchedulingAlgorithm::Fsrs7 {
+        if retrievability_needs_cards {
             // references: a copy of the cards costs 28 MB on a 159,000-card
             // collection, and the presets do not need the cards afterwards
             let fsrs_cards: Vec<&Card> = cards
@@ -226,9 +232,7 @@ impl Collection {
             for (card_id, fsrs_preset) in fsrs_presets_by_card.iter() {
                 let preset_id = fsrs_preset.id.clone();
                 fsrs_preset_by_card.insert(card_id, preset_id.clone());
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    fsrs_by_preset.entry(preset_id.clone())
-                {
+                if let Entry::Vacant(entry) = fsrs_by_preset.entry(preset_id.clone()) {
                     entry.insert(fsrs_preset.fsrs()?);
                     if let Some(curve) = Fsrs7Curve::new(&fsrs_preset.params) {
                         fsrs_curve_by_preset.insert(preset_id, curve);
@@ -289,7 +293,7 @@ impl Collection {
                 Some(groups) => Some(card_counts::card_counts(groups.into_iter())),
                 None => wanted.has(Graph::CardCounts).then(|| ctx.card_counts()),
             },
-            rollover_hour: self.rollover_for_current_scheduler()? as u32,
+            rollover_hour: u32::from(self.rollover_for_current_scheduler()?),
             retrievability: retrievability.then(|| ctx.retrievability()),
             fsrs: self.get_config_bool(BoolKey::Fsrs),
             scheduling_algorithm: SchedulingAlgorithmProto::from(algorithm) as i32,
@@ -363,12 +367,11 @@ mod test {
     fn rwkv_curve_stability_is_the_stored_curves_s90() -> Result<()> {
         use crate::config::ConfigKey;
         use crate::deckconfig::algorithm::SchedulingAlgorithm as Algorithm;
-        use crate::search::SortMode;
 
         let mut col = Collection::new();
         col.set_config_bool(BoolKey::Fsrs, true, false)?;
-        let note = NoteAdder::basic(&mut col).add(&mut col);
-        let mut card = col.storage.all_cards_of_note(note.id)?.remove(0);
+        NoteAdder::basic(&mut col).add(&mut col);
+        let mut card = col.get_first_card();
         card.ctype = CardType::Review;
         card.queue = CardQueue::Review;
         card.interval = 10;
@@ -517,6 +520,10 @@ mod test {
         col.graph_data_for_graphs(search, days, &graphs).unwrap()
     }
 
+    fn card_ids(cards: &[Card]) -> Vec<CardId> {
+        cards.iter().map(|card| card.id).collect()
+    }
+
     // A request naming graphs gets those graphs of the full response, the
     // same values, and no others.
     #[test]
@@ -580,20 +587,9 @@ mod test {
         // the same cards in the same order (the graphs add their values up
         // in that order)
         let guard = col.search_cards_into_table(every_card, SortMode::NoOrder)?;
-        let searched: Vec<CardId> = guard
-            .col
-            .storage
-            .all_searched_cards()?
-            .iter()
-            .map(|card| card.id)
-            .collect();
+        let searched = card_ids(&guard.col.storage.all_searched_cards()?);
         drop(guard);
-        let every: Vec<CardId> = col
-            .storage
-            .all_cards()?
-            .iter()
-            .map(|card| card.id)
-            .collect();
+        let every = card_ids(&col.storage.all_cards()?);
         assert_eq!(searched, every);
         for days in [365, 0] {
             for graphs in [
