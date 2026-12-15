@@ -215,12 +215,10 @@ impl DeckConfig {
     /// on same-day returns has nothing to limit
     /// (spec sched.rwkv-instant-no-steps).
     pub(crate) fn effective_max_same_day_reviews(&self) -> Option<u32> {
-        if self.runs_rwkv_instant() {
+        if self.runs_rwkv_instant() || !self.inner.learn_steps.is_empty() {
             None
-        } else if self.inner.learn_steps.is_empty() {
-            self.inner.max_same_day_reviews
         } else {
-            None
+            self.inner.max_same_day_reviews
         }
     }
 
@@ -242,15 +240,15 @@ impl Collection {
         if let Some(conf) = self.storage.get_deck_config(dcid)? {
             return Ok(Some(conf));
         }
-        if fallback {
-            if let Some(conf) = self.storage.get_deck_config(DeckConfigId(1))? {
-                return Ok(Some(conf));
-            }
-            // if even the default deck config is missing, just return the defaults
-            Ok(Some(DeckConfig::default()))
-        } else {
-            Ok(None)
+        if !fallback {
+            return Ok(None);
         }
+        // if even the default deck config is missing, just return the defaults
+        Ok(Some(
+            self.storage
+                .get_deck_config(DeckConfigId(1))?
+                .unwrap_or_default(),
+        ))
     }
 }
 
@@ -362,11 +360,12 @@ impl Collection {
             })
             .collect();
         let usn = self.usn()?;
-        for original in &malformed {
+        let count = malformed.len();
+        for original in malformed {
             let mut config = original.clone();
-            self.update_deck_config_inner(&mut config, original.clone(), Some(usn))?;
+            self.update_deck_config_inner(&mut config, original, Some(usn))?;
         }
-        Ok(malformed.len())
+        Ok(count)
     }
 
     /// [`Self::repair_ignore_revlogs_before_dates_inner`] in its own
@@ -397,128 +396,40 @@ impl Collection {
 /// valid bounds when reading from the DB.
 pub(crate) fn ensure_deck_config_values_valid(config: &mut DeckConfigInner) {
     let default = DEFAULT_DECK_CONFIG_INNER;
-    ensure_u32_valid(&mut config.new_per_day, default.new_per_day, 0, 9999);
-    ensure_u32_valid(
-        &mut config.reviews_per_day,
-        default.reviews_per_day,
-        0,
-        9999,
-    );
-    ensure_u32_valid(
-        &mut config.new_per_day_minimum,
-        default.new_per_day_minimum,
-        0,
-        9999,
-    );
-    ensure_f32_valid(&mut config.initial_ease, default.initial_ease, 1.31, 5.0);
-    ensure_f32_valid(
-        &mut config.easy_multiplier,
-        default.easy_multiplier,
-        1.0,
-        5.0,
-    );
-    ensure_f32_valid(
-        &mut config.hard_multiplier,
-        default.hard_multiplier,
-        0.5,
-        1.3,
-    );
-    ensure_f32_valid(
-        &mut config.lapse_multiplier,
-        default.lapse_multiplier,
-        0.0,
-        1.0,
-    );
-    ensure_f32_valid(
-        &mut config.interval_multiplier,
-        default.interval_multiplier,
-        0.5,
-        2.0,
-    );
-    ensure_u32_valid(
-        &mut config.maximum_review_interval,
-        default.maximum_review_interval,
-        1,
-        36_500,
-    );
-    ensure_u32_valid(
-        &mut config.fsrs_minimum_interval_secs,
-        default.fsrs_minimum_interval_secs,
-        1,
-        36_500 * 86_400,
-    );
-    ensure_u32_valid(
-        &mut config.rwkv_review_batch_size,
-        default.rwkv_review_batch_size,
-        64,
-        8192,
-    );
-    ensure_u32_valid(
-        &mut config.rwkv_review_refresh_interval,
-        default.rwkv_review_refresh_interval,
-        1,
-        10_000,
-    );
-    ensure_u32_valid(
-        &mut config.rwkv_review_min_intervening_reviews,
-        default.rwkv_review_min_intervening_reviews,
-        0,
-        10_000,
-    );
-    ensure_u32_valid(
-        &mut config.rwkv_review_min_elapsed_secs,
-        default.rwkv_review_min_elapsed_secs,
-        0,
-        86_400,
-    );
-    ensure_u32_valid(
-        &mut config.rwkv_review_minimum_reviews_per_day,
-        default.rwkv_review_minimum_reviews_per_day,
-        0,
-        9999,
-    );
-    ensure_u32_valid(
-        &mut config.minimum_lapse_interval,
-        default.minimum_lapse_interval,
-        1,
-        36_500,
-    );
-    ensure_u32_valid(
-        &mut config.graduating_interval_good,
-        default.graduating_interval_good,
-        1,
-        36_500,
-    );
-    ensure_u32_valid(
-        &mut config.graduating_interval_easy,
-        default.graduating_interval_easy,
-        1,
-        36_500,
-    );
-    ensure_u32_valid(
-        &mut config.leech_threshold,
-        default.leech_threshold,
-        1,
-        9999,
-    );
-    ensure_u32_valid(
-        &mut config.cap_answer_time_to_secs,
-        default.cap_answer_time_to_secs,
-        1,
-        9999,
-    );
-    ensure_f32_valid(
-        &mut config.desired_retention,
-        default.desired_retention,
-        0.1,
-        0.99,
-    );
-    ensure_f32_valid(
-        &mut config.historical_retention,
-        default.historical_retention,
-        0.7,
-        0.97,
-    )
+
+    macro_rules! ensure_u32 {
+        ($field:ident, $min:expr, $max:expr) => {
+            ensure_u32_valid(&mut config.$field, default.$field, $min, $max);
+        };
+    }
+    macro_rules! ensure_f32 {
+        ($field:ident, $min:expr, $max:expr) => {
+            ensure_f32_valid(&mut config.$field, default.$field, $min, $max);
+        };
+    }
+
+    ensure_u32!(new_per_day, 0, 9999);
+    ensure_u32!(reviews_per_day, 0, 9999);
+    ensure_u32!(new_per_day_minimum, 0, 9999);
+    ensure_f32!(initial_ease, 1.31, 5.0);
+    ensure_f32!(easy_multiplier, 1.0, 5.0);
+    ensure_f32!(hard_multiplier, 0.5, 1.3);
+    ensure_f32!(lapse_multiplier, 0.0, 1.0);
+    ensure_f32!(interval_multiplier, 0.5, 2.0);
+    ensure_u32!(maximum_review_interval, 1, 36_500);
+    ensure_u32!(fsrs_minimum_interval_secs, 1, 36_500 * 86_400);
+    ensure_u32!(rwkv_review_batch_size, 64, 8192);
+    ensure_u32!(rwkv_review_refresh_interval, 1, 10_000);
+    ensure_u32!(rwkv_review_min_intervening_reviews, 0, 10_000);
+    ensure_u32!(rwkv_review_min_elapsed_secs, 0, 86_400);
+    ensure_u32!(rwkv_review_minimum_reviews_per_day, 0, 9999);
+    ensure_u32!(minimum_lapse_interval, 1, 36_500);
+    ensure_u32!(graduating_interval_good, 1, 36_500);
+    ensure_u32!(graduating_interval_easy, 1, 36_500);
+    ensure_u32!(leech_threshold, 1, 9999);
+    ensure_u32!(cap_answer_time_to_secs, 1, 9999);
+    ensure_f32!(desired_retention, 0.1, 0.99);
+    ensure_f32!(historical_retention, 0.7, 0.97);
 }
 
 fn ensure_f32_valid(val: &mut f32, default: f32, min: f32, max: f32) {

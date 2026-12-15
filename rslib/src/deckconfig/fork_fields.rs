@@ -1,6 +1,7 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Map;
@@ -19,6 +20,23 @@ use super::DEFAULT_RWKV_REVIEW_REFRESH_INTERVAL;
 const FSRS_FORK_FIELDS_KEY: &str = "jschoreels.fsrs";
 const RWKV_FORK_FIELDS_KEY: &str = "jschoreels.rwkv";
 const FSRS_MINIMUM_INTERVAL_SECS_DEFAULT: u32 = 1;
+
+macro_rules! apply_fields {
+    ($self:ident, $config:ident; scalar $($field:ident),* $(,)?) => {
+        $(
+            if let Some(value) = $self.$field {
+                $config.$field = value;
+            }
+        )*
+    };
+    ($self:ident, $config:ident; optional $($field:ident),* $(,)?) => {
+        $(
+            if let Some(value) = $self.$field {
+                $config.$field = Some(value);
+            }
+        )*
+    };
+}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,46 +86,16 @@ impl ForkDeckConfigFields {
     }
 
     fn apply_to_config(self, config: &mut DeckConfigInner) {
-        if let Some(value) = self.fsrs_params_7 {
-            config.fsrs_params_7 = value;
-        }
-        if let Some(value) = self.fsrs_minimum_interval_secs {
-            config.fsrs_minimum_interval_secs = value;
-        }
-        if let Some(value) = self.fsrs_version {
-            config.fsrs_version = value;
-        }
-        if let Some(value) = self.review_fuzz_base {
-            config.review_fuzz_base = Some(value);
-        }
-        if let Some(value) = self.review_fuzz_factor_short {
-            config.review_fuzz_factor_short = Some(value);
-        }
-        if let Some(value) = self.review_fuzz_factor_mid {
-            config.review_fuzz_factor_mid = Some(value);
-        }
-        if let Some(value) = self.review_fuzz_factor_long {
-            config.review_fuzz_factor_long = Some(value);
-        }
-        if let Some(value) = self.review_fuzz_enabled {
-            config.review_fuzz_enabled = Some(value);
-        }
-        if let Some(value) = self.max_same_day_reviews {
-            config.max_same_day_reviews = Some(value);
-        }
-        if let Some(value) = self.fsrs_auto_optimize_days {
-            config.fsrs_auto_optimize_days = Some(value);
-        }
-        if let Some(value) = self.fsrs_last_optimized_day {
-            config.fsrs_last_optimized_day = Some(value);
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        serde_json::to_value(self)
-            .ok()
-            .and_then(|value| value.as_object().map(Map::is_empty))
-            .unwrap_or(true)
+        apply_fields!(
+            self, config;
+            scalar fsrs_params_7, fsrs_minimum_interval_secs, fsrs_version
+        );
+        apply_fields!(
+            self, config;
+            optional review_fuzz_base, review_fuzz_factor_short, review_fuzz_factor_mid,
+            review_fuzz_factor_long, review_fuzz_enabled, max_same_day_reviews,
+            fsrs_auto_optimize_days, fsrs_last_optimized_day
+        );
     }
 }
 
@@ -188,52 +176,16 @@ impl RwkvDeckConfigFields {
     }
 
     fn apply_to_config(self, config: &mut DeckConfigInner) {
-        if let Some(value) = self.rwkv_review_enabled {
-            config.rwkv_review_enabled = value;
-        }
-        if let Some(value) = self.rwkv_review_batch_size {
-            config.rwkv_review_batch_size = value;
-        }
-        if let Some(value) = self.rwkv_review_refresh_interval {
-            config.rwkv_review_refresh_interval = value;
-        }
-        if let Some(value) = self.rwkv_review_refresh_on_exit {
-            config.rwkv_review_refresh_on_exit = value;
-        }
-        if let Some(value) = self.rwkv_review_allow_same_day_review {
-            config.rwkv_review_allow_same_day_review = value;
-        }
-        if let Some(value) = self.rwkv_review_min_intervening_reviews {
-            config.rwkv_review_min_intervening_reviews = value;
-        }
-        if let Some(value) = self.rwkv_review_min_elapsed_secs {
-            config.rwkv_review_min_elapsed_secs = value;
-        }
-        if let Some(value) = self.rwkv_review_instant_order_enabled {
-            config.rwkv_review_instant_order_enabled = value;
-        }
-        if let Some(value) = self.rwkv_review_dynamic_preset_replay {
-            config.rwkv_review_dynamic_preset_replay = value;
-        }
-        if let Some(value) = self.rwkv_review_candidate_refresh_enabled {
-            config.rwkv_review_candidate_refresh_enabled = value;
-        }
-        if let Some(value) = self.rwkv_review_first_review_elapsed_from_card_creation {
-            config.rwkv_review_first_review_elapsed_from_card_creation = value;
-        }
-        if let Some(value) = self.rwkv_review_enforce_grade_order {
-            config.rwkv_review_enforce_grade_order = value;
-        }
-        if let Some(value) = self.rwkv_review_minimum_reviews_per_day {
-            config.rwkv_review_minimum_reviews_per_day = value;
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        serde_json::to_value(self)
-            .ok()
-            .and_then(|value| value.as_object().map(Map::is_empty))
-            .unwrap_or(true)
+        apply_fields!(
+            self, config;
+            scalar rwkv_review_enabled, rwkv_review_batch_size, rwkv_review_refresh_interval,
+            rwkv_review_refresh_on_exit, rwkv_review_allow_same_day_review,
+            rwkv_review_min_intervening_reviews, rwkv_review_min_elapsed_secs,
+            rwkv_review_instant_order_enabled, rwkv_review_dynamic_preset_replay,
+            rwkv_review_candidate_refresh_enabled,
+            rwkv_review_first_review_elapsed_from_card_creation,
+            rwkv_review_enforce_grade_order, rwkv_review_minimum_reviews_per_day
+        );
     }
 }
 
@@ -255,14 +207,8 @@ pub(crate) fn restore_fork_fields_from_other(config: &mut DeckConfigInner) {
         config.rwkv_review_enforce_grade_order = DEFAULT_RWKV_REVIEW_ENFORCE_GRADE_ORDER;
     }
 
-    if let Some(fields) = fork_fields_from_other(&config.other) {
-        fields.apply_to_config(config);
-    }
-    if let Some(fields) = legacy_rwkv_fields_from_fsrs_other(&config.other) {
-        fields.apply_to_config(config);
-    }
-    if let Some(fields) = rwkv_fields_from_other(&config.other) {
-        fields.apply_to_config(config);
+    if let Ok(other) = serde_json::from_slice::<Value>(&config.other) {
+        apply_other_fields(&other, config);
     }
 
     if config.fsrs_minimum_interval_secs == 0 {
@@ -290,19 +236,21 @@ pub(crate) fn deck_config_inner_for_storage(config: &DeckConfigInner) -> DeckCon
     storage_config
 }
 
-fn fork_fields_from_other(other: &[u8]) -> Option<ForkDeckConfigFields> {
-    let value: Value = serde_json::from_slice(other).ok()?;
-    serde_json::from_value(value.get(FSRS_FORK_FIELDS_KEY)?.clone()).ok()
+fn apply_other_fields(other: &Value, config: &mut DeckConfigInner) {
+    if let Some(fields) = fields_at::<ForkDeckConfigFields>(other, FSRS_FORK_FIELDS_KEY) {
+        fields.apply_to_config(config);
+    }
+    // Legacy RWKV fields live under the FSRS key; the RWKV key overrides them.
+    if let Some(fields) = fields_at::<RwkvDeckConfigFields>(other, FSRS_FORK_FIELDS_KEY) {
+        fields.apply_to_config(config);
+    }
+    if let Some(fields) = fields_at::<RwkvDeckConfigFields>(other, RWKV_FORK_FIELDS_KEY) {
+        fields.apply_to_config(config);
+    }
 }
 
-fn rwkv_fields_from_other(other: &[u8]) -> Option<RwkvDeckConfigFields> {
-    let value: Value = serde_json::from_slice(other).ok()?;
-    serde_json::from_value(value.get(RWKV_FORK_FIELDS_KEY)?.clone()).ok()
-}
-
-fn legacy_rwkv_fields_from_fsrs_other(other: &[u8]) -> Option<RwkvDeckConfigFields> {
-    let value: Value = serde_json::from_slice(other).ok()?;
-    serde_json::from_value(value.get(FSRS_FORK_FIELDS_KEY)?.clone()).ok()
+fn fields_at<T: DeserializeOwned>(value: &Value, key: &str) -> Option<T> {
+    serde_json::from_value(value.get(key)?.clone()).ok()
 }
 
 fn other_with_fork_fields(
@@ -315,22 +263,26 @@ fn other_with_fork_fields(
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
 
-    if fields.is_empty() {
-        object.remove(FSRS_FORK_FIELDS_KEY);
-    } else if let Ok(value) = serde_json::to_value(fields) {
-        object.insert(FSRS_FORK_FIELDS_KEY.to_string(), value);
-    }
-
-    if rwkv_fields.is_empty() {
-        object.remove(RWKV_FORK_FIELDS_KEY);
-    } else if let Ok(value) = serde_json::to_value(rwkv_fields) {
-        object.insert(RWKV_FORK_FIELDS_KEY.to_string(), value);
-    }
+    set_fork_fields(&mut object, FSRS_FORK_FIELDS_KEY, &fields);
+    set_fork_fields(&mut object, RWKV_FORK_FIELDS_KEY, &rwkv_fields);
 
     if object.is_empty() {
         Vec::new()
     } else {
         serde_json::to_vec(&object).unwrap_or_default()
+    }
+}
+
+fn set_fork_fields<T: Serialize>(object: &mut Map<String, Value>, key: &str, fields: &T) {
+    let value = serde_json::to_value(fields).ok();
+    if value
+        .as_ref()
+        .and_then(Value::as_object)
+        .map_or(true, Map::is_empty)
+    {
+        object.remove(key);
+    } else if let Some(value) = value {
+        object.insert(key.to_string(), value);
     }
 }
 
