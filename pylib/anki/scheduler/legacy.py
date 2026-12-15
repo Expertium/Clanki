@@ -35,12 +35,10 @@ class SchedulerBaseWithLegacy(SchedulerBase):
 
     def unburyCardsForDeck(self, type: str = "all") -> None:
         print("please use unbury_deck() instead of unburyCardsForDeck()")
-        if type == "all":
-            mode = UnburyDeck.ALL
-        elif type == "manual":
-            mode = UnburyDeck.USER_ONLY
-        else:  # elif type == "siblings":
-            mode = UnburyDeck.SCHED_ONLY
+        mode = {
+            "all": UnburyDeck.ALL,
+            "manual": UnburyDeck.USER_ONLY,
+        }.get(type, UnburyDeck.SCHED_ONLY)
         self.unbury_deck(self.col.decks.get_current_id(), mode)
 
     def finishedMsg(self) -> str:

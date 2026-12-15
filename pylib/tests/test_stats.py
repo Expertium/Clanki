@@ -4,7 +4,6 @@
 import os
 import tempfile
 
-from anki.collection import CardStats
 from tests.shared import getEmptyCol
 
 
@@ -30,10 +29,10 @@ def test_graphs_empty():
 
 
 def test_graphs():
-    dir = tempfile.gettempdir()
     col = getEmptyCol()
     g = col.stats()
     rep = g.report()
-    with open(os.path.join(dir, "test.html"), "w", encoding="UTF-8") as note:
+    with open(
+        os.path.join(tempfile.gettempdir(), "test.html"), "w", encoding="UTF-8"
+    ) as note:
         note.write(rep)
-    return
