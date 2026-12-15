@@ -26,6 +26,147 @@ def scheduling_states_with_review_current() -> SchedulingStates:
     return states
 
 
+def _patch(monkeypatch: pytest.MonkeyPatch, target: Any, **attrs: Any) -> None:
+    for name, value in attrs.items():
+        monkeypatch.setattr(target, name, value)
+
+
+def _patch_rwkv(monkeypatch: pytest.MonkeyPatch, **attrs: Any) -> None:
+    _patch(monkeypatch, aqt.rwkv_scheduler, **attrs)
+
+
+def _fail(message: str) -> Callable[..., None]:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError(message)
+
+    return fail
+
+
+def _done_future(value: object) -> Future[Any]:
+    future: Future[Any] = Future()
+    future.set_result(value)
+    return future
+
+
+class _ImmediateTaskman:
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+
+    def run_in_background(
+        self,
+        task: Callable[[], Any],
+        on_done: Callable[[Future[Any]], None],
+        uses_collection: bool = True,
+    ) -> None:
+        self.calls.append("collection" if uses_collection else "free")
+        on_done(_done_future(task()))
+
+
+class _QueuedTaskman:
+    def __init__(self, jobs: list[Any]) -> None:
+        self.jobs = jobs
+
+    def run_in_background(
+        self,
+        task: Callable[[], Any],
+        on_done: Callable[[Any], None],
+        uses_collection: bool = True,
+    ) -> None:
+        self.jobs.append((task, on_done, uses_collection))
+
+
+class _FakeAnswerOp:
+    def __init__(
+        self,
+        after_answer: Callable[[], None],
+        *,
+        on_run: Callable[[], None] | None = None,
+        deliver_callback: bool = True,
+    ) -> None:
+        self._after_answer = after_answer
+        self._on_run = on_run
+        self._deliver_callback = deliver_callback
+
+    def success(self, callback: Callable[[object], None]) -> _FakeAnswerOp:
+        self._callback = callback
+        return self
+
+    def run_in_background(self, *, initiator: object) -> None:
+        if self._on_run is not None:
+            self._on_run()
+        self._after_answer()
+        if self._deliver_callback:
+            assert self._callback is not None
+            self._callback(SimpleNamespace())
+
+
+def _answer_card_stub(
+    *,
+    captured: list[object] | None = None,
+    on_call: Callable[[], None] | None = None,
+    **op_kwargs: Any,
+) -> Callable[..., _FakeAnswerOp]:
+    def fake_answer_card(
+        *,
+        parent: object,
+        answer: object,
+        after_answer: Callable[[], None],
+    ) -> _FakeAnswerOp:
+        if on_call is not None:
+            on_call()
+        if captured is not None:
+            captured.append(answer)
+        return _FakeAnswerOp(after_answer, **op_kwargs)
+
+    return fake_answer_card
+
+
+def _stub_curve(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    model: bool = True,
+    pending: bool | Callable[[], bool] = True,
+    unavailable: bool = False,
+    prepare: Callable[[Any], bool] | None = None,
+) -> None:
+    attrs: dict[str, Any] = {
+        "rwkv_model_available": lambda: model,
+        "answer_intervals_pending": lambda reviewer, card: (
+            pending() if callable(pending) else pending
+        ),
+        "answer_intervals_unavailable": lambda reviewer, card: unavailable,
+    }
+    if prepare is not None:
+        attrs["prepare_reviewer_backend_for_answer_buttons"] = prepare
+    _patch_rwkv(monkeypatch, **attrs)
+
+
+def _record_prepare_then_next(calls: list[str]) -> Callable[..., None]:
+    def prepare_then_next(
+        queued_at: float | None = None,
+        *,
+        answered_card_id: int | None = None,
+        fade_after: bool = False,
+        show_next_card: bool = False,
+    ) -> None:
+        assert queued_at is not None
+        assert fade_after is False
+        calls.append(f"prepare:{answered_card_id}:{show_next_card}")
+
+    return prepare_then_next
+
+
+def _after_answering_reviewer(
+    calls: list[str], *, card_id: int = 123, answered: list[int] | None = None
+) -> Any:
+    reviewer: Any = Reviewer.__new__(Reviewer)
+    reviewer.card = SimpleNamespace(id=card_id)
+    reviewer._answeredIds = [] if answered is None else answered
+    reviewer.check_timebox = lambda: False
+    reviewer.nextCard = lambda: calls.append("next")
+    return reviewer
+
+
 def test_timebox_elapsed_secs_uses_collection_start_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -62,9 +203,11 @@ def test_timebox_reps_uses_collection_start_reps() -> None:
 def stub_bottom_html_translations(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reviewer_module.tr, "studying_edit", lambda: "Edit")
     monkeypatch.setattr(reviewer_module.tr, "studying_more", lambda: "More")
-    monkeypatch.setattr(
-        reviewer_module.tr, "actions_shortcut_key", lambda val: str(val)
-    )
+
+    def shortcut_key(val: str) -> str:
+        return str(val)
+
+    monkeypatch.setattr(reviewer_module.tr, "actions_shortcut_key", shortcut_key)
 
 
 def test_bottom_html_includes_timebox_progress_when_enabled(
@@ -99,8 +242,7 @@ def test_bottom_html_hides_timebox_progress_when_disabled(
 
 def test_typed_answer_callback_ignored_after_scheduler_state_cleared() -> None:
     class Card:
-        def answer(self) -> str:
-            raise AssertionError("stale callback should not render the answer")
+        answer = _fail("stale callback should not render the answer")
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.mw = SimpleNamespace(state="review")
@@ -121,9 +263,7 @@ def test_stale_typed_answer_callback_ignored_after_card_changes() -> None:
     reviewer.card = SimpleNamespace(id=456)
     reviewer.state = "question"
     reviewer.typedAnswer = None
-    reviewer._showAnswer = lambda: (_ for _ in ()).throw(
-        AssertionError("stale callback should not show the answer")
-    )
+    reviewer._showAnswer = _fail("stale callback should not show the answer")
 
     reviewer._onTypedAnswer("typed", 123)
 
@@ -259,9 +399,7 @@ def test_qa_transition_block_is_independent_of_operation_block() -> None:
     calls: list[str] = []
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.web = SimpleNamespace(update=lambda: calls.append("update"))
-    reviewer.bottom = SimpleNamespace(
-        web=SimpleNamespace(eval=lambda script: calls.append(script))
-    )
+    reviewer.bottom = SimpleNamespace(web=SimpleNamespace(eval=calls.append))
     reviewer._review_actions_blocked = True
 
     reviewer._begin_qa_transition()
@@ -294,7 +432,7 @@ def test_show_answer_ignored_until_current_question_rendered(monkeypatch) -> Non
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.mw = SimpleNamespace(state="review")
-    reviewer.web = SimpleNamespace(eval=lambda script: calls.append(script))
+    reviewer.web = SimpleNamespace(eval=calls.append)
     reviewer.card = Card()
     reviewer.state = "question"
     reviewer._v3 = object()
@@ -358,9 +496,7 @@ def test_stale_typed_answer_callback_ignored_after_question_update_changes() -> 
     reviewer.typedAnswer = None
     reviewer._question_update_id = 2
     reviewer._question_rendered = True
-    reviewer._showAnswer = lambda: (_ for _ in ()).throw(
-        AssertionError("stale callback should not show the answer")
-    )
+    reviewer._showAnswer = _fail("stale callback should not show the answer")
 
     reviewer._onTypedAnswer("typed", 123, 1)
 
@@ -368,8 +504,7 @@ def test_stale_typed_answer_callback_ignored_after_question_update_changes() -> 
 
 
 def test_blocked_review_actions_ignore_enter_and_answer_shortcuts() -> None:
-    def fail(*args: object, **kwargs: object) -> None:
-        raise AssertionError("review action should be blocked")
+    fail = _fail("review action should be blocked")
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.mw = SimpleNamespace(state="review")
@@ -514,9 +649,7 @@ def test_answer_buttons_wait_for_pending_scheduling_states() -> None:
     reviewer._states_mutated = True
     reviewer._scheduling_states_pending = True
     reviewer._v3 = SimpleNamespace(states=SchedulingStates())
-    reviewer._answerButtons = lambda: (_ for _ in ()).throw(
-        AssertionError("answer buttons should wait for scheduling states")
-    )
+    reviewer._answerButtons = _fail("answer buttons should wait for scheduling states")
 
     reviewer._showEaseButtons()
 
@@ -526,44 +659,27 @@ def test_answer_buttons_wait_for_pending_scheduling_states() -> None:
 def test_on_screen_timer_keeps_running_when_the_answer_shows(monkeypatch) -> None:
     """Pins spec/reviewer.md#review.timer-keeps-running"""
     evals: list[str] = []
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler, "answer_intervals_pending", lambda reviewer, card: False
+    _patch_rwkv(monkeypatch, answer_intervals_pending=lambda reviewer, card: False)
+    # the stored setting is ignored (reviewer-bottom.ts: showAnswer(txt, stopTimer = false))
+    reviewer = _answer_buttons_reviewer(
+        evals, [], [], stop_timer_on_answer=True, answer_buttons="BUTTONS"
     )
-    reviewer: Any = Reviewer.__new__(Reviewer)
-    reviewer.mw = SimpleNamespace(
-        col=SimpleNamespace(
-            decks=SimpleNamespace(
-                # the stored setting is ignored
-                config_dict_for_deck_id=lambda deck_id: {"stopTimerOnAnswer": True}
-            )
-        ),
-    )
-    reviewer.bottom = SimpleNamespace(web=SimpleNamespace(eval=evals.append))
-    reviewer.card = SimpleNamespace(id=7, current_deck_id=lambda: 1)
-    reviewer._states_mutated = True
-    reviewer._scheduling_states_pending = False
-    reviewer._v3 = SimpleNamespace(states=scheduling_states_with_review_current())
-    reviewer._answerButtons = lambda: "BUTTONS"
 
     reviewer._showEaseButtons()
 
-    # reviewer-bottom.ts: showAnswer(txt, stopTimer = false)
     assert evals == [f"showAnswer({json.dumps('BUTTONS')});"]
 
 
-def _done_future(value: object) -> Future[Any]:
-    future: Future[Any] = Future()
-    future.set_result(value)
-    return future
-
-
-def _rwkv_curve_waiting_reviewer(
+def _answer_buttons_reviewer(
     evals: list[str],
     shots: list[tuple[int, Callable[[], None]]],
     tasks: list[tuple[Callable[[], object], Callable[[Any], None]]],
+    *,
+    stop_timer_on_answer: bool = False,
+    answer_buttons: str = "BUTTONS 1d 3d",
 ) -> Any:
-    """A reviewer showing the answer of an RWKV-Curve card, with the Qt
-    single-shot timer and the background task queue captured."""
+    """A reviewer showing the answer, with its Qt single-shot timer and
+    background task queue captured."""
 
     def run_in_background(
         task: Callable[[], object],
@@ -580,7 +696,9 @@ def _rwkv_curve_waiting_reviewer(
         taskman=SimpleNamespace(run_in_background=run_in_background),
         col=SimpleNamespace(
             decks=SimpleNamespace(
-                config_dict_for_deck_id=lambda deck_id: {"stopTimerOnAnswer": False}
+                config_dict_for_deck_id=lambda deck_id: {
+                    "stopTimerOnAnswer": stop_timer_on_answer
+                }
             )
         ),
     )
@@ -591,7 +709,7 @@ def _rwkv_curve_waiting_reviewer(
     reviewer._states_mutated = True
     reviewer._scheduling_states_pending = False
     reviewer._v3 = SimpleNamespace(states=scheduling_states_with_review_current())
-    reviewer._answerButtons = lambda: "BUTTONS 1d 3d"
+    reviewer._answerButtons = lambda: answer_buttons
     return reviewer
 
 
@@ -601,18 +719,8 @@ def test_answer_buttons_wait_for_rwkv_curve_intervals(monkeypatch) -> None:
     evals: list[str] = []
     tasks: list[tuple[Callable[[], object], Callable[[Any], None]]] = []
     pending = [True]
-    monkeypatch.setattr(aqt.rwkv_scheduler, "rwkv_model_available", lambda: True)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_pending",
-        lambda reviewer, card: pending[0],
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_unavailable",
-        lambda reviewer, card: False,
-    )
-    reviewer = _rwkv_curve_waiting_reviewer(evals, shots, tasks)
+    _stub_curve(monkeypatch, pending=lambda: pending[0])
+    reviewer = _answer_buttons_reviewer(evals, shots, tasks)
 
     reviewer._showEaseButtons()
     # a second miss backs off without drawing the notice again
@@ -649,23 +757,12 @@ def test_the_waiting_answer_buttons_restore_the_rwkv_curve_state(monkeypatch) ->
     tasks: list[tuple[Callable[[], object], Callable[[Any], None]]] = []
     prepared: list[object] = []
     pending = [True]
-    monkeypatch.setattr(aqt.rwkv_scheduler, "rwkv_model_available", lambda: True)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_pending",
-        lambda reviewer, card: pending[0],
+    _stub_curve(
+        monkeypatch,
+        pending=lambda: pending[0],
+        prepare=lambda target: prepared.append(target) or True,
     )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_unavailable",
-        lambda reviewer, card: False,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_backend_for_answer_buttons",
-        lambda target: prepared.append(target) or True,
-    )
-    reviewer = _rwkv_curve_waiting_reviewer(evals, shots, tasks)
+    reviewer = _answer_buttons_reviewer(evals, shots, tasks)
 
     reviewer._showEaseButtons()
 
@@ -703,22 +800,9 @@ def test_answer_buttons_stop_waiting_for_rwkv_curve_after_a_minute(
     evals: list[str] = []
     tasks: list[tuple[Callable[[], object], Callable[[Any], None]]] = []
     clock = [1000.0]
-    monkeypatch.setattr(aqt.rwkv_scheduler, "rwkv_model_available", lambda: True)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler, "answer_intervals_pending", lambda reviewer, card: True
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_unavailable",
-        lambda reviewer, card: False,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_backend_for_answer_buttons",
-        lambda target: False,
-    )
-    monkeypatch.setattr(reviewer_module.time, "monotonic", lambda: clock[0])
-    reviewer = _rwkv_curve_waiting_reviewer(evals, shots, tasks)
+    _stub_curve(monkeypatch, prepare=lambda target: False)
+    _patch(monkeypatch, reviewer_module.time, monotonic=lambda: clock[0])
+    reviewer = _answer_buttons_reviewer(evals, shots, tasks)
 
     reviewer._showEaseButtons()
     assert len(shots) == 1
@@ -763,16 +847,8 @@ def test_answer_buttons_say_rwkv_curve_has_no_interval_for_the_card(
     shots: list[tuple[int, Callable[[], None]]] = []
     evals: list[str] = []
     tasks: list[tuple[Callable[[], object], Callable[[Any], None]]] = []
-    monkeypatch.setattr(aqt.rwkv_scheduler, "rwkv_model_available", lambda: True)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler, "answer_intervals_pending", lambda reviewer, card: True
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_unavailable",
-        lambda reviewer, card: True,
-    )
-    reviewer = _rwkv_curve_waiting_reviewer(evals, shots, tasks)
+    _stub_curve(monkeypatch, unavailable=True)
+    reviewer = _answer_buttons_reviewer(evals, shots, tasks)
 
     reviewer._showEaseButtons()
 
@@ -802,24 +878,10 @@ def test_remaining_review_count_is_pending_without_rwkv_instant_scores() -> None
 
 def test_answer_buttons_say_the_rwkv_model_is_missing(monkeypatch) -> None:
     """Pins spec/scheduling.md#sched.rwkv-no-model-error"""
-    shots: list[object] = []
+    shots: list[tuple[int, Callable[[], None]]] = []
     evals: list[str] = []
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler, "answer_intervals_pending", lambda reviewer, card: True
-    )
-    monkeypatch.setattr(aqt.rwkv_scheduler, "rwkv_model_available", lambda: False)
-    reviewer: Any = Reviewer.__new__(Reviewer)
-    reviewer.mw = SimpleNamespace(
-        progress=SimpleNamespace(single_shot=lambda *args: shots.append(args))
-    )
-    reviewer.bottom = SimpleNamespace(web=SimpleNamespace(eval=evals.append))
-    reviewer.card = SimpleNamespace(id=7, current_deck_id=lambda: 1)
-    reviewer.state = "answer"
-    reviewer._answer_update_id = 3
-    reviewer._states_mutated = True
-    reviewer._scheduling_states_pending = False
-    reviewer._v3 = SimpleNamespace(states=scheduling_states_with_review_current())
-    reviewer._answerButtons = lambda: "BUTTONS 1d 3d"
+    _stub_curve(monkeypatch, model=False)
+    reviewer = _answer_buttons_reviewer(evals, shots, [])
 
     reviewer._showEaseButtons()
 
@@ -833,13 +895,13 @@ def test_answers_are_ignored_while_rwkv_curve_intervals_are_pending(
     monkeypatch,
 ) -> None:
     """Pins spec/scheduling.md#sched.rwkv-curve-buttons-wait"""
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler, "answer_intervals_pending", lambda reviewer, card: True
-    )
-    monkeypatch.setattr(
+    _patch_rwkv(monkeypatch, answer_intervals_pending=lambda reviewer, card: True)
+    _patch(
+        monkeypatch,
         reviewer_module.gui_hooks,
-        "reviewer_will_answer_card",
-        lambda *args: pytest.fail("answer went ahead without RWKV-Curve intervals"),
+        reviewer_will_answer_card=lambda *args: pytest.fail(
+            "answer went ahead without RWKV-Curve intervals"
+        ),
     )
     reviewer: Any = Reviewer.__new__(Reviewer)
     reviewer.mw = SimpleNamespace(state="review")
@@ -875,26 +937,7 @@ def test_answer_card_populates_empty_scheduling_states_before_answering(
             built_with.append(states)
             return SimpleNamespace(new_state=states.good)
 
-    class Operation:
-        def __init__(self, after_answer: Callable[[], None]) -> None:
-            self._after_answer = after_answer
-
-        def success(self, callback: Callable[[object], None]) -> object:
-            return self
-
-        def run_in_background(self, *, initiator: object) -> None:
-            self._after_answer()
-
     captured_answers: list[object] = []
-
-    def fake_answer_card(
-        *,
-        parent: object,
-        answer: object,
-        after_answer: Callable[[], None],
-    ) -> Operation:
-        captured_answers.append(answer)
-        return Operation(after_answer)
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = SimpleNamespace(id=123, custom_data='{"v":"reschedule"}')
@@ -909,7 +952,13 @@ def test_answer_card_populates_empty_scheduling_states_before_answering(
         states=SchedulingStates(), rating_from_ease=lambda ease: ease
     )
 
-    monkeypatch.setattr("aqt.reviewer.answer_card", fake_answer_card)
+    _patch(
+        monkeypatch,
+        reviewer_module,
+        answer_card=_answer_card_stub(
+            captured=captured_answers, deliver_callback=False
+        ),
+    )
 
     reviewer._answerCard(3)
 
@@ -937,29 +986,6 @@ def test_answer_card_updates_undo_actions_before_after_answering(monkeypatch) ->
         def state_is_leech(self, new_state: object) -> bool:
             return False
 
-    class Operation:
-        def __init__(self, after_answer: Callable[[], None]) -> None:
-            self._after_answer = after_answer
-            self._callback: Callable[[object], None] | None = None
-
-        def success(self, callback: Callable[[object], None]) -> object:
-            self._callback = callback
-            return self
-
-        def run_in_background(self, *, initiator: object) -> None:
-            assert self._callback is not None
-            self._after_answer()
-            self._callback(SimpleNamespace())
-
-    def fake_answer_card(
-        *,
-        parent: object,
-        answer: object,
-        after_answer: Callable[[], None],
-    ) -> Operation:
-        captured_answers.append(answer)
-        return Operation(after_answer)
-
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = SimpleNamespace(id=123, custom_data="", queue=0)
     reviewer.mw = SimpleNamespace(
@@ -984,13 +1010,16 @@ def test_answer_card_updates_undo_actions_before_after_answering(monkeypatch) ->
     )
     reviewer._after_answering = lambda ease: calls.append("after")
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "record_reviewer_answer",
-        lambda reviewer, card, ease: calls.append("rwkv"),
+    _patch_rwkv(
+        monkeypatch,
+        record_reviewer_answer=lambda reviewer, card, ease: calls.append("rwkv"),
     )
 
-    monkeypatch.setattr("aqt.reviewer.answer_card", fake_answer_card)
+    _patch(
+        monkeypatch,
+        reviewer_module,
+        answer_card=_answer_card_stub(captured=captured_answers),
+    )
 
     reviewer._answerCard(3)
 
@@ -1033,28 +1062,12 @@ def test_after_answering_refreshes_rwkv_queue_order_after_next_card(
         calls.append("install")
         return True
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], None],
-            on_done: Callable[[Future[None]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            calls.append("collection" if uses_collection else "free")
-            value = task()
-            future: Future[object] = Future()
-            future.set_result(value)
-            on_done(future)
-
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=123)
-    reviewer._answeredIds = []
+    reviewer = _after_answering_reviewer(calls)
     reviewer.state = "transition"
     reviewer.mw = SimpleNamespace(
-        taskman=Taskman(),
+        taskman=_ImmediateTaskman(calls),
         update_undo_actions=lambda: calls.append("undo"),
     )
-    reviewer.check_timebox = lambda: False
 
     def next_card() -> None:
         calls.append("next")
@@ -1063,40 +1076,17 @@ def test_after_answering_refreshes_rwkv_queue_order_after_next_card(
 
     reviewer.nextCard = next_card
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        prepare_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "score_reviewer_queue_order_async_work",
-        score_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "install_reviewer_queue_order_async_result",
-        install_reviewer_queue_order_async_result,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_needs_intervening_review_refresh",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "update_reviewer_queue_intervening_reviews",
-        lambda reviewer, card: calls.append(f"intervening:{card.id}"),
+    _patch_rwkv(
+        monkeypatch,
+        prepare_reviewer_queue_order_async_work=prepare_reviewer_queue_order_async_work,
+        score_reviewer_queue_order_async_work=score_reviewer_queue_order_async_work,
+        install_reviewer_queue_order_async_result=install_reviewer_queue_order_async_result,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: True,
+        reviewer_queue_order_needs_intervening_review_refresh=lambda reviewer: True,
+        update_reviewer_queue_intervening_reviews=lambda reviewer, card: calls.append(
+            f"intervening:{card.id}"
+        ),
     )
 
     reviewer._after_answering(3)
@@ -1125,38 +1115,19 @@ def test_after_answering_deferred_refresh_skips_queue_rewrite_without_intervenin
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_before_next_card",
-        lambda reviewer: False,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_needs_intervening_review_refresh",
-        lambda reviewer: False,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "update_reviewer_queue_intervening_reviews",
-        lambda reviewer, card: calls.append("intervening"),
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: True,
+        reviewer_queue_order_refresh_before_next_card=lambda reviewer: False,
+        reviewer_queue_order_needs_intervening_review_refresh=lambda reviewer: False,
+        update_reviewer_queue_intervening_reviews=lambda reviewer, card: calls.append(
+            "intervening"
+        ),
     )
 
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=123)
-    reviewer._answeredIds = []
+    reviewer = _after_answering_reviewer(calls)
     reviewer.state = "transition"
-    reviewer.check_timebox = lambda: False
-    reviewer.nextCard = lambda: calls.append("next")
 
     reviewer._after_answering(3)
 
@@ -1169,31 +1140,13 @@ def test_after_answering_refreshes_rwkv_queue_before_closing_last_card(
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: False,
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: False,
     )
 
-    def prepare_then_next(
-        queued_at: float | None = None,
-        *,
-        answered_card_id: int | None = None,
-        fade_after: bool = False,
-        show_next_card: bool = False,
-    ) -> None:
-        assert queued_at is not None
-        assert fade_after is False
-        calls.append(f"prepare:{answered_card_id}:{show_next_card}")
-
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=123)
-    reviewer._answeredIds = []
+    reviewer = _after_answering_reviewer(calls)
     reviewer._v3 = SimpleNamespace(
         queued_cards=SimpleNamespace(
             new_count=0,
@@ -1201,9 +1154,7 @@ def test_after_answering_refreshes_rwkv_queue_before_closing_last_card(
             review_count=1,
         )
     )
-    reviewer.check_timebox = lambda: False
-    reviewer.nextCard = lambda: calls.append("next")
-    reviewer._prepare_rwkv_queue_order_then_next_card = prepare_then_next
+    reviewer._prepare_rwkv_queue_order_then_next_card = _record_prepare_then_next(calls)
 
     reviewer._after_answering(3)
 
@@ -1223,31 +1174,13 @@ def test_after_answering_refreshes_rwkv_queue_before_leaving_reviews(
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: False,
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: False,
     )
 
-    def prepare_then_next(
-        queued_at: float | None = None,
-        *,
-        answered_card_id: int | None = None,
-        fade_after: bool = False,
-        show_next_card: bool = False,
-    ) -> None:
-        assert queued_at is not None
-        assert fade_after is False
-        calls.append(f"prepare:{answered_card_id}:{show_next_card}")
-
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=123)
-    reviewer._answeredIds = []
+    reviewer = _after_answering_reviewer(calls)
     reviewer._v3 = SimpleNamespace(
         queued_cards=SimpleNamespace(
             new_count=new_count,
@@ -1256,9 +1189,7 @@ def test_after_answering_refreshes_rwkv_queue_before_leaving_reviews(
         ),
         top_card=lambda: SimpleNamespace(queue=reviewer_module.QueuedCards.REVIEW),
     )
-    reviewer.check_timebox = lambda: False
-    reviewer.nextCard = lambda: calls.append("next")
-    reviewer._prepare_rwkv_queue_order_then_next_card = prepare_then_next
+    reviewer._prepare_rwkv_queue_order_then_next_card = _record_prepare_then_next(calls)
 
     reviewer._after_answering(1)
 
@@ -1271,32 +1202,17 @@ def test_last_queued_card_uses_async_snapshot_and_advances_when_unavailable(
 ) -> None:
     calls: list[str] = []
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], object],
-            on_done: Callable[[Future[object]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            calls.append("collection" if uses_collection else "free")
-            future: Future[object] = Future()
-            future.set_result(task())
-            on_done(future)
-
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        lambda reviewer: calls.append("build") or None,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order",
-        lambda reviewer: pytest.fail("last-card refresh must not use legacy fallback"),
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prewarm_reviewer_queue_score_cache",
-        lambda *args, **kwargs: pytest.fail("failed snapshot must not prewarm"),
+    _patch_rwkv(
+        monkeypatch,
+        prepare_reviewer_queue_order_async_work=lambda reviewer: (
+            calls.append("build") or None
+        ),
+        prepare_reviewer_queue_order=lambda reviewer: pytest.fail(
+            "last-card refresh must not use legacy fallback"
+        ),
+        prewarm_reviewer_queue_score_cache=lambda *args, **kwargs: pytest.fail(
+            "failed snapshot must not prewarm"
+        ),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -1304,7 +1220,7 @@ def test_last_queued_card_uses_async_snapshot_and_advances_when_unavailable(
     reviewer.state = "transition"
     reviewer._review_card_generation = 7
     reviewer.mw = SimpleNamespace(
-        taskman=Taskman(),
+        taskman=_ImmediateTaskman(calls),
         update_undo_actions=lambda: calls.append("undo"),
     )
 
@@ -1362,32 +1278,11 @@ def test_required_rwkv_queue_refresh_waits_and_retries_stale_install(
         calls.append("install:second")
         return True
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], object],
-            on_done: Callable[[Future[object]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            calls.append("collection" if uses_collection else "free")
-            future: Future[object] = Future()
-            future.set_result(task())
-            on_done(future)
-
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        prepare_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "score_reviewer_queue_order_async_work",
-        score_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "install_reviewer_queue_order_async_result",
-        install_reviewer_queue_order_async_result,
+    _patch_rwkv(
+        monkeypatch,
+        prepare_reviewer_queue_order_async_work=prepare_reviewer_queue_order_async_work,
+        score_reviewer_queue_order_async_work=score_reviewer_queue_order_async_work,
+        install_reviewer_queue_order_async_result=install_reviewer_queue_order_async_result,
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -1395,7 +1290,7 @@ def test_required_rwkv_queue_refresh_waits_and_retries_stale_install(
     reviewer.state = "transition"
     reviewer._review_card_generation = 7
     reviewer.mw = SimpleNamespace(
-        taskman=Taskman(),
+        taskman=_ImmediateTaskman(calls),
         update_undo_actions=lambda: calls.append("undo"),
     )
 
@@ -1441,15 +1336,6 @@ def test_rwkv_queue_refresh_coalesces_overlapping_requests(monkeypatch) -> None:
     completed: list[str] = []
     build_count = 0
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], object],
-            on_done: Callable[[Future[object]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            jobs.append((task, on_done, uses_collection))
-
     def prepare(reviewer: object) -> object:
         nonlocal build_count
         build_count += 1
@@ -1465,27 +1351,18 @@ def test_rwkv_queue_refresh_coalesces_overlapping_requests(monkeypatch) -> None:
         calls.append(f"install:{getattr(result, 'number')}")
         return True
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        prepare,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "score_reviewer_queue_order_async_work",
-        score,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "install_reviewer_queue_order_async_result",
-        install,
+    _patch_rwkv(
+        monkeypatch,
+        prepare_reviewer_queue_order_async_work=prepare,
+        score_reviewer_queue_order_async_work=score,
+        install_reviewer_queue_order_async_result=install,
     )
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = SimpleNamespace(id=123)
     reviewer._review_card_generation = 1
     reviewer.mw = SimpleNamespace(
-        taskman=Taskman(),
+        taskman=_QueuedTaskman(jobs),
         update_undo_actions=lambda: calls.append("undo"),
     )
 
@@ -1566,22 +1443,7 @@ def test_after_answering_interval_refresh_prefetches_during_next_question(
                 review_count=7,
             )
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], None],
-            on_done: Callable[[Future[None]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            calls.append("collection" if uses_collection else "free")
-            value = task()
-            future: Future[object] = Future()
-            future.set_result(value)
-            on_done(future)
-
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=222)
-    reviewer._answeredIds = [111]
+    reviewer = _after_answering_reviewer(calls, card_id=222, answered=[111])
     reviewer.state = "transition"
     reviewer._review_card_generation = 4
     reviewer.mw = SimpleNamespace(
@@ -1589,13 +1451,10 @@ def test_after_answering_interval_refresh_prefetches_during_next_question(
             conf={"dueCounts": True},
             sched=Scheduler(),
         ),
-        taskman=Taskman(),
+        taskman=_ImmediateTaskman(calls),
         update_undo_actions=lambda: calls.append("undo"),
     )
-    reviewer.bottom = SimpleNamespace(
-        web=SimpleNamespace(eval=lambda script: bottom_scripts.append(script))
-    )
-    reviewer.check_timebox = lambda: False
+    reviewer.bottom = SimpleNamespace(web=SimpleNamespace(eval=bottom_scripts.append))
 
     def next_card() -> None:
         calls.append("next:333")
@@ -1616,40 +1475,19 @@ def test_after_answering_interval_refresh_prefetches_during_next_question(
 
     reviewer.nextCard = next_card
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        prepare_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "score_reviewer_queue_order_async_work",
-        score_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "install_reviewer_queue_order_async_result",
-        install_reviewer_queue_order_async_result,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: len(reviewer._answeredIds) % 2 == 0,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_needs_intervening_review_refresh",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "update_reviewer_queue_intervening_reviews",
-        lambda reviewer, card: calls.append(f"intervening:{card.id}"),
+    _patch_rwkv(
+        monkeypatch,
+        prepare_reviewer_queue_order_async_work=prepare_reviewer_queue_order_async_work,
+        score_reviewer_queue_order_async_work=score_reviewer_queue_order_async_work,
+        install_reviewer_queue_order_async_result=install_reviewer_queue_order_async_result,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: (
+            len(reviewer._answeredIds) % 2 == 0
+        ),
+        reviewer_queue_order_needs_intervening_review_refresh=lambda reviewer: True,
+        update_reviewer_queue_intervening_reviews=lambda reviewer, card: calls.append(
+            f"intervening:{card.id}"
+        ),
     )
 
     reviewer._after_answering(3)
@@ -1694,9 +1532,7 @@ def test_deferred_rwkv_count_update_ignores_stale_card_generation() -> None:
     reviewer._review_card_generation = 6
     reviewer._rwkv_remaining_count_override = (5, None)
     reviewer._v3 = SimpleNamespace(queued_cards=queued_cards)
-    reviewer.bottom = SimpleNamespace(
-        web=SimpleNamespace(eval=lambda script: scripts.append(script))
-    )
+    reviewer.bottom = SimpleNamespace(web=SimpleNamespace(eval=scripts.append))
 
     reviewer._finish_rwkv_remaining_count_refresh(
         card_id=333,
@@ -1725,9 +1561,7 @@ def test_failed_deferred_rwkv_count_refresh_restores_queued_count() -> None:
     reviewer._review_card_generation = 5
     reviewer._rwkv_remaining_count_override = (5, None)
     reviewer._v3 = SimpleNamespace(queued_cards=queued_cards)
-    reviewer.bottom = SimpleNamespace(
-        web=SimpleNamespace(eval=lambda script: scripts.append(script))
-    )
+    reviewer.bottom = SimpleNamespace(web=SimpleNamespace(eval=scripts.append))
 
     reviewer._finish_rwkv_remaining_count_refresh(
         card_id=333,
@@ -1744,36 +1578,14 @@ def test_after_answering_rwkv_new_gather_refreshes_before_next_card(
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_before_next_card",
-        lambda reviewer: True,
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: True,
+        reviewer_queue_order_refresh_before_next_card=lambda reviewer: True,
     )
 
-    def prepare_then_next(
-        queued_at: float | None = None,
-        *,
-        answered_card_id: int | None = None,
-        fade_after: bool = False,
-        show_next_card: bool = False,
-    ) -> None:
-        assert queued_at is not None
-        assert fade_after is False
-        calls.append(f"prepare:{answered_card_id}:{show_next_card}")
-
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=222)
-    reviewer._answeredIds = [111]
+    reviewer = _after_answering_reviewer(calls, card_id=222, answered=[111])
     reviewer._v3 = SimpleNamespace(
         queued_cards=SimpleNamespace(
             new_count=2,
@@ -1781,9 +1593,7 @@ def test_after_answering_rwkv_new_gather_refreshes_before_next_card(
             review_count=0,
         )
     )
-    reviewer.check_timebox = lambda: False
-    reviewer.nextCard = lambda: calls.append("next")
-    reviewer._prepare_rwkv_queue_order_then_next_card = prepare_then_next
+    reviewer._prepare_rwkv_queue_order_then_next_card = _record_prepare_then_next(calls)
 
     reviewer._after_answering(3)
 
@@ -1796,27 +1606,14 @@ def test_after_answering_skips_rwkv_queue_order_until_refresh_due(
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order",
-        lambda reviewer: calls.append("prepare"),
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: False,
+    _patch_rwkv(
+        monkeypatch,
+        prepare_reviewer_queue_order=lambda reviewer: calls.append("prepare"),
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: False,
     )
 
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=123)
-    reviewer._answeredIds = []
-    reviewer.check_timebox = lambda: False
-    reviewer.nextCard = lambda: calls.append("next")
+    reviewer = _after_answering_reviewer(calls)
 
     reviewer._after_answering(3)
 
@@ -1828,37 +1625,18 @@ def test_after_answering_updates_repeat_guards_between_full_refreshes(
     monkeypatch,
 ) -> None:
     calls: list[str] = []
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_refresh_due",
-        lambda reviewer: False,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_needs_intervening_review_refresh",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "update_reviewer_queue_intervening_reviews",
-        lambda reviewer, card: calls.append("guards"),
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "refresh_answered_card_queue_score",
-        lambda reviewer, card: calls.append("score"),
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        reviewer_queue_order_refresh_due=lambda reviewer: False,
+        reviewer_queue_order_needs_intervening_review_refresh=lambda reviewer: True,
+        update_reviewer_queue_intervening_reviews=lambda reviewer, card: calls.append(
+            "guards"
+        ),
+        refresh_answered_card_queue_score=lambda reviewer, card: calls.append("score"),
     )
 
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=123)
-    reviewer._answeredIds = []
-    reviewer.check_timebox = lambda: False
-    reviewer.nextCard = lambda: calls.append("next")
+    reviewer = _after_answering_reviewer(calls)
 
     reviewer._after_answering(3)
 
@@ -1870,22 +1648,13 @@ def test_after_answering_without_rwkv_queue_order_fetches_next_immediately(
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order",
-        lambda reviewer: calls.append("prepare"),
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: False,
+    _patch_rwkv(
+        monkeypatch,
+        prepare_reviewer_queue_order=lambda reviewer: calls.append("prepare"),
+        reviewer_queue_order_enabled=lambda reviewer: False,
     )
 
-    reviewer = Reviewer.__new__(Reviewer)
-    reviewer.card = SimpleNamespace(id=123)
-    reviewer._answeredIds = []
-    reviewer.check_timebox = lambda: False
-    reviewer.nextCard = lambda: calls.append("next")
+    reviewer = _after_answering_reviewer(calls)
 
     reviewer._after_answering(3)
 
@@ -1896,19 +1665,6 @@ def test_cleanup_triggers_rwkv_queue_order_exit_refresh(monkeypatch) -> None:
     calls: list[str] = []
     work = object()
     result = object()
-
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], object],
-            on_done: Callable[[Future[object]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            calls.append("collection" if uses_collection else "free")
-            value = task()
-            future: Future[object] = Future()
-            future.set_result(value)
-            on_done(future)
 
     def prepare_reviewer_queue_order_async_work(
         reviewer: object,
@@ -1931,32 +1687,19 @@ def test_cleanup_triggers_rwkv_queue_order_exit_refresh(monkeypatch) -> None:
         calls.append("install")
         return True
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_exit_refresh_needed",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        prepare_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "score_reviewer_queue_order_async_work",
-        score_reviewer_queue_order_async_work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "install_reviewer_queue_order_async_result",
-        install_reviewer_queue_order_async_result,
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_exit_refresh_needed=lambda reviewer: True,
+        prepare_reviewer_queue_order_async_work=prepare_reviewer_queue_order_async_work,
+        score_reviewer_queue_order_async_work=score_reviewer_queue_order_async_work,
+        install_reviewer_queue_order_async_result=install_reviewer_queue_order_async_result,
     )
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = SimpleNamespace(id=123)
     reviewer._answeredIds = [123]
     reviewer.auto_advance_enabled = True
     reviewer.mw = SimpleNamespace(
-        taskman=Taskman(),
+        taskman=_ImmediateTaskman(calls),
         update_undo_actions=lambda: calls.append("undo"),
     )
 
@@ -1980,15 +1723,10 @@ def test_cleanup_skips_rwkv_queue_order_exit_refresh_without_answers(
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_exit_refresh_needed",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order",
-        lambda reviewer: calls.append("prepare"),
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_exit_refresh_needed=lambda reviewer: True,
+        prepare_reviewer_queue_order=lambda reviewer: calls.append("prepare"),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -2010,47 +1748,24 @@ def test_refresh_queues_with_rwkv_queue_order_prepares_before_first_card(
     work = object()
     result = object()
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], None],
-            on_done: Callable[[Future[None]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            calls.append("collection" if uses_collection else "free")
-            future: Future[object] = Future()
-            future.set_result(task())
-            on_done(future)
-
     def next_card() -> None:
         calls.append("next")
         reviewer.card = SimpleNamespace(id=123)
         reviewer.state = "question"
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        lambda reviewer: calls.append("prepare") or work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "score_reviewer_queue_order_async_work",
-        lambda value, **kwargs: calls.append("score") or result,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "install_reviewer_queue_order_async_result",
-        lambda reviewer, value: calls.append("install") or True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prewarm_reviewer_queue_score_cache",
-        lambda *args, **kwargs: pytest.fail(
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        prepare_reviewer_queue_order_async_work=lambda reviewer: (
+            calls.append("prepare") or work
+        ),
+        score_reviewer_queue_order_async_work=lambda value, **kwargs: (
+            calls.append("score") or result
+        ),
+        install_reviewer_queue_order_async_result=lambda reviewer, value: (
+            calls.append("install") or True
+        ),
+        prewarm_reviewer_queue_score_cache=lambda *args, **kwargs: pytest.fail(
             "installed queue scores must not trigger a redundant prewarm"
         ),
     )
@@ -2060,7 +1775,7 @@ def test_refresh_queues_with_rwkv_queue_order_prepares_before_first_card(
     reviewer.state = "overview"
     reviewer._refresh_needed = RefreshNeeded.QUEUES
     reviewer.mw = SimpleNamespace(
-        taskman=Taskman(),
+        taskman=_ImmediateTaskman(calls),
         fade_in_webview=lambda: calls.append("fade"),
     )
     reviewer.nextCard = next_card
@@ -2087,42 +1802,23 @@ def test_study_queue_refresh_with_rwkv_queue_order_prepares_before_replacing_cur
     work = object()
     result = object()
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], None],
-            on_done: Callable[[Future[None]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            calls.append("collection" if uses_collection else "free")
-            future: Future[object] = Future()
-            future.set_result(task())
-            on_done(future)
-
     def next_card() -> None:
         calls.append("next")
         reviewer.card = SimpleNamespace(id=456)
         reviewer.state = "question"
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        lambda reviewer: calls.append("prepare") or work,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "score_reviewer_queue_order_async_work",
-        lambda value, **kwargs: calls.append("score") or result,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "install_reviewer_queue_order_async_result",
-        lambda reviewer, value: calls.append("install") or True,
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        prepare_reviewer_queue_order_async_work=lambda reviewer: (
+            calls.append("prepare") or work
+        ),
+        score_reviewer_queue_order_async_work=lambda value, **kwargs: (
+            calls.append("score") or result
+        ),
+        install_reviewer_queue_order_async_result=lambda reviewer, value: (
+            calls.append("install") or True
+        ),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -2130,7 +1826,7 @@ def test_study_queue_refresh_with_rwkv_queue_order_prepares_before_replacing_cur
     reviewer.state = "question"
     reviewer._refresh_needed = None
     reviewer.mw = SimpleNamespace(
-        taskman=Taskman(),
+        taskman=_ImmediateTaskman(calls),
         fade_in_webview=lambda: calls.append("fade"),
     )
     reviewer.nextCard = next_card
@@ -2180,18 +1876,18 @@ def test_bury_current_rwkv_undo_restored_card_refreshes_queue(monkeypatch) -> No
         assert kwargs == {"fade_after": True, "show_next_card": True}
         calls.append("prepare")
 
-    monkeypatch.setattr(reviewer_module, "bury_cards", bury_cards)
-    monkeypatch.setattr(reviewer_module, "tooltip", calls.append)
-    monkeypatch.setattr(
+    _patch(
+        monkeypatch,
+        reviewer_module,
+        bury_cards=bury_cards,
+        tooltip=calls.append,
+    )
+    _patch(
+        monkeypatch,
         reviewer_module.tr,
-        "studying_cards_buried",
-        lambda *, count: f"buried:{count}",
+        studying_cards_buried=lambda *, count: f"buried:{count}",
     )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
+    _patch_rwkv(monkeypatch, reviewer_queue_order_enabled=lambda reviewer: True)
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = SimpleNamespace(id=123, load=lambda: None)
@@ -2219,15 +1915,10 @@ def test_study_queue_refresh_with_rwkv_undo_card_skips_queue_order_prepare(
         reviewer.card = SimpleNamespace(id=456)
         reviewer.state = "question"
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order",
-        lambda reviewer: calls.append("prepare"),
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        prepare_reviewer_queue_order=lambda reviewer: calls.append("prepare"),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -2259,15 +1950,10 @@ def test_study_queue_refresh_with_rwkv_undo_card_runs_when_unfocused(
         reviewer.card = SimpleNamespace(id=456)
         reviewer.state = "question"
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order",
-        lambda reviewer: calls.append("prepare"),
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        prepare_reviewer_queue_order=lambda reviewer: calls.append("prepare"),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -2276,9 +1962,9 @@ def test_study_queue_refresh_with_rwkv_undo_card_runs_when_unfocused(
     reviewer._refresh_needed = None
     reviewer.mw = SimpleNamespace(fade_in_webview=lambda: calls.append("fade"))
     reviewer.nextCard = next_card
-    reviewer._prepare_rwkv_queue_order_then_next_card = lambda *args, **kwargs: (
-        _ for _ in ()
-    ).throw(AssertionError("undo-restored card should not wait for ascending order"))
+    reviewer._prepare_rwkv_queue_order_then_next_card = _fail(
+        "undo-restored card should not wait for ascending order"
+    )
     aqt.rwkv_scheduler.queue_reviewer_undo_card_ids(reviewer, [456])
 
     changes = OpChanges()
@@ -2296,16 +1982,8 @@ def test_study_queue_refresh_while_rwkv_undo_restored_card_is_active_is_ignored(
     monkeypatch,
     focused: bool,
 ) -> None:
-    def fail(*args: object, **kwargs: object) -> None:
-        raise AssertionError(
-            "undo-restored card should not be replaced by queue refresh"
-        )
-
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        fail,
-    )
+    fail = _fail("undo-restored card should not be replaced by queue refresh")
+    _patch_rwkv(monkeypatch, reviewer_queue_order_enabled=fail)
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = SimpleNamespace(id=456, load=lambda: None)
@@ -2331,22 +2009,18 @@ def test_study_queue_refresh_while_rwkv_undo_restored_card_is_active_is_ignored(
 def test_redo_of_the_undo_restored_card_shows_the_next_card(monkeypatch) -> None:
     calls: list[str] = []
 
-    def fail(*args: object, **kwargs: object) -> None:
-        raise AssertionError("the redone card must not stay on screen")
+    fail = _fail("the redone card must not stay on screen")
 
     def prepare_then_next(*args: object, **kwargs: object) -> None:
         assert kwargs == {"fade_after": True, "show_next_card": True}
         calls.append("prepare")
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "_invalidate_reviewer_transient_scores_after_redo",
-        lambda reviewer, card_ids: None,
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        _invalidate_reviewer_transient_scores_after_redo=lambda reviewer, card_ids: (
+            None
+        ),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -2385,11 +2059,7 @@ def test_study_queue_refresh_advances_past_deleted_rwkv_undo_restored_card(
         reviewer.nextCard()
         reviewer.mw.fade_in_webview()
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
+    _patch_rwkv(monkeypatch, reviewer_queue_order_enabled=lambda reviewer: True)
 
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = DeletedCard()
@@ -2441,29 +2111,13 @@ def test_deleted_card_is_cleared_and_blocked_while_rwkv_queue_refreshes(
         def load(self) -> None:
             raise reviewer_module.NotFoundError("No such card", None, None, None)
 
-    class Taskman:
-        def run_in_background(
-            self,
-            task: Callable[[], object],
-            on_done: Callable[[Future[object]], None],
-            uses_collection: bool = True,
-        ) -> None:
-            jobs.append((task, on_done, uses_collection))
-
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: True,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order_async_work",
-        lambda reviewer: None,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "defer_reviewer_backend_cache_restore",
-        lambda reviewer, *, reason: deferred_cache_restores.append(reason),
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: True,
+        prepare_reviewer_queue_order_async_work=lambda reviewer: None,
+        defer_reviewer_backend_cache_restore=lambda reviewer, *, reason: (
+            deferred_cache_restores.append(reason)
+        ),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -2489,7 +2143,7 @@ def test_deleted_card_is_cleared_and_blocked_while_rwkv_queue_refreshes(
     reviewer.nextCard = next_card
     reviewer.mw = SimpleNamespace(
         state="review",
-        taskman=Taskman(),
+        taskman=_QueuedTaskman(jobs),
         fade_in_webview=lambda: calls.append("fade"),
         update_undo_actions=lambda: calls.append("undo"),
     )
@@ -2527,10 +2181,7 @@ def test_deleted_card_is_cleared_and_blocked_while_rwkv_queue_refreshes(
 def test_enter_on_rwkv_undo_restored_card_with_pending_refresh_shows_answer() -> None:
     calls: list[str] = []
 
-    def fail(*args: object, **kwargs: object) -> None:
-        raise AssertionError(
-            "pending queue refresh should not replace undo-restored card on Enter"
-        )
+    fail = _fail("pending queue refresh should not replace undo-restored card on Enter")
 
     class Web:
         def evalWithCallback(
@@ -2744,31 +2395,6 @@ def test_answer_rwkv_undo_restored_card_uses_rebuilt_queue(
         def state_is_leech(self, new_state: object) -> bool:
             return False
 
-    class Operation:
-        callback: Callable[[object], None] | None = None
-
-        def __init__(self, after_answer: Callable[[], None]) -> None:
-            self._after_answer = after_answer
-
-        def success(self, callback: Callable[[object], None]) -> object:
-            self.callback = callback
-            return self
-
-        def run_in_background(self, *, initiator: object) -> None:
-            calls.append("run")
-            assert self.callback is not None
-            self._after_answer()
-            self.callback(SimpleNamespace())
-
-    def fake_answer_card(
-        *,
-        parent: object,
-        answer: object,
-        after_answer: Callable[[], None],
-    ) -> Operation:
-        calls.append("answer")
-        return Operation(after_answer)
-
     reviewer = Reviewer.__new__(Reviewer)
     reviewer.card = SimpleNamespace(id=123, custom_data="", queue=0)
     reviewer.mw = SimpleNamespace(
@@ -2785,11 +2411,17 @@ def test_answer_rwkv_undo_restored_card_uses_rebuilt_queue(
     )
     reviewer._after_answering = lambda ease: calls.append(f"after:{ease}")
 
-    monkeypatch.setattr("aqt.reviewer.answer_card", fake_answer_card)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "invalidate_reviewer_queue_for_card_answer",
-        lambda *args, **kwargs: pytest.fail(
+    _patch(
+        monkeypatch,
+        reviewer_module,
+        answer_card=_answer_card_stub(
+            on_call=lambda: calls.append("answer"),
+            on_run=lambda: calls.append("run"),
+        ),
+    )
+    _patch_rwkv(
+        monkeypatch,
+        invalidate_reviewer_queue_for_card_answer=lambda *args, **kwargs: pytest.fail(
             "a restored card on the real queue must not invalidate it before answer"
         ),
     )
@@ -2823,15 +2455,10 @@ def test_refresh_queues_without_rwkv_queue_order_prepares_before_next_card(
 ) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "reviewer_queue_order_enabled",
-        lambda reviewer: False,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_queue_order",
-        lambda reviewer: calls.append("prepare"),
+    _patch_rwkv(
+        monkeypatch,
+        reviewer_queue_order_enabled=lambda reviewer: False,
+        prepare_reviewer_queue_order=lambda reviewer: calls.append("prepare"),
     )
 
     reviewer = Reviewer.__new__(Reviewer)
@@ -2867,20 +2494,6 @@ def test_answer_card_updates_rwkv_state_used_by_other_card(
         def config_dict_for_deck_id(self, deck_id: int) -> dict[str, object]:
             return {"id": deck_id * 10, "rwkvReviewEnabled": True}
 
-    class Operation:
-        def __init__(self, after_answer: Callable[[], None]) -> None:
-            self._after_answer = after_answer
-            self._callback: Callable[[object], None] | None = None
-
-        def success(self, callback: Callable[[object], None]) -> object:
-            self._callback = callback
-            return self
-
-        def run_in_background(self, *, initiator: object) -> None:
-            assert self._callback is not None
-            self._after_answer()
-            self._callback(SimpleNamespace())
-
     class RwkvRuntime:
         def review(
             self,
@@ -2913,14 +2526,6 @@ def test_answer_card_updates_rwkv_state_used_by_other_card(
                 preset_state=("preset", review_input.identity.preset_id),
                 global_state=review_count + 1,
             )
-
-    def fake_answer_card(
-        *,
-        parent: object,
-        answer: object,
-        after_answer: Callable[[], None],
-    ) -> Operation:
-        return Operation(after_answer)
 
     previous_backend = aqt.rwkv_scheduler.set_reviewer_backend(
         aqt.rwkv_scheduler.RwkvStatefulReviewerBackend(RwkvRuntime())
@@ -2955,7 +2560,7 @@ def test_answer_card_updates_rwkv_state_used_by_other_card(
         rating_from_ease=lambda ease: ease,
     )
 
-    monkeypatch.setattr("aqt.reviewer.answer_card", fake_answer_card)
+    _patch(monkeypatch, reviewer_module, answer_card=_answer_card_stub())
 
     try:
         before = aqt.rwkv_scheduler.update_reviewer_scheduling_states(
@@ -3048,13 +2653,10 @@ def test_answer_buttons_show_no_intervals_for_rwkv_instant(
 ) -> None:
     """Pins spec/scheduling.md#sched.rwkv-instant-no-intervals"""
     monkeypatch.setattr(reviewer_module, "V3Scheduler", _AnswerButtonsSched)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "update_reviewer_scheduling_states",
-        lambda states, reviewer, card: states,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler, "answer_intervals_hidden", lambda reviewer, card: hidden
+    _patch_rwkv(
+        monkeypatch,
+        update_reviewer_scheduling_states=lambda states, reviewer, card: states,
+        answer_intervals_hidden=lambda reviewer, card: hidden,
     )
     monkeypatch.setattr(
         aqt, "mw", SimpleNamespace(pm=SimpleNamespace(get_answer_key=lambda i: None))
@@ -3102,11 +2704,7 @@ def test_show_does_not_load_a_stored_custom_scheduling_script(
     reviewer._set_review_answer_actions_blocked = lambda blocked: None
     reviewer._shortcutKeys = lambda: []
     reviewer.refresh_if_needed = lambda: None
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "configure_reviewer_backend_from_environment",
-        lambda: None,
-    )
+    _patch_rwkv(monkeypatch, configure_reviewer_backend_from_environment=lambda: None)
 
     reviewer.show()
 
@@ -3123,21 +2721,8 @@ def test_a_failed_state_preparation_leaves_the_next_ask_to_the_backed_off_retry(
     shots: list[tuple[int, Callable[[], None]]] = []
     evals: list[str] = []
     tasks: list[tuple[Callable[[], object], Callable[[Any], None]]] = []
-    monkeypatch.setattr(aqt.rwkv_scheduler, "rwkv_model_available", lambda: True)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler, "answer_intervals_pending", lambda reviewer, card: True
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_unavailable",
-        lambda reviewer, card: False,
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "prepare_reviewer_backend_for_answer_buttons",
-        lambda target: False,
-    )
-    reviewer = _rwkv_curve_waiting_reviewer(evals, shots, tasks)
+    _stub_curve(monkeypatch, prepare=lambda target: False)
+    reviewer = _answer_buttons_reviewer(evals, shots, tasks)
 
     reviewer._showEaseButtons()
     assert len(tasks) == 1
@@ -3167,18 +2752,8 @@ def test_answer_buttons_ask_again_when_the_rwkv_state_is_rebuilt(
     evals: list[str] = []
     tasks: list[tuple[Callable[[], object], Callable[[Any], None]]] = []
     pending = [True]
-    monkeypatch.setattr(aqt.rwkv_scheduler, "rwkv_model_available", lambda: True)
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_pending",
-        lambda reviewer, card: pending[0],
-    )
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "answer_intervals_unavailable",
-        lambda reviewer, card: False,
-    )
-    reviewer = _rwkv_curve_waiting_reviewer(evals, shots, tasks)
+    _stub_curve(monkeypatch, pending=lambda: pending[0])
+    reviewer = _answer_buttons_reviewer(evals, shots, tasks)
     reviewer._rwkv_intervals_wait_started = 0.0
     reviewer._rwkv_intervals_retry_ms = 1000
 
