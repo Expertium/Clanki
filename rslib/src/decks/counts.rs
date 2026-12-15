@@ -89,38 +89,32 @@ impl Collection {
         clear_rwkv_instant_review_counts(counts, decks, configs);
 
         let deck_count_scores = self.take_rwkv_deck_count_scores_for_day(timing.days_elapsed);
-        if !deck_count_scores.is_empty() {
-            let filtered_review_counts = self.storage.filtered_review_counts_by_original_deck()?;
-            let context = RwkvReviewCountContext {
-                decks,
-                configs,
-                timing,
-                filtered_review_counts: &filtered_review_counts,
-            };
-            let result = deck_count_scores
-                .iter()
-                .try_for_each(|(&score_deck_id, scores)| {
-                    self.apply_rwkv_score_scope_counts(counts, &context, score_deck_id, scores)
-                });
-            self.restore_rwkv_deck_count_scores(timing.days_elapsed, deck_count_scores);
-            result?;
+        let single_scores = if deck_count_scores.is_empty() {
+            self.rwkv_review_queue_scores_for_day(timing.days_elapsed)
+        } else {
+            None
+        };
+        if deck_count_scores.is_empty() && single_scores.is_none() {
             return Ok(());
         }
-
-        if let Some((score_deck_id, scores)) =
-            self.rwkv_review_queue_scores_for_day(timing.days_elapsed)
-        {
-            let filtered_review_counts = self.storage.filtered_review_counts_by_original_deck()?;
-            let context = RwkvReviewCountContext {
-                decks,
-                configs,
-                timing,
-                filtered_review_counts: &filtered_review_counts,
-            };
+        let filtered_review_counts = self.storage.filtered_review_counts_by_original_deck()?;
+        let context = RwkvReviewCountContext {
+            decks,
+            configs,
+            timing,
+            filtered_review_counts: &filtered_review_counts,
+        };
+        if let Some((score_deck_id, scores)) = single_scores {
             self.apply_rwkv_score_scope_counts(counts, &context, score_deck_id, &scores)?;
+            return Ok(());
         }
-
-        Ok(())
+        let result = deck_count_scores
+            .iter()
+            .try_for_each(|(&score_deck_id, scores)| {
+                self.apply_rwkv_score_scope_counts(counts, &context, score_deck_id, scores)
+            });
+        self.restore_rwkv_deck_count_scores(timing.days_elapsed, deck_count_scores);
+        result
     }
 
     fn apply_rwkv_score_scope_counts(

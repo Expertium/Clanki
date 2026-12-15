@@ -263,8 +263,7 @@ fn bench_fsrs_optimize() -> Result<()> {
                 if prepared.items.is_empty() {
                     continue;
                 }
-                let current = prepared.current_params.clone();
-                let trained = compute_parameters(ComputeParametersInput {
+                let input = ComputeParametersInput {
                     training_config: None,
                     train_set: prepared.items.clone(),
                     card_ids: Some(prepared.item_card_ids.clone()),
@@ -273,26 +272,14 @@ fn bench_fsrs_optimize() -> Result<()> {
                     enable_sched_penalties: prepared.enable_scheduling_penalties,
                     model_version: ComputeParametersVersion::Fsrs7,
                     num_relearning_steps: Some(prepared.num_of_relearning_steps),
-                })?;
+                };
+                let trained = compute_parameters(input.clone())?;
                 let (items, current_loss, trained_loss) = (
                     prepared.items.len(),
-                    log_loss(&current, &prepared),
+                    log_loss(&prepared.current_params, &prepared),
                     log_loss(&trained, &prepared),
                 );
-                let splits = evaluate_with_time_series_splits(
-                    ComputeParametersInput {
-                        training_config: None,
-                        train_set: prepared.items.clone(),
-                        card_ids: Some(prepared.item_card_ids.clone()),
-                        progress: None,
-                        enable_short_term: true,
-                        enable_sched_penalties: prepared.enable_scheduling_penalties,
-                        model_version: ComputeParametersVersion::Fsrs7,
-                        num_relearning_steps: Some(prepared.num_of_relearning_steps),
-                    },
-                    |_| true,
-                )
-                .ok();
+                let splits = evaluate_with_time_series_splits(input, |_| true).ok();
                 let kept = compute_params_from_prepared(prepared, None, false)?.params;
                 presets.push(serde_json::json!({
                     "preset": config.name, "items": items,

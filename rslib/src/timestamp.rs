@@ -108,23 +108,19 @@ impl TimestampMillis {
 }
 
 fn elapsed() -> time::Duration {
+    let mut elap = time::SystemTime::now()
+        .duration_since(time::SystemTime::UNIX_EPOCH)
+        .unwrap();
     if *crate::PYTHON_UNIT_TESTS {
         // shift clock around rollover time to accommodate Python tests that make bad
         // assumptions. we should update the tests in the future and remove this
         // hack.
-        let mut elap = time::SystemTime::now()
-            .duration_since(time::SystemTime::UNIX_EPOCH)
-            .unwrap();
         let now = Local::now();
         if now.hour() >= 2 && now.hour() < 4 {
             elap -= time::Duration::from_secs(60 * 60 * 2);
         }
-        elap
-    } else {
-        time::SystemTime::now()
-            .duration_since(time::SystemTime::UNIX_EPOCH)
-            .unwrap()
     }
+    elap
 }
 
 #[cfg(test)]

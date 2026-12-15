@@ -49,10 +49,7 @@ impl CardQueues {
     /// Increase the cutoff to the current time, and increase the learning count
     /// for any new cards that now fall within the cutoff.
     pub(super) fn update_learning_cutoff_and_count(&mut self) -> CutoffSnapshot {
-        let change = CutoffSnapshot {
-            learning_count: self.counts.learning,
-            learning_cutoff: self.current_learning_cutoff,
-        };
+        let change = self.cutoff_snapshot();
         let last_ahead_cutoff = self.current_learn_ahead_cutoff();
         self.current_learning_cutoff = TimestampSecs::now();
         let new_ahead_cutoff = self.current_learn_ahead_cutoff();
@@ -89,15 +86,15 @@ impl CardQueues {
         Some(self.requeue_learning_entry(entry))
     }
 
-    pub(super) fn cutoff_snapshot(&self) -> Box<CutoffSnapshot> {
-        Box::new(CutoffSnapshot {
+    fn cutoff_snapshot(&self) -> CutoffSnapshot {
+        CutoffSnapshot {
             learning_count: self.counts.learning,
             learning_cutoff: self.current_learning_cutoff,
-        })
+        }
     }
 
     pub(super) fn restore_cutoff(&mut self, change: &CutoffSnapshot) -> Box<CutoffSnapshot> {
-        let current = self.cutoff_snapshot();
+        let current = Box::new(self.cutoff_snapshot());
         self.counts.learning = change.learning_count;
         self.current_learning_cutoff = change.learning_cutoff;
         current
@@ -155,20 +152,16 @@ impl CardQueues {
         &mut self,
         card_id: CardId,
     ) -> Option<LearningQueueEntry> {
-        if let Some(position) = self.intraday_learning.iter().position(|e| e.id == card_id) {
-            let entry = self.intraday_learning.remove(position).unwrap();
-            if entry.due
-                <= self
-                    .current_learning_cutoff
-                    .adding_secs(self.learn_ahead_secs)
-            {
-                // Theoretically this should never go below zero.
-                self.counts.learning = self.counts.learning.saturating_sub(1);
-            }
-            Some(entry)
-        } else {
-            None
+        let position = self
+            .intraday_learning
+            .iter()
+            .position(|e| e.id == card_id)?;
+        let entry = self.intraday_learning.remove(position).unwrap();
+        if entry.due <= self.current_learn_ahead_cutoff() {
+            // Theoretically this should never go below zero.
+            self.counts.learning = self.counts.learning.saturating_sub(1);
         }
+        Some(entry)
     }
 
     fn current_learn_ahead_cutoff(&self) -> TimestampSecs {

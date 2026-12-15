@@ -110,13 +110,7 @@ impl Collection {
             .storage
             .get_all_deck_names()?
             .into_iter()
-            .filter(|node| {
-                if skip_default {
-                    node.0 != DeckId(1)
-                } else {
-                    true
-                }
-            })
+            .filter(|(id, _name)| !skip_default || *id != DeckId(1))
             .filter(|(id, _name)| match self.get_deck(*id) {
                 Ok(Some(deck)) => !deck.is_filtered(),
                 _ => true,
@@ -151,11 +145,9 @@ impl Collection {
     }
 
     pub(crate) fn ensure_deck_name_unique(&self, deck: &mut Deck, usn: Usn) -> Result<()> {
-        loop {
-            match self.storage.get_deck_id(deck.name.as_native_str())? {
-                Some(did) if did == deck.id => break,
-                None => break,
-                _ => (),
+        while let Some(did) = self.storage.get_deck_id(deck.name.as_native_str())? {
+            if did == deck.id {
+                break;
             }
             deck.name.add_suffix("+");
             deck.set_modified(usn);
@@ -165,16 +157,11 @@ impl Collection {
     }
 
     pub fn get_all_deck_names(&self, skip_default: bool) -> Result<Vec<(DeckId, String)>> {
+        let mut names = self.storage.get_all_deck_names()?;
         if skip_default {
-            Ok(self
-                .storage
-                .get_all_deck_names()?
-                .into_iter()
-                .filter(|(id, _name)| id.0 != 1)
-                .collect())
-        } else {
-            self.storage.get_all_deck_names()
+            names.retain(|(id, _name)| *id != DeckId(1));
         }
+        Ok(names)
     }
 
     pub fn get_deck_and_child_names(&self, did: DeckId) -> Result<Vec<(DeckId, String)>> {
