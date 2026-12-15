@@ -2,7 +2,6 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import { fabric } from "fabric";
-import { cloneDeep } from "lodash-es";
 
 import { getBoundingBoxSize } from "../tools/lib";
 import type { Size } from "../types";
@@ -126,38 +125,35 @@ function fabricObjectToBaseShapeOrShapes(
     object: fabric.Object,
     parentObject?: fabric.Object,
 ): ShapeOrShapes | null {
-    let shape: Shape;
+    if (object.type === "group") {
+        return (object as fabric.Group).getObjects().flatMap((child) =>
+            fabricObjectToBaseShapeOrShapes(size, child, object)!
+        );
+    }
 
-    // Prevents the original fabric object from mutating when a non-primitive
-    // property of a Shape mutates.
-    const cloned = cloneDeep(object);
+    let shape: Shape;
+    let source: any = object;
     if (parentObject) {
         const scaling = parentObject.getObjectScaling();
-        cloned.width = cloned.width! * scaling.scaleX;
-        cloned.height = cloned.height! * scaling.scaleY;
+        source = Object.assign(Object.create(Object.getPrototypeOf(object)), object, {
+            width: object.width! * scaling.scaleX,
+            height: object.height! * scaling.scaleY,
+        });
     }
 
     switch (object.type) {
         case "rect":
-            shape = new Rectangle(cloned as any);
+            shape = new Rectangle(source);
             break;
         case "ellipse":
-            shape = new Ellipse(cloned as any);
+            shape = new Ellipse(source);
             break;
         case "polygon":
-            shape = new Polygon(cloned as any);
+            shape = new Polygon(source);
             break;
         case "i-text":
-            shape = new Text(cloned as any);
+            shape = new Text(source);
             break;
-        case "group":
-            return (object as fabric.Group).getObjects().flatMap((child) => {
-                return fabricObjectToBaseShapeOrShapes(
-                    size,
-                    child,
-                    object,
-                )!;
-            });
         default:
             return null;
     }
@@ -170,8 +166,7 @@ function fabricObjectToBaseShapeOrShapes(
         shape.top = newPosition.y;
     }
 
-    shape = shape.toNormal(size);
-    return shape;
+    return shape.toNormal(size);
 }
 
 /** generate cloze data in form of
