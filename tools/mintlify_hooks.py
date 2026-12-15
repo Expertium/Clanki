@@ -21,8 +21,7 @@ def repo_root() -> Path:
 def hooks(path: str) -> list[Any]:
     root = repo_root()
     sys.path.insert(0, str(root / "pylib" / "tools"))
-    namespace = runpy.run_path(str(root / path))
-    return namespace["hooks"]
+    return runpy.run_path(str(root / path))["hooks"]
 
 
 def doc(text: str | None) -> str:
@@ -31,7 +30,7 @@ def doc(text: str | None) -> str:
         return "No docstring."
 
     def add_fences(match: re.Match) -> str:
-        code = match.group(1).replace(chr(9), "")
+        code = match.group(1).replace("\t", "")
         code = code.replace("<", "&SAFEBYPASSlt;").replace(">", "&SAFEBYPASSgt;")
         code = inspect.cleandoc(code)
         return f"\n```python\n{code}\n```\n"
@@ -78,14 +77,11 @@ def status_suffix(hook: Any) -> str:
 def _format_type(match: re.Match) -> str:
     type_str = match.group(0)
     page = "/".join(type_str.split(".")[:-1])
-    url = f"{SPHINX_SITE_URL}{page}#{type_str}"
-
-    return f"<a href='{url}'>{type_str.strip()}</a>"
+    return f"<a href='{SPHINX_SITE_URL}{page}#{type_str}'>{type_str.strip()}</a>"
 
 
-def format_type(type_string: str):
-    type_string = re.sub(r"(anki|aqt)\.[a-zA-Z0-9_\.]*", _format_type, type_string)
-    return type_string
+def format_type(type_string: str) -> str:
+    return re.sub(r"(anki|aqt)\.[a-zA-Z0-9_\.]*", _format_type, type_string)
 
 
 def signature(hook: Any) -> str:
@@ -93,9 +89,9 @@ def signature(hook: Any) -> str:
         argname, argtype = arg.split(":")
         return f"<code>{argname.strip()}:{format_type(argtype)}</code>"
 
-    args = f"**Args:** {', '.join(format_arg(arg) for arg in hook.args or [])}"
-    if not hook.args:
-        args = "No arguments."
+    args = "No arguments."
+    if hook.args:
+        args = f"**Args:** {', '.join(format_arg(arg) for arg in hook.args)}"
     if hook.return_type:
         return f"{args}\\\n**Returns:** <code>{format_type(hook.return_type)}</code>"
     return args
@@ -129,12 +125,9 @@ def render_hook(hook: Any) -> str:
         "",
         signature(hook),
     ]
-    warn = warning(hook)
-    desc = description(hook)
-    if warn:
-        parts.extend(["", warn])
-    if desc:
-        parts.extend(["", desc])
+    for extra in (warning(hook), description(hook)):
+        if extra:
+            parts.extend(["", extra])
     return "\n".join(parts)
 
 

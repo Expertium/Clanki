@@ -24,16 +24,12 @@ parser = argparse.ArgumentParser("reload_webviews")
 parser.add_argument(
     "--host",
     help=f"Host via which the Chrome session can be reached, e.g. {DEFAULT_HOST}",
-    type=str,
     default=DEFAULT_HOST,
-    required=False,
 )
 parser.add_argument(
     "--port",
     help=f"Port via which the Chrome session can be reached, e.g. {DEFAULT_PORT}",
-    type=str,
     default=DEFAULT_PORT,
-    required=False,
 )
 args = parser.parse_args()
 
