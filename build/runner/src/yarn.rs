@@ -18,22 +18,14 @@ pub struct YarnArgs {
 pub fn setup_yarn(args: YarnArgs) {
     link_node_modules();
 
-    if env::var("OFFLINE_BUILD").is_ok() {
+    let mode_args: &[&str] = if env::var("OFFLINE_BUILD").is_ok() {
         println!("OFFLINE_BUILD is set");
         println!("Running yarn with '--offline' and '--ignore-scripts'.");
-        run_command(
-            Command::new(&args.yarn_bin)
-                .arg("install")
-                .arg("--offline")
-                .arg("--ignore-scripts"),
-        );
+        &["--offline", "--ignore-scripts"]
     } else {
-        run_command(
-            Command::new(&args.yarn_bin)
-                .arg("install")
-                .arg("--immutable"),
-        );
-    }
+        &["--immutable"]
+    };
+    run_command(Command::new(&args.yarn_bin).arg("install").args(mode_args));
 
     std::fs::write(args.stamp, b"").unwrap();
 }

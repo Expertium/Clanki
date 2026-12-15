@@ -40,17 +40,14 @@ fn fetch_protoc_release_info() -> Result<String, Box<dyn Error>> {
 
     for (platform, pattern) in platform_patterns {
         // Find the asset matching the platform pattern
-        let asset = assets.iter().find(|asset| {
+        let Some(asset) = assets.iter().find(|asset| {
             let name = asset["name"].as_str().unwrap_or("");
             name.starts_with("protoc-") && name.contains(pattern) && name.ends_with(".zip")
-        });
-
-        if asset.is_none() {
+        }) else {
             eprintln!("No asset found for platform {platform} pattern {pattern}");
             continue;
-        }
+        };
 
-        let asset = asset.unwrap();
         let download_url = asset["browser_download_url"].as_str().unwrap();
         let asset_name = asset["name"].as_str().unwrap();
 
@@ -86,14 +83,6 @@ fn fetch_protoc_release_info() -> Result<String, Box<dyn Error>> {
     ))
 }
 
-fn read_protobuf_rs() -> Result<String, Box<dyn Error>> {
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
-    let path = Path::new(&manifest_dir).join("src/protobuf.rs");
-    println!("Reading {}", path.display());
-    let content = fs::read_to_string(path)?;
-    Ok(content)
-}
-
 fn update_protoc_text(old_text: &str, new_protoc_text: &str) -> Result<String, Box<dyn Error>> {
     let re =
         Regex::new(r"(?ms)^pub fn protoc_archive\(platform: Platform\) -> OnlineArchive \{.*?\n\}")
@@ -107,19 +96,15 @@ fn update_protoc_text(old_text: &str, new_protoc_text: &str) -> Result<String, B
     Ok(new_content)
 }
 
-fn write_protobuf_rs(content: &str) -> Result<(), Box<dyn Error>> {
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
-    let path = Path::new(&manifest_dir).join("src/protobuf.rs");
-    println!("Writing to {}", path.display());
-    fs::write(path, content)?;
-    Ok(())
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let new_protoc_archive = fetch_protoc_release_info()?;
-    let content = read_protobuf_rs()?;
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
+    let path = Path::new(&manifest_dir).join("src/protobuf.rs");
+    println!("Reading {}", path.display());
+    let content = fs::read_to_string(&path)?;
     let updated_content = update_protoc_text(&content, &new_protoc_archive)?;
-    write_protobuf_rs(&updated_content)?;
+    println!("Writing to {}", path.display());
+    fs::write(path, updated_content)?;
     println!("Successfully updated protoc_archive function in protobuf.rs");
     Ok(())
 }

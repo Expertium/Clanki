@@ -11,6 +11,13 @@ use ninja_gen::Build;
 
 use crate::anki_version;
 
+fn add_installer_vars(build: &mut impl FilesHandle, version: &str, portable: bool) {
+    build.add_inputs("pyenv_bin", inputs![":pyenv:bin"]);
+    build.add_inputs("script", inputs!["qt/tools/build_installer.py"]);
+    build.add_variable("version", version);
+    build.add_variable("portable_arg", if portable { "--portable" } else { "" });
+}
+
 struct BuildCommand {
     version: String,
     portable: bool,
@@ -22,13 +29,7 @@ impl BuildAction for BuildCommand {
     }
 
     fn files(&mut self, build: &mut impl FilesHandle) {
-        build.add_inputs("pyenv_bin", inputs![":pyenv:bin"]);
-        build.add_inputs("script", inputs!["qt/tools/build_installer.py"]);
-        build.add_variable("version", &self.version);
-        build.add_variable(
-            "portable_arg",
-            if self.portable { "--portable" } else { "" },
-        );
+        add_installer_vars(build, &self.version, self.portable);
         build.add_inputs("aqt_wheel", inputs![":wheels:aqt"]);
         build.add_inputs("anki_wheel", inputs![":wheels:anki"]);
         // the MinGW mpv replaces anki-audio's in the bundle (spec
@@ -59,13 +60,7 @@ impl BuildAction for PackageCommand {
     }
 
     fn files(&mut self, build: &mut impl FilesHandle) {
-        build.add_inputs("pyenv_bin", inputs![":pyenv:bin"]);
-        build.add_inputs("script", inputs!["qt/tools/build_installer.py"]);
-        build.add_variable("version", &self.version);
-        build.add_variable(
-            "portable_arg",
-            if self.portable { "--portable" } else { "" },
-        );
+        add_installer_vars(build, &self.version, self.portable);
         if self.portable {
             build.add_inputs("", inputs![":portable:build"]);
             build.add_output_stamp("portable/briefcase.package.stamp");
@@ -92,34 +87,22 @@ pub fn build_installer(build: &mut Build) -> Result<()> {
         },
     )?;
     let version = anki_version();
-    build.add_action(
-        "installer:build",
-        BuildCommand {
-            version: version.clone(),
-            portable: false,
-        },
-    )?;
-    build.add_action(
-        "installer:package",
-        PackageCommand {
-            version: version.clone(),
-            portable: false,
-        },
-    )?;
-    build.add_action(
-        "portable:build",
-        BuildCommand {
-            version: version.clone(),
-            portable: true,
-        },
-    )?;
-    build.add_action(
-        "portable:package",
-        PackageCommand {
-            version,
-            portable: true,
-        },
-    )?;
+    for (prefix, portable) in [("installer", false), ("portable", true)] {
+        build.add_action(
+            format!("{prefix}:build"),
+            BuildCommand {
+                version: version.clone(),
+                portable,
+            },
+        )?;
+        build.add_action(
+            format!("{prefix}:package"),
+            PackageCommand {
+                version: version.clone(),
+                portable,
+            },
+        )?;
+    }
 
     Ok(())
 }

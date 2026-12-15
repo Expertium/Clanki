@@ -43,10 +43,8 @@ fn fetch_node_release_info() -> Result<NodeRelease, Box<dyn Error>> {
     // Find the latest LTS release
     let latest = releases
         .iter()
-        .find(|release| {
-            // LTS releases have a non-false "lts" field
-            release["lts"].as_str().is_some() && release["lts"] != false
-        })
+        // LTS releases have a non-false "lts" field
+        .find(|release| release["lts"].as_str().is_some())
         .ok_or("No LTS releases found")?;
 
     let version = latest["version"]
@@ -102,18 +100,17 @@ fn fetch_node_release_info() -> Result<NodeRelease, Box<dyn Error>> {
 
     for (platform, file_key, filename) in platform_mapping {
         // Check if this file exists in the release
-        if files.contains(&file_key) {
-            let url = format!("https://nodejs.org/dist/{version}/{filename}");
-            node_files.push(NodeFile {
-                filename: filename.clone(),
-                url,
-            });
-            println!("Found file for {platform}: {filename} (key: {file_key})");
-        } else {
+        if !files.contains(&file_key) {
             return Err(
                 format!("File not found for {platform} (key: {file_key}): {filename}").into(),
             );
         }
+        let url = format!("https://nodejs.org/dist/{version}/{filename}");
+        node_files.push(NodeFile {
+            filename: filename.clone(),
+            url,
+        });
+        println!("Found file for {platform}: {filename} (key: {file_key})");
     }
 
     Ok(NodeRelease {
@@ -149,34 +146,33 @@ fn generate_node_archive_function(release: &NodeRelease) -> Result<String, Box<d
 
     for (file_pattern, platform_name) in platform_mapping {
         // Find the file that ends with this pattern
-        if let Some(file) = release
+        let Some(file) = release
             .files
             .iter()
             .find(|f| f.filename.ends_with(file_pattern))
-        {
-            // Find the SHA256 for this file
-            let sha256 = shasums_text
-                .lines()
-                .find(|line| line.contains(&file.filename))
-                .and_then(|line| line.split_whitespace().next())
-                .ok_or_else(|| format!("SHA256 not found for {}", file.filename))?;
-
-            println!(
-                "Found SHA256 for {}: {} => {}",
-                platform_name, file.filename, sha256
-            );
-
-            let block = format!(
-                "        Platform::{} => OnlineArchive {{\n            url: \"{}\",\n            sha256: \"{}\",\n        }},",
-                platform_name, file.url, sha256
-            );
-            platform_blocks.push(block);
-        } else {
+        else {
             return Err(format!(
                 "File not found for platform {platform_name}: no file ending with {file_pattern}"
             )
             .into());
-        }
+        };
+        // Find the SHA256 for this file
+        let sha256 = shasums_text
+            .lines()
+            .find(|line| line.contains(&file.filename))
+            .and_then(|line| line.split_whitespace().next())
+            .ok_or_else(|| format!("SHA256 not found for {}", file.filename))?;
+
+        println!(
+            "Found SHA256 for {}: {} => {}",
+            platform_name, file.filename, sha256
+        );
+
+        let block = format!(
+            "        Platform::{} => OnlineArchive {{\n            url: \"{}\",\n            sha256: \"{}\",\n        }},",
+            platform_name, file.url, sha256
+        );
+        platform_blocks.push(block);
     }
 
     let function = format!(
@@ -188,7 +184,11 @@ fn generate_node_archive_function(release: &NodeRelease) -> Result<String, Box<d
 }
 
 fn update_node_text(new_function: &str) -> Result<(), Box<dyn Error>> {
-    let node_rs_content = read_node_rs()?;
+    // Use CARGO_MANIFEST_DIR to get the crate root, then find src/node.rs
+    let manifest_dir =
+        std::env::var("CARGO_MANIFEST_DIR").map_err(|_| "CARGO_MANIFEST_DIR not set")?;
+    let path = Path::new(&manifest_dir).join("src").join("node.rs");
+    let node_rs_content = fs::read_to_string(&path)?;
 
     // Regex to match the entire node_archive function with proper multiline
     // matching
@@ -197,25 +197,7 @@ fn update_node_text(new_function: &str) -> Result<(), Box<dyn Error>> {
     )?;
 
     let updated_content = re.replace(&node_rs_content, new_function);
-
-    write_node_rs(&updated_content)?;
-    Ok(())
-}
-
-fn read_node_rs() -> Result<String, Box<dyn Error>> {
-    // Use CARGO_MANIFEST_DIR to get the crate root, then find src/node.rs
-    let manifest_dir =
-        std::env::var("CARGO_MANIFEST_DIR").map_err(|_| "CARGO_MANIFEST_DIR not set")?;
-    let path = Path::new(&manifest_dir).join("src").join("node.rs");
-    Ok(fs::read_to_string(path)?)
-}
-
-fn write_node_rs(content: &str) -> Result<(), Box<dyn Error>> {
-    // Use CARGO_MANIFEST_DIR to get the crate root, then find src/node.rs
-    let manifest_dir =
-        std::env::var("CARGO_MANIFEST_DIR").map_err(|_| "CARGO_MANIFEST_DIR not set")?;
-    let path = Path::new(&manifest_dir).join("src").join("node.rs");
-    fs::write(path, content)?;
+    fs::write(path, updated_content.as_bytes())?;
     Ok(())
 }
 

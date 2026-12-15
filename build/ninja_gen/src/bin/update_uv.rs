@@ -38,28 +38,24 @@ fn fetch_uv_release_info() -> Result<String, Box<dyn Error>> {
 
     for (platform, pattern) in platform_patterns {
         // Find the asset matching the platform pattern (the binary)
-        let asset = assets.iter().find(|asset| {
+        let Some(asset) = assets.iter().find(|asset| {
             let name = asset["name"].as_str().unwrap_or("");
             name.contains(pattern) && (name.ends_with(".tar.gz") || name.ends_with(".zip"))
-        });
-        if asset.is_none() {
+        }) else {
             eprintln!("No asset found for platform {platform} pattern {pattern}");
             continue;
-        }
-        let asset = asset.unwrap();
+        };
         let download_url = asset["browser_download_url"].as_str().unwrap();
         let asset_name = asset["name"].as_str().unwrap();
 
         // Find the corresponding .sha256 or .sha256sum asset
-        let sha_asset = assets.iter().find(|a| {
+        let Some(sha_asset) = assets.iter().find(|a| {
             let name = a["name"].as_str().unwrap_or("");
             name == format!("{asset_name}.sha256") || name == format!("{asset_name}.sha256sum")
-        });
-        if sha_asset.is_none() {
+        }) else {
             eprintln!("No sha256 asset found for {asset_name}");
             continue;
-        }
-        let sha_asset = sha_asset.unwrap();
+        };
         let sha_url = sha_asset["browser_download_url"].as_str().unwrap();
         println!("Fetching SHA256 for {platform}...");
         let sha_text = client
@@ -81,12 +77,9 @@ fn fetch_uv_release_info() -> Result<String, Box<dyn Error>> {
     ))
 }
 
-fn read_python_rs() -> Result<String, Box<dyn Error>> {
+fn python_rs_path() -> std::path::PathBuf {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
-    let path = Path::new(&manifest_dir).join("src/python.rs");
-    println!("Reading {}", path.display());
-    let content = fs::read_to_string(path)?;
-    Ok(content)
+    Path::new(&manifest_dir).join("src/python.rs")
 }
 
 fn update_uv_text(old_text: &str, new_uv_text: &str) -> Result<String, Box<dyn Error>> {
@@ -100,19 +93,14 @@ fn update_uv_text(old_text: &str, new_uv_text: &str) -> Result<String, Box<dyn E
     Ok(new_content)
 }
 
-fn write_python_rs(content: &str) -> Result<(), Box<dyn Error>> {
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
-    let path = Path::new(&manifest_dir).join("src/python.rs");
-    println!("Writing to {}", path.display());
-    fs::write(path, content)?;
-    Ok(())
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let new_uv_archive = fetch_uv_release_info()?;
-    let content = read_python_rs()?;
+    let path = python_rs_path();
+    println!("Reading {}", path.display());
+    let content = fs::read_to_string(&path)?;
     let updated_content = update_uv_text(&content, &new_uv_archive)?;
-    write_python_rs(&updated_content)?;
+    println!("Writing to {}", path.display());
+    fs::write(path, updated_content)?;
     println!("Successfully updated uv_archive function in python.rs");
     Ok(())
 }

@@ -20,6 +20,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GH_REPO = ["--repo", "JSchoreels/anki"]
@@ -33,8 +34,12 @@ class TranslationModule:
 
 def run(args: list[str], *, cwd: Path = REPO_ROOT) -> str:
     """Run a command and return stdout as a string."""
-    out = subprocess.check_output(args, cwd=cwd, text=True)
-    return out.strip()
+    return subprocess.check_output(args, cwd=cwd, text=True).strip()
+
+
+def fail(message: str) -> NoReturn:
+    print(f"Error: {message}", file=sys.stderr)
+    sys.exit(1)
 
 
 def check_clean() -> None:
@@ -122,17 +127,9 @@ def check_ci_passed(commit_sha: str) -> None:
         ]
     )
     if not output:
-        print(
-            f"Error: could not determine CI status for commit {commit_sha}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        fail(f"could not determine CI status for commit {commit_sha}")
     if output != "success":
-        print(
-            f"Error: CI for commit {commit_sha} concluded with '{output}'",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        fail(f"CI for commit {commit_sha} concluded with '{output}'")
     print("CI check passed.")
 
 
@@ -148,8 +145,7 @@ def check_no_duplicate(version: str) -> None:
         check=False,
     )
     if result.returncode == 0:
-        print(f"Error: tag '{version}' already exists", file=sys.stderr)
-        sys.exit(1)
+        fail(f"tag '{version}' already exists")
 
     result = subprocess.run(
         ["gh", *GH_REPO, "release", "view", version],
@@ -159,8 +155,7 @@ def check_no_duplicate(version: str) -> None:
         check=False,
     )
     if result.returncode == 0:
-        print(f"Error: GitHub release '{version}' already exists", file=sys.stderr)
-        sys.exit(1)
+        fail(f"GitHub release '{version}' already exists")
 
     print("No duplicate tag or release found.")
 
@@ -216,8 +211,7 @@ def main() -> None:
     try:
         validate_version(args.version, current_version)
     except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        fail(str(exc))
     print(f"Version '{args.version}' is valid.")
 
     branch = release_branch(args.version)
