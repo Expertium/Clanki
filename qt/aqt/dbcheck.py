@@ -56,14 +56,11 @@ def check_db(mw: aqt.AnkiQt) -> None:
         # if an error has directed the user to check the database,
         # silently clean up any broken reset hooks which distract from
         # the underlying issue
-        n = 0
-        while n < 10:
+        for _ in range(10):
             try:
                 mw.reset()
                 break
             except Exception as e:
                 print("swallowed exception in reset hook:", e)
-                n += 1
-                continue
 
     mw.taskman.with_progress(do_check, on_future_done)

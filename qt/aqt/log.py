@@ -7,7 +7,7 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 from pathlib import Path
-from typing import Optional, cast
+from typing import cast
 
 # The app's own log file in the logs folder, kept to 5 files of 10 MB
 APP_LOG_FILE = "clanki.log"
@@ -80,7 +80,7 @@ def get_addon_logs_folder(logs_path: Path | str, module: str) -> Path:
 
 def find_addon_logger(module: str) -> logging.Logger | None:
     return cast(
-        Optional[logging.Logger],
+        logging.Logger | None,
         logging.Logger.manager.loggerDict.get(f"{ADDON_LOGGER_PREFIX}{module}"),
     )
 
@@ -122,14 +122,13 @@ def setup_logging(path: Path | str, **kwargs) -> None:
     file_handler.setLevel(logging.DEBUG)
     logging.basicConfig(handlers=[stdout_handler, file_handler], force=True, **kwargs)
     for name in APP_DEBUG_LOGGERS:
-        if logging.getLogger(name).getEffectiveLevel() > logging.DEBUG:
-            logging.getLogger(name).setLevel(logging.DEBUG)
+        logger = logging.getLogger(name)
+        if logger.getEffectiveLevel() > logging.DEBUG:
+            logger.setLevel(logging.DEBUG)
     logging.captureWarnings(True)
 
     # Silence some loggers of external libraries:
-    silenced_loggers = [
-        "waitress.queue",
-    ]
-    for logger in silenced_loggers:
-        logging.getLogger(logger).setLevel(logging.CRITICAL)
-        logging.getLogger(logger).propagate = False
+    for name in ("waitress.queue",):
+        logger = logging.getLogger(name)
+        logger.setLevel(logging.CRITICAL)
+        logger.propagate = False

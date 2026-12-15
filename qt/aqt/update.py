@@ -55,8 +55,6 @@ def _release_is_newer(
 def check_for_update(*, parent: aqt.AnkiQt, manual: bool) -> None:
     from packaging.version import Version
 
-    version = Version(version_str)
-
     def on_success(release: GithubRelease) -> None:
         if _release_is_newer(release):
             prompt_and_install_github_update(parent, release)
@@ -71,7 +69,7 @@ def check_for_update(*, parent: aqt.AnkiQt, manual: bool) -> None:
 
     op = get_latest_release_op(
         parent=parent,
-        include_prerelease=version.is_prerelease,
+        include_prerelease=Version(version_str).is_prerelease,
         on_success=on_success,
     ).failure(on_failure)
     if manual:
@@ -93,9 +91,7 @@ def prompt_and_install_github_update(mw: aqt.AnkiQt, release: GithubRelease) -> 
     msgbox.setText(msg)
 
     msgbox.setDefaultButton(QMessageBox.StandardButton.Yes)
-    ret = msgbox.exec()
-
-    if ret == QMessageBox.StandardButton.Yes:
+    if msgbox.exec() == QMessageBox.StandardButton.Yes:
         _download_github_update_and_install(release)
 
 

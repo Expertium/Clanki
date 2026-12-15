@@ -45,7 +45,6 @@ class AnkiPackageArgs(ImportArgs):
 
 
 class ImportDialog(QDialog):
-    DEFAULT_SIZE = (800, 600)
     MIN_SIZE = (400, 300)
     silentlyClose = True
 
@@ -61,7 +60,6 @@ class ImportDialog(QDialog):
         self.mw.garbage_collect_on_dialog_finish(self)
         self.setMinimumSize(*self.MIN_SIZE)
         disable_help_button(self)
-        restoreGeom(self, self.args.title, default_size=self.DEFAULT_SIZE)
 
         self.web: AnkiWebView | None = AnkiWebView(kind=self.args.kind)
         self.web.setVisible(False)

@@ -69,14 +69,10 @@ class SidebarModel(QAbstractItemModel):
         if not self.hasIndex(row, column, parent):
             return QModelIndex()
 
-        parentItem: SidebarItem
-        if not parent.isValid():
-            parentItem = self.root
-        else:
-            parentItem = parent.internalPointer()
-
-        item = parentItem.children[row]
-        return self.createIndex(row, column, item)
+        parentItem: SidebarItem = (
+            self.root if not parent.isValid() else parent.internalPointer()
+        )
+        return self.createIndex(row, column, parentItem.children[row])
 
     def parent(self, child: QModelIndex) -> QModelIndex:  # type: ignore
         if not child.isValid():
@@ -126,8 +122,7 @@ class SidebarModel(QAbstractItemModel):
     def flags(self, index: QModelIndex) -> Qt.ItemFlag:
         if not index.isValid():
             return _FLAGS_INVALID
-        item: SidebarItem = index.internalPointer()
-        item_type = item.item_type
+        item_type = index.internalPointer().item_type
         editable = item_type in _EDITABLE_TYPES
         if item_type in self.sidebar.valid_drop_types:
             return _FLAGS_DROPPABLE_EDITABLE if editable else _FLAGS_DROPPABLE

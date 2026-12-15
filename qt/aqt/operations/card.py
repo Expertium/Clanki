@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from anki.cards import CardId
 from anki.collection import Collection, OpChangesWithCount
@@ -13,23 +13,33 @@ from aqt.qt import QWidget
 from aqt.utils import tooltip, tr
 
 
-def set_card_deck(
-    *, parent: QWidget, card_ids: Sequence[CardId], deck_id: DeckId
+def _update_cards_with_rwkv_state(
+    parent: QWidget,
+    card_ids: Sequence[CardId],
+    task: Callable[[Collection], OpChangesWithCount],
 ) -> CollectionOp[OpChangesWithCount]:
-    def set_deck_keeping_rwkv_state(col: Collection) -> OpChangesWithCount:
+    def run(col: Collection) -> OpChangesWithCount:
         from aqt import rwkv_scheduler
 
-        # a move changes the deck, and maybe the preset, every past review of
-        # the cards went through: RWKV keeps its state and rebuilds it in the
-        # background (spec sched.rwkv-history-change-keeps-state)
         return rwkv_scheduler.run_collection_mutation_preserving_rwkv_state(
             col,
-            lambda: col.set_deck(card_ids, deck_id),
+            lambda: task(col),
             card_ids=card_ids,
         )
 
-    return CollectionOp(parent, set_deck_keeping_rwkv_state).success(
+    return CollectionOp(parent, run).success(
         lambda out: tooltip(tr.browsing_cards_updated(count=out.count), parent=parent)
+    )
+
+
+def set_card_deck(
+    *, parent: QWidget, card_ids: Sequence[CardId], deck_id: DeckId
+) -> CollectionOp[OpChangesWithCount]:
+    # a move changes the deck, and maybe the preset, every past review of
+    # the cards went through: RWKV keeps its state and rebuilds it in the
+    # background (spec sched.rwkv-history-change-keeps-state)
+    return _update_cards_with_rwkv_state(
+        parent, card_ids, lambda col: col.set_deck(card_ids, deck_id)
     )
 
 
@@ -39,18 +49,6 @@ def set_card_flag(
     card_ids: Sequence[CardId],
     flag: int,
 ) -> CollectionOp[OpChangesWithCount]:
-    def set_flag_preserving_rwkv_state(col: Collection) -> OpChangesWithCount:
-        from aqt import rwkv_scheduler
-
-        return rwkv_scheduler.run_collection_mutation_preserving_rwkv_state(
-            col,
-            lambda: col.set_user_flag_for_cards(flag, card_ids),
-            card_ids=card_ids,
-        )
-
-    return CollectionOp(
-        parent,
-        set_flag_preserving_rwkv_state,
-    ).success(
-        lambda out: tooltip(tr.browsing_cards_updated(count=out.count), parent=parent)
+    return _update_cards_with_rwkv_state(
+        parent, card_ids, lambda col: col.set_user_flag_for_cards(flag, card_ids)
     )

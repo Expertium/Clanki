@@ -113,13 +113,9 @@ class NewAddCards(QMainWindow):
             self._close_callback()
             return
 
-        def callback(choice: int) -> None:
-            if choice == 0:
-                self._close_callback()
-
         ask_user_dialog(
             tr.adding_discard_current_input(),
-            callback=callback,
+            callback=lambda choice: self._close_callback() if choice == 0 else None,
             buttons=[
                 QMessageBox.StandardButton.Discard,
                 (tr.adding_keep_editing(), QMessageBox.ButtonRole.RejectRole),
