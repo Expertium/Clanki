@@ -5,7 +5,6 @@
 
 use std::fmt;
 use std::fmt::Error;
-use std::fmt::Write;
 
 use fluent_syntax::ast::*;
 use fluent_syntax::parser::Slice;
@@ -51,7 +50,7 @@ impl Serializer {
                 Entry::GroupComment(comment) => self.serialize_free_comment(comment, "##")?,
                 Entry::ResourceComment(comment) => self.serialize_free_comment(comment, "###")?,
                 Entry::Junk { content } if self.options.with_junk => {
-                    self.serialize_junk(content.as_ref())?
+                    self.writer.write_literal(content.as_ref())?
                 }
                 Entry::Junk { .. } => continue,
             }
@@ -64,10 +63,6 @@ impl Serializer {
 
     pub fn into_serialized_text(self) -> String {
         self.writer.buffer
-    }
-
-    fn serialize_junk(&mut self, junk: &str) -> Result<(), Error> {
-        self.writer.write_literal(junk)
     }
 
     fn serialize_free_comment<'s, S: Slice<'s>>(
@@ -198,30 +193,23 @@ impl Serializer {
     ) -> Result<(), Error> {
         match elem {
             PatternElement::TextElement { value } => self.writer.write_literal(value.as_ref()),
-            PatternElement::Placeable { expression } => match expression {
-                Expression::Inline(InlineExpression::Placeable { expression }) => {
+            PatternElement::Placeable { expression } => {
+                let (expr, prefix, suffix) = match expression {
                     // A placeable inside a placeable is a special case because we
                     // don't want the braces to look silly (e.g. "{ { Foo() } }").
-                    self.writer.write_literal("{{ ")?;
-                    self.serialize_expression(expression)?;
-                    self.writer.write_literal(" }}")?;
-                    Ok(())
-                }
-                Expression::Select { .. } => {
+                    Expression::Inline(InlineExpression::Placeable { expression }) => {
+                        (expression.as_ref(), "{{ ", " }}")
+                    }
                     // select adds its own newline and indent, emit the brace
                     // *without* a space so we don't get 5 spaces instead of 4
-                    self.writer.write_literal("{ ")?;
-                    self.serialize_expression(expression)?;
-                    self.writer.write_literal("}")?;
-                    Ok(())
-                }
-                Expression::Inline(_) => {
-                    self.writer.write_literal("{ ")?;
-                    self.serialize_expression(expression)?;
-                    self.writer.write_literal(" }")?;
-                    Ok(())
-                }
-            },
+                    Expression::Select { .. } => (expression, "{ ", "}"),
+                    Expression::Inline(_) => (expression, "{ ", " }"),
+                };
+                self.writer.write_literal(prefix)?;
+                self.serialize_expression(expr)?;
+                self.writer.write_literal(suffix)?;
+                Ok(())
+            }
         }
     }
 
@@ -245,22 +233,18 @@ impl Serializer {
             InlineExpression::StringLiteral { value } => {
                 self.writer.write_literal("\"")?;
                 self.writer.write_literal(value.as_ref())?;
-                self.writer.write_literal("\"")?;
-                Ok(())
+                self.writer.write_literal("\"")
             }
             InlineExpression::NumberLiteral { value } => self.writer.write_literal(value.as_ref()),
             InlineExpression::VariableReference {
                 id: Identifier { name: value },
             } => {
                 self.writer.write_literal("$")?;
-                self.writer.write_literal(value.as_ref())?;
-                Ok(())
+                self.writer.write_literal(value.as_ref())
             }
             InlineExpression::FunctionReference { id, arguments } => {
                 self.writer.write_literal(id.name.as_ref())?;
-                self.serialize_call_arguments(arguments)?;
-
-                Ok(())
+                self.serialize_call_arguments(arguments)
             }
             InlineExpression::MessageReference { id, attribute } => {
                 self.writer.write_literal(id.name.as_ref())?;
@@ -293,9 +277,7 @@ impl Serializer {
             InlineExpression::Placeable { expression } => {
                 self.writer.write_literal("{")?;
                 self.serialize_expression(expression)?;
-                self.writer.write_literal("}")?;
-
-                Ok(())
+                self.writer.write_literal("}")
             }
         }
     }
@@ -356,7 +338,6 @@ impl Serializer {
             if argument_written {
                 self.writer.write_literal(", ")?;
             }
-
             self.serialize_inline_expression(positional)?;
             argument_written = true;
         }
@@ -365,7 +346,6 @@ impl Serializer {
             if argument_written {
                 self.writer.write_literal(", ")?;
             }
-
             self.writer.write_literal(named.name.name.as_ref())?;
             self.writer.write_literal(": ")?;
             self.serialize_inline_expression(&named.value)?;
@@ -435,7 +415,8 @@ impl TextWriter {
             item = item.trim_start_matches(' ');
         }
 
-        write!(self.buffer, "{item}")
+        self.buffer.push_str(item);
+        Ok(())
     }
 
     fn write_char_into_indent(&mut self, ch: char) {

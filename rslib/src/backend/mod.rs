@@ -79,14 +79,9 @@ struct BackendState {
 }
 
 pub fn init_backend(init_msg: &[u8]) -> result::Result<Backend, String> {
-    let input: anki_proto::backend::BackendInit =
-        match anki_proto::backend::BackendInit::decode(init_msg) {
-            Ok(req) => req,
-            Err(_) => return Err("couldn't decode init request".into()),
-        };
-
+    let input = anki_proto::backend::BackendInit::decode(init_msg)
+        .map_err(|_| "couldn't decode init request".to_string())?;
     let tr = I18n::new(&input.preferred_langs);
-
     Ok(Backend::new(tr, input.server))
 }
 
@@ -115,12 +110,13 @@ impl Backend {
     }
 
     pub fn run_db_command_bytes(&self, input: &[u8]) -> result::Result<Vec<u8>, Vec<u8>> {
-        self.db_command(input).map_err(|err| {
-            let backend_err = err.into_protobuf(&self.tr);
-            let mut bytes = Vec::new();
-            backend_err.encode(&mut bytes).unwrap();
-            bytes
-        })
+        self.with_col(|col| db_command_bytes(col, input))
+            .map_err(|err| {
+                let backend_err = err.into_protobuf(&self.tr);
+                let mut bytes = Vec::new();
+                backend_err.encode(&mut bytes).unwrap();
+                bytes
+            })
     }
 
     /// If collection is open, run the provided closure while holding
@@ -192,7 +188,6 @@ impl Backend {
     #[cfg(feature = "rustls")]
     fn set_custom_certificate_inner(&self, cert_str: String) -> Result<()> {
         use std::io::Cursor;
-        use std::io::Read;
 
         use reqwest::Certificate;
 
@@ -203,7 +198,7 @@ impl Backend {
             return Ok(());
         }
 
-        if rustls_pemfile::read_all(Cursor::new(cert_str.as_bytes()).by_ref()).count() != 1 {
+        if rustls_pemfile::read_all(&mut Cursor::new(cert_str.as_bytes())).count() != 1 {
             return Err(AnkiError::InvalidCertificateFormat);
         }
 
@@ -229,10 +224,6 @@ impl Backend {
         web_client
             .get_or_insert_with(|| Client::builder().http1_only().build().unwrap())
             .clone()
-    }
-
-    fn db_command(&self, input: &[u8]) -> Result<Vec<u8>> {
-        self.with_col(|col| db_command_bytes(col, input))
     }
 
     /// Useful for operations that function with a closed collection, such as

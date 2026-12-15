@@ -56,21 +56,20 @@ pub(crate) enum SqlValue {
 
 impl ToSql for SqlValue {
     fn to_sql(&self) -> std::result::Result<ToSqlOutput<'_>, rusqlite::Error> {
-        let val = match self {
+        Ok(ToSqlOutput::Borrowed(match self {
             SqlValue::Null => ValueRef::Null,
             SqlValue::String(v) => ValueRef::Text(v.as_bytes()),
             SqlValue::Int(v) => ValueRef::Integer(*v),
             SqlValue::Double(v) => ValueRef::Real(*v),
             SqlValue::Blob(v) => ValueRef::Blob(v),
-        };
-        Ok(ToSqlOutput::Borrowed(val))
+        }))
     }
 }
 
 impl From<&SqlValue> for anki_proto::ankidroid::SqlValue {
     fn from(item: &SqlValue) -> Self {
         match item {
-            SqlValue::Null => pb_SqlValue { data: Option::None },
+            SqlValue::Null => pb_SqlValue { data: None },
             SqlValue::String(s) => pb_SqlValue {
                 data: Some(Data::StringValue(s.to_string())),
             },
@@ -104,14 +103,13 @@ fn rows_to_proto(rows: &[Vec<SqlValue>]) -> anki_proto::ankidroid::DbResult {
 
 impl FromSql for SqlValue {
     fn column_result(value: ValueRef<'_>) -> std::result::Result<Self, FromSqlError> {
-        let val = match value {
+        Ok(match value {
             ValueRef::Null => SqlValue::Null,
             ValueRef::Integer(i) => SqlValue::Int(i),
             ValueRef::Real(v) => SqlValue::Double(v),
             ValueRef::Text(v) => SqlValue::String(String::from_utf8_lossy(v).to_string()),
             ValueRef::Blob(v) => SqlValue::Blob(v.to_vec()),
-        };
-        Ok(val)
+        })
     }
 }
 
@@ -121,7 +119,7 @@ pub(crate) fn db_command_bytes(col: &mut Collection, input: &[u8]) -> Result<Vec
 
 pub(super) fn db_command_bytes_inner(col: &mut Collection, input: &[u8]) -> Result<DbResult> {
     let req: DbRequest = serde_json::from_slice(input)?;
-    let resp = match req {
+    Ok(match req {
         DbRequest::Query {
             sql,
             args,
@@ -155,8 +153,7 @@ pub(super) fn db_command_bytes_inner(col: &mut Collection, input: &[u8]) -> Resu
             update_state_after_modification(col, &sql)?;
             db_execute_many(&col.storage, &sql, &args)?
         }
-    };
-    Ok(resp)
+    })
 }
 
 fn update_state_after_modification(col: &mut Collection, sql: &str) -> Result<()> {
@@ -185,8 +182,7 @@ fn is_read_only(storage: &SqliteStorage, sql: &str) -> Result<bool> {
 }
 
 pub(crate) fn db_command_proto(col: &mut Collection, input: &[u8]) -> Result<DbResponse> {
-    let result = db_command_bytes_inner(col, input)?;
-    let proto_resp = match result {
+    let proto_resp = match db_command_bytes_inner(col, input)? {
         DbResult::None => ProtoDbResult { rows: Vec::new() },
         DbResult::Rows(rows) => rows_to_proto(&rows),
     };
@@ -194,46 +190,26 @@ pub(crate) fn db_command_proto(col: &mut Collection, input: &[u8]) -> Result<DbR
     Ok(trimmed)
 }
 
+fn row_to_values(row: &rusqlite::Row, columns: usize) -> rusqlite::Result<Vec<SqlValue>> {
+    (0..columns).map(|i| row.get(i)).collect()
+}
+
 pub(super) fn db_query_row(ctx: &SqliteStorage, sql: &str, args: &[SqlValue]) -> Result<DbResult> {
     let mut stmt = ctx.db.prepare_cached(sql)?;
     let columns = stmt.column_count();
-
     let row = stmt
-        .query_row(params_from_iter(args), |row| {
-            let mut orow = Vec::with_capacity(columns);
-            for i in 0..columns {
-                let v: SqlValue = row.get(i)?;
-                orow.push(v);
-            }
-            Ok(orow)
-        })
+        .query_row(params_from_iter(args), |row| row_to_values(row, columns))
         .optional()?;
-
-    let rows = if let Some(row) = row {
-        vec![row]
-    } else {
-        vec![]
-    };
-
-    Ok(DbResult::Rows(rows))
+    Ok(DbResult::Rows(row.into_iter().collect()))
 }
 
 pub(super) fn db_query(ctx: &SqliteStorage, sql: &str, args: &[SqlValue]) -> Result<DbResult> {
     let mut stmt = ctx.db.prepare_cached(sql)?;
     let columns = stmt.column_count();
-
-    let res: std::result::Result<Vec<Vec<_>>, rusqlite::Error> = stmt
-        .query_map(params_from_iter(args), |row| {
-            let mut orow = Vec::with_capacity(columns);
-            for i in 0..columns {
-                let v: SqlValue = row.get(i)?;
-                orow.push(v);
-            }
-            Ok(orow)
-        })?
-        .collect();
-
-    Ok(DbResult::Rows(res?))
+    let rows = stmt
+        .query_map(params_from_iter(args), |row| row_to_values(row, columns))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(DbResult::Rows(rows))
 }
 
 pub(super) fn db_execute_many(

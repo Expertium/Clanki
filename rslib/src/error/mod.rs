@@ -202,7 +202,7 @@ impl AnkiError {
                 source: CardTypeError { source, .. },
             } => Some(match source {
                 CardTypeErrorDetails::TemplateParseError => HelpPage::CardTypeTemplateError,
-                CardTypeErrorDetails::NoSuchField { field: _ } => HelpPage::CardTypeTemplateError,
+                CardTypeErrorDetails::NoSuchField { .. } => HelpPage::CardTypeTemplateError,
                 CardTypeErrorDetails::Duplicate { .. } => HelpPage::CardTypeDuplicate,
                 CardTypeErrorDetails::NoFrontField => HelpPage::CardTypeNoFrontField,
                 CardTypeErrorDetails::MissingCloze => HelpPage::CardTypeMissingCloze,
@@ -220,20 +220,12 @@ impl AnkiError {
     }
 
     pub fn backtrace(&self) -> String {
-        match self {
-            Self::InvalidInput { source } => {
-                if let Some(bt) = snafu::ErrorCompat::backtrace(source) {
-                    return format!("{bt}");
-                }
-            }
-            Self::NotFound { source } => {
-                if let Some(bt) = snafu::ErrorCompat::backtrace(source) {
-                    return format!("{bt}");
-                }
-            }
-            _ => (),
-        }
-        String::new()
+        let bt = match self {
+            Self::InvalidInput { source } => snafu::ErrorCompat::backtrace(source),
+            Self::NotFound { source } => snafu::ErrorCompat::backtrace(source),
+            _ => None,
+        };
+        bt.map(|bt| format!("{bt}")).unwrap_or_default()
     }
 }
 

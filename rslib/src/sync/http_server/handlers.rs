@@ -238,9 +238,9 @@ impl MediaSyncProtocol for Arc<SimpleServer> {
         req: SyncRequest<DownloadFilesRequest>,
     ) -> HttpResult<SyncResponse<Vec<u8>>> {
         self.with_authenticated_user(req, |user, req| {
-            Ok(SyncResponse::from_vec(
-                user.media.zip_files_for_download(req.json()?.files)?,
-            ))
+            user.media
+                .zip_files_for_download(req.json()?.files)
+                .map(SyncResponse::from_vec)
         })
         .await
     }
