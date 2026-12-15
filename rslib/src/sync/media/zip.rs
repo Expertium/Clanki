@@ -17,12 +17,6 @@ use crate::prelude::*;
 use crate::sync::media::MAX_INDIVIDUAL_MEDIA_FILE_SIZE;
 use crate::sync::media::MAX_MEDIA_FILENAME_LENGTH_SERVER;
 
-pub struct ZipFileMetadata {
-    pub filename: String,
-    pub total_bytes: u32,
-    pub sha1: String,
-}
-
 /// Write provided `[(filename, data)]` into a zip file, returning its data.
 /// The metadata is in a different format to the upload case, since deletions
 /// don't need to be represented.

@@ -42,7 +42,6 @@ pub enum SyncErrorKind {
     Other,
     ResyncRequired,
     DatabaseCheckRequired,
-    SyncNotStarted,
     UploadTooLarge,
     SanityCheckFailed {
         client: Option<SanityCheckCounts>,
@@ -189,7 +188,6 @@ impl SyncError {
             SyncErrorKind::DatabaseCheckRequired | SyncErrorKind::SanityCheckFailed { .. } => {
                 tr.sync_sanity_check_failed()
             }
-            SyncErrorKind::SyncNotStarted => "sync not started".into(),
             SyncErrorKind::UploadTooLarge => tr.sync_upload_too_large(&self.info),
         }
         .into()

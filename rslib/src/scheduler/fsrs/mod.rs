@@ -15,7 +15,6 @@ pub mod rescheduler;
 pub mod retention;
 pub(crate) mod review_time_model;
 pub mod simulator;
-pub mod try_collect;
 
 /// Historical retention is fixed (spec
 /// deck-options.historical-retention-fixed). The stored `historical_retention`
