@@ -749,16 +749,16 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     }
 
     pub(crate) fn note_ids_of_cards(&self, cids: &[CardId]) -> Result<HashSet<NoteId>> {
-        let mut stmt = self
-            .db
-            .prepare_cached("select nid from cards where id = ?")?;
         let mut nids = HashSet::new();
-        for cid in cids {
-            if let Some(nid) = stmt
-                .query_row([cid], |r| r.get::<_, NoteId>(0))
-                .optional()?
-            {
-                nids.insert(nid);
+        for chunk in cids.chunks(999) {
+            let sql = format!(
+                "select nid from cards where id in ({})",
+                vec!["?"; chunk.len()].join(",")
+            );
+            let mut stmt = self.db.prepare_cached(&sql)?;
+            let mut rows = stmt.query(params_from_iter(chunk.iter().map(|id| id.0)))?;
+            while let Some(row) = rows.next()? {
+                nids.insert(row.get::<_, NoteId>(0)?);
             }
         }
         Ok(nids)
