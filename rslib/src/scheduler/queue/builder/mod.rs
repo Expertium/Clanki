@@ -158,7 +158,6 @@ struct Context {
 impl QueueBuilder {
     pub(super) fn new(col: &mut Collection, deck_id: DeckId) -> Result<Self> {
         let timing = col.timing_for_timestamp(TimestampSecs::now())?;
-        let new_cards_ignore_review_limit = col.get_config_bool(BoolKey::NewCardsIgnoreReviewLimit);
         let apply_all_parent_limits = col.get_config_bool(BoolKey::ApplyAllParentLimits);
         let config_map = col.storage.get_deck_config_map()?;
         let root_deck = col.storage.get_deck(deck_id)?.or_not_found(deck_id)?;
@@ -169,12 +168,7 @@ impl QueueBuilder {
                 decks.insert(0, parent);
             }
         }
-        let mut limits = LimitTreeMap::build(
-            &decks,
-            &config_map,
-            timing.days_elapsed,
-            new_cards_ignore_review_limit,
-        );
+        let mut limits = LimitTreeMap::build(&decks, &config_map, timing.days_elapsed, false);
         // the reservation only lowers RWKV review minimums: without any, skip
         // its scan of every card
         if limits.any_rwkv_review_minimum_remaining() {
@@ -203,22 +197,18 @@ impl QueueBuilder {
         };
         let deck_map = col.storage.get_decks_map()?;
 
-        let load_balancer = col
-            .get_config_bool(BoolKey::LoadBalancerEnabled)
-            .then(|| {
-                let did_to_dcid = deck_map
-                    .values()
-                    .filter_map(|deck| Some((deck.id, deck.config_id()?)))
-                    .collect::<HashMap<_, _>>();
-                LoadBalancer::new(
-                    timing.days_elapsed,
-                    did_to_dcid,
-                    col.review_fuzz_config(),
-                    col.timing_today()?.next_day_at,
-                    &col.storage,
-                )
-            })
-            .transpose()?;
+        let did_to_dcid = deck_map
+            .values()
+            .filter_map(|deck| Some((deck.id, deck.config_id()?)))
+            .collect::<HashMap<_, _>>();
+        let load_balancer = Some(LoadBalancer::new(
+            timing.days_elapsed,
+            did_to_dcid,
+            col.review_fuzz_config(),
+            timing.next_day_at,
+            &config_map,
+            &col.storage,
+        )?);
 
         Ok(QueueBuilder {
             new: Vec::new(),
@@ -238,8 +228,7 @@ impl QueueBuilder {
                 seen_note_ids: HashMap::new(),
                 deck_map,
                 fsrs: col.get_config_bool(BoolKey::Fsrs),
-                fsrs_short_term_with_steps: col
-                    .get_config_bool(BoolKey::FsrsShortTermWithStepsEnabled),
+                fsrs_short_term_with_steps: true,
                 rwkv_review_queue_scores,
             },
         })
