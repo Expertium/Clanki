@@ -107,17 +107,9 @@ export function getSummaries(log: ImportResponse_Log): SummarizedLogQueues[] {
 }
 
 export function getRows(summaries: SummarizedLogQueues[]): NoteRow[] {
-    const rows: NoteRow[] = [];
-    for (const summary of summaries) {
-        for (const queue of summary.queues) {
-            if (queue.notes) {
-                for (const note of queue.notes) {
-                    rows.push({ summary, queue, note });
-                }
-            }
-        }
-    }
-    return rows;
+    return summaries.flatMap((summary) =>
+        summary.queues.flatMap((queue) => (queue.notes ?? []).map((note) => ({ summary, queue, note })))
+    );
 }
 
 export function showInBrowser(notes: ImportResponse_Note[]): void {

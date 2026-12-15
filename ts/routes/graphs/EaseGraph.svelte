@@ -9,8 +9,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     import { gatherData, prepareData } from "./ease";
     import Graph from "./Graph.svelte";
-    import type { GraphPrefs } from "./graph-helpers";
-    import type { SearchEventMap, TableDatum } from "./graph-helpers";
+    import type { GraphPrefs, SearchEventMap, TableDatum } from "./graph-helpers";
     import type { HistogramData } from "./histogram-graph";
     import HistogramGraph from "./HistogramGraph.svelte";
     import TableData from "./TableData.svelte";
@@ -35,7 +34,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     const subtitle = tr.statisticsCardEaseSubtitle();
 </script>
 
-{#if !(sourceData?.fsrs ?? false)}
+{#if !sourceData?.fsrs}
     <Graph {title} {subtitle}>
         <HistogramGraph data={histogramData} />
 

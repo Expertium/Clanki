@@ -19,6 +19,19 @@ export interface GraphData {
     daysAdded: Map<number, number>;
 }
 
+function rangeStart(range: GraphRange, daysAdded: Map<number, number>): number {
+    switch (range) {
+        case GraphRange.Month:
+            return -31;
+        case GraphRange.ThreeMonths:
+            return -90;
+        case GraphRange.Year:
+            return -365;
+        case GraphRange.AllTime:
+            return min(daysAdded.keys())!;
+    }
+}
+
 export function gatherData(data: GraphsResponse): GraphData {
     return { daysAdded: numericMap(data.added!.added) };
 }
@@ -46,45 +59,28 @@ export function buildHistogram(
         return [null, []];
     }
 
-    let xMin: number;
-
     // cap max to selected range
-    switch (range) {
-        case GraphRange.Month:
-            xMin = -31;
-            break;
-        case GraphRange.ThreeMonths:
-            xMin = -90;
-            break;
-        case GraphRange.Year:
-            xMin = -365;
-            break;
-        case GraphRange.AllTime:
-            xMin = min(data.daysAdded.keys())!;
-            break;
-    }
+    const xMin = rangeStart(range, data.daysAdded);
     const xMax = 1;
-    const desiredBars = Math.min(70, Math.abs(xMin!));
+    const desiredBars = Math.min(70, Math.abs(xMin));
 
-    const scale = scaleLinear().domain([xMin!, xMax]);
+    const scale = scaleLinear().domain([xMin, xMax]);
     const bins = bin()
-        .value((m) => {
-            return m[0];
-        })
+        .value((m) => m[0])
         .domain(scale.domain() as any)
         .thresholds(scale.ticks(desiredBars))(data.daysAdded.entries() as any);
 
     // empty graph?
     const accessor = getNumericMapBinValue as any;
-    if (!sum(bins, accessor)) {
+    const totalInPeriod = sum(bins, accessor);
+    if (!totalInPeriod) {
         return [null, []];
     }
 
     const adjustedRange = scaleLinear().range([0.7, 0.3]);
-    const colourScale = scaleSequential((n) => interpolateBlues(adjustedRange(n)!)).domain([xMax!, xMin!]);
+    const colourScale = scaleSequential((n) => interpolateBlues(adjustedRange(n)!)).domain([xMax, xMin]);
 
-    const totalInPeriod = sum(bins, accessor);
-    const periodDays = Math.abs(xMin!);
+    const periodDays = Math.abs(xMin);
     const cardsPerDay = Math.round(totalInPeriod / periodDays);
     const tableData = [
         {

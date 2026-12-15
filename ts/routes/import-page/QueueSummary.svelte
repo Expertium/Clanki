@@ -13,7 +13,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     export let summary: SummarizedLogQueues;
 
-    $: notes = summary.queues.map((queue) => queue.notes).flat();
+    $: notes = summary.queues.flatMap((queue) => queue.notes);
 
     function onShow(event: MouseEvent) {
         showInBrowser(notes);

@@ -30,8 +30,7 @@ const i18n = setupI18n({
 });
 
 export async function setupImportCsvPage(path: string): Promise<ImportCsvPage | ErrorPage> {
-    const context = new Map();
-    context.set(modalsKey, new Map());
+    const context = new Map([[modalsKey, new Map()]]);
     checkNightMode();
 
     return Promise.all([
@@ -54,9 +53,3 @@ export async function setupImportCsvPage(path: string): Promise<ImportCsvPage | 
         return new ErrorPage({ target: document.body, props: { error } });
     });
 }
-
-/* // use #testXXXX where XXXX is notetype ID to test
-if (window.location.hash.startsWith("#test")) {
-    const ntid = parseInt(window.location.hash.substr("#test".length), 10);
-    setupCsvImportPage(ntid, ntid);
-} */

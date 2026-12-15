@@ -27,38 +27,30 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const { revlogRange, sourceData = null }: Props = $props();
 
-    const retentionData: PeriodTrueRetentionData | null = $derived.by(() => {
-        if (sourceData === null) {
-            return null;
-        } else {
-            // Assert that all the True Retention data will be defined
-            return sourceData.trueRetention as PeriodTrueRetentionData;
-        }
-    });
+    // Assert that all the True Retention data will be defined
+    const retentionData: PeriodTrueRetentionData | null = $derived(
+        sourceData === null
+            ? null
+            : (sourceData.trueRetention as PeriodTrueRetentionData),
+    );
 
-    const retentionHelp = {
-        trueRetention: {
+    const helpSections: HelpItem[] = [
+        {
             title: tr.statisticsTrueRetentionTitle(),
             help: tr.statisticsTrueRetentionTooltip(),
         },
-    };
-
-    const helpSections: HelpItem[] = Object.values(retentionHelp);
+    ];
 
     let modal: Modal;
     let carousel: Carousel;
-
-    function openHelpModal(index: number): void {
-        modal.show();
-        carousel.to(index);
-    }
 
     let mode: DisplayMode = $state(DisplayMode.Summary);
 
     const title = tr.statisticsTrueRetentionTitle();
     const subtitle = tr.statisticsTrueRetentionSubtitle();
     const onHelpClick = () => {
-        openHelpModal(Object.keys(retentionHelp).indexOf("trueRetention"));
+        modal.show();
+        carousel.to(0);
     };
 </script>
 

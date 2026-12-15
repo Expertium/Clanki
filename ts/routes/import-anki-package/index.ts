@@ -26,7 +26,7 @@ const i18n = setupI18n({
 export async function setupImportAnkiPackagePage(
     path: string,
 ): Promise<ImportAnkiPackagePage> {
-    const [_, options] = await Promise.all([
+    const [, options] = await Promise.all([
         i18n,
         getImportAnkiPackagePresets({}),
     ]);

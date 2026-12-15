@@ -17,8 +17,7 @@ export function gatherData(data: GraphsResponse): TodayData {
     if (today.answerCount) {
         const studiedTodayText = studiedToday(today.answerCount, today.answerMillis / 1000);
         const againCount = today.answerCount - today.correctCount;
-        let againCountText = tr.statisticsTodayAgainCount();
-        againCountText += ` ${againCount} (${
+        const againCountText = `${tr.statisticsTodayAgainCount()} ${againCount} (${
             localizedNumber(
                 (againCount / today.answerCount) * 100,
             )
@@ -29,16 +28,13 @@ export function gatherData(data: GraphsResponse): TodayData {
             relearnCount: today.relearnCount,
             filteredCount: today.earlyReviewCount,
         });
-        let matureText: string;
-        if (today.matureCount) {
-            matureText = tr.statisticsTodayCorrectMature({
+        const matureText = today.matureCount
+            ? tr.statisticsTodayCorrectMature({
                 correct: today.matureCorrect,
                 total: today.matureCount,
                 percent: (today.matureCorrect / today.matureCount) * 100,
-            });
-        } else {
-            matureText = tr.statisticsTodayNoMatureCards();
-        }
+            })
+            : tr.statisticsTodayNoMatureCards();
         lines = [studiedTodayText, againCountText, typeCounts, matureText];
     } else {
         lines = [tr.statisticsTodayNoCards()];

@@ -56,14 +56,10 @@ export function simpleDataOf(items: GraphItem[], simpleItems: SimpleItems | null
     if (simpleItems === null) {
         return [];
     }
-    const wanted = new Set<Graph>();
-    for (const item of items) {
-        if (simpleShows(item, simpleItems)) {
-            item.data.forEach((graph) => wanted.add(graph));
-        }
-    }
-    if (wanted.size === 0) {
-        return [Graph.CARD_COUNTS];
-    }
-    return [...wanted];
+    const wanted = new Set(
+        items
+            .filter((item) => simpleShows(item, simpleItems))
+            .flatMap((item) => item.data),
+    );
+    return wanted.size ? [...wanted] : [Graph.CARD_COUNTS];
 }
