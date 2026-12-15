@@ -57,7 +57,6 @@ impl MediaSyncer {
         })
     }
 
-    #[allow(clippy::useless_let_if_seq)]
     async fn sync_inner(&mut self, server_usn: Option<Usn>) -> Result<()> {
         self.register_changes()?;
 
@@ -69,23 +68,20 @@ impl MediaSyncer {
             self.begin_sync().await?
         };
 
-        let mut actions_performed = false;
-
         // need to fetch changes from server?
-        if client_usn != server_usn {
+        let fetching = client_usn != server_usn;
+        if fetching {
             debug!("differs from local usn {}, fetching changes", client_usn);
             self.fetch_changes(meta).await?;
-            actions_performed = true;
         }
 
         // need to send changes to server?
-        let changes_pending = !self.mgr.db.get_pending_uploads(1)?.is_empty();
-        if changes_pending {
+        let sending = !self.mgr.db.get_pending_uploads(1)?.is_empty();
+        if sending {
             self.send_changes().await?;
-            actions_performed = true;
         }
 
-        if actions_performed {
+        if fetching || sending {
             self.finalize_sync().await?;
         }
 
@@ -97,8 +93,7 @@ impl MediaSyncer {
     async fn begin_sync(&mut self) -> Result<Usn> {
         debug!("begin media sync");
         let SyncBeginResponse {
-            host_key: _,
-            usn: server_usn,
+            usn: server_usn, ..
         } = self
             .client
             .begin(

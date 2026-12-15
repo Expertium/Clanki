@@ -108,80 +108,74 @@ impl NormalSyncer<'_> {
         }
         let state = online_sync_status_check(local, &mut self.server).await?;
         debug!(?state, "fetched");
-        match state.required {
-            SyncActionRequired::NoChanges => Ok(state.into()),
-            SyncActionRequired::FullSyncRequired { .. } => Ok(state.into()),
-            SyncActionRequired::NormalSyncRequired => {
-                self.col.discard_undo_and_study_queues();
-                let timing = self.col.timing_today()?;
-                self.col.unbury_if_day_rolled_over(timing)?;
-                let algorithm_before = self.col.effective_scheduling_algorithm().ok();
-                self.col.state.fsrs_turned_off_by_sync_after = None;
-                self.col.storage.begin_trx()?;
-                match self.normal_sync_inner(state).await {
-                    Ok(mut success) => {
-                        self.col.storage.commit_trx()?;
-                        // a malformed "ignore reviews before" date another
-                        // client wrote (spec sched.fsrs7-bad-ignore-before-date);
-                        // the repaired presets upload with the next sync
-                        match self.col.repair_ignore_revlogs_before_dates() {
-                            Ok(repaired) => {
-                                success.remote_non_review_collection_changed |= repaired > 0
-                            }
-                            Err(err) => tracing::warn!(
-                                ?err,
-                                "repairing \"ignore reviews before\" dates failed"
-                            ),
-                        }
-                        // presets another client gave another algorithm, a
-                        // collection that arrived without one, or one whose
-                        // FSRS switch another client turned off (spec
-                        // sync.global-algorithm-mirror, sched.no-sm2). This
-                        // runs after the sync, in its own transaction: deck
-                        // configs travel before this point, so the changed
-                        // presets upload with the next sync.
-                        let fsrs_was_off = !self.col.get_config_bool(BoolKey::Fsrs);
-                        match self
-                            .col
-                            .enforce_scheduling_algorithm(AlgorithmChangeSource::Sync)
-                        {
-                            Ok(changed) => success.remote_non_review_collection_changed |= changed,
-                            Err(err) => {
-                                tracing::warn!(?err, "enforcing the scheduling algorithm failed")
-                            }
-                        }
-                        // the notice the user sees (spec sync.algorithm-change-notice)
-                        let algorithm_after = self.col.effective_scheduling_algorithm().ok();
-                        if algorithm_after != algorithm_before {
-                            success.algorithm_changed =
-                                algorithm_after.map(|algorithm| AlgorithmChangedBySync {
-                                    algorithm,
-                                    fsrs_turned_off: fsrs_was_off,
-                                });
-                        }
-                        Ok(success)
-                    }
-                    Err(e) => {
-                        self.col.storage.rollback_trx()?;
-                        self.col.state.fsrs_turned_off_by_sync_after = None;
-
-                        let _ = self.server.abort(EmptyInput::request()).await;
-
-                        if let AnkiError::SyncError {
-                            source:
-                                SyncError {
-                                    kind: SyncErrorKind::SanityCheckFailed { client, server },
-                                    ..
-                                },
-                        } = &e
-                        {
-                            debug!(client_counts=?client, server_counts=?server, "sanity check failed");
-                            self.col.set_schema_modified()?;
-                        }
-
-                        Err(e)
+        if state.required != SyncActionRequired::NormalSyncRequired {
+            return Ok(state.into());
+        }
+        self.col.discard_undo_and_study_queues();
+        let timing = self.col.timing_today()?;
+        self.col.unbury_if_day_rolled_over(timing)?;
+        let algorithm_before = self.col.effective_scheduling_algorithm().ok();
+        self.col.state.fsrs_turned_off_by_sync_after = None;
+        self.col.storage.begin_trx()?;
+        match self.normal_sync_inner(state).await {
+            Ok(mut success) => {
+                self.col.storage.commit_trx()?;
+                // a malformed "ignore reviews before" date another
+                // client wrote (spec sched.fsrs7-bad-ignore-before-date);
+                // the repaired presets upload with the next sync
+                match self.col.repair_ignore_revlogs_before_dates() {
+                    Ok(repaired) => success.remote_non_review_collection_changed |= repaired > 0,
+                    Err(err) => {
+                        tracing::warn!(?err, "repairing \"ignore reviews before\" dates failed")
                     }
                 }
+                // presets another client gave another algorithm, a
+                // collection that arrived without one, or one whose
+                // FSRS switch another client turned off (spec
+                // sync.global-algorithm-mirror, sched.no-sm2). This
+                // runs after the sync, in its own transaction: deck
+                // configs travel before this point, so the changed
+                // presets upload with the next sync.
+                let fsrs_was_off = !self.col.get_config_bool(BoolKey::Fsrs);
+                match self
+                    .col
+                    .enforce_scheduling_algorithm(AlgorithmChangeSource::Sync)
+                {
+                    Ok(changed) => success.remote_non_review_collection_changed |= changed,
+                    Err(err) => {
+                        tracing::warn!(?err, "enforcing the scheduling algorithm failed")
+                    }
+                }
+                // the notice the user sees (spec sync.algorithm-change-notice)
+                let algorithm_after = self.col.effective_scheduling_algorithm().ok();
+                if algorithm_after != algorithm_before {
+                    success.algorithm_changed =
+                        algorithm_after.map(|algorithm| AlgorithmChangedBySync {
+                            algorithm,
+                            fsrs_turned_off: fsrs_was_off,
+                        });
+                }
+                Ok(success)
+            }
+            Err(e) => {
+                self.col.storage.rollback_trx()?;
+                self.col.state.fsrs_turned_off_by_sync_after = None;
+
+                let _ = self.server.abort(EmptyInput::request()).await;
+
+                if let AnkiError::SyncError {
+                    source:
+                        SyncError {
+                            kind: SyncErrorKind::SanityCheckFailed { client, server },
+                            ..
+                        },
+                } = &e
+                {
+                    debug!(client_counts=?client, server_counts=?server, "sanity check failed");
+                    self.col.set_schema_modified()?;
+                }
+
+                Err(e)
             }
         }
     }

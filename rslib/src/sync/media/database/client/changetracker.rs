@@ -53,6 +53,14 @@ where
         }
     }
 
+    fn tick(&mut self) -> Result<()> {
+        self.checked += 1;
+        if self.checked % 10 == 0 {
+            self.fire_progress_cb()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn register_changes(&mut self, ctx: &MediaDatabase) -> Result<()> {
         ctx.transact(|ctx| {
             // folder mtime unchanged?
@@ -67,9 +75,8 @@ where
             if dirmod == meta.folder_mtime {
                 debug!("skip check");
                 return Ok(());
-            } else {
-                meta.folder_mtime = dirmod;
             }
+            meta.folder_mtime = dirmod;
 
             let mtimes = ctx.all_mtimes()?;
             self.checked += mtimes.len();
@@ -125,10 +132,7 @@ where
 
             // ignore large files and zero byte files
             let metadata = dentry.metadata()?;
-            if metadata.len() > MAX_INDIVIDUAL_MEDIA_FILE_SIZE as u64 {
-                continue;
-            }
-            if metadata.len() == 0 {
+            if metadata.len() > MAX_INDIVIDUAL_MEDIA_FILE_SIZE as u64 || metadata.len() == 0 {
                 continue;
             }
 
@@ -141,11 +145,9 @@ where
                 .duration_since(time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs() as i64;
-            if let Some(previous_mtime) = previous_mtime {
-                if previous_mtime == mtime {
-                    debug!(fname = fname.as_ref(), "mtime unchanged");
-                    continue;
-                }
+            if previous_mtime == Some(mtime) {
+                debug!(fname = fname.as_ref(), "mtime unchanged");
+                continue;
             }
 
             // add entry to the list
@@ -164,10 +166,7 @@ where
                 "added or changed"
             );
 
-            self.checked += 1;
-            if self.checked % 10 == 0 {
-                self.fire_progress_cb()?;
-            }
+            self.tick()?;
         }
 
         // any remaining entries from the database have been deleted
@@ -207,10 +206,7 @@ where
                 sync_required,
             })?;
 
-            self.checked += 1;
-            if self.checked % 10 == 0 {
-                self.fire_progress_cb()?;
-            }
+            self.tick()?;
         }
 
         Ok(())
@@ -226,10 +222,7 @@ where
                 sync_required: true,
             })?;
 
-            self.checked += 1;
-            if self.checked % 10 == 0 {
-                self.fire_progress_cb()?;
-            }
+            self.tick()?;
         }
 
         Ok(())
