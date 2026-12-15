@@ -209,14 +209,11 @@ class DialogManager:
         if not self._activeWindow or sip.isdeleted(self._activeWindow):
             self._activeWindow = None
             return aqt.mw.app.activeWindow() or aqt.mw
-        else:
-            return self._activeWindow
+        return self._activeWindow
 
     def getInstance(self, name: str):
-        if not (res := self._dialogs.get(name)):
-            return
-        (_, instance) = res
-        return instance
+        if res := self._dialogs.get(name):
+            return res[1]
 
     def markClosed(self, name: str) -> None:
         self._dialogs[name] = [self._dialogs[name][0], None]
@@ -230,18 +227,15 @@ class DialogManager:
             onsuccess()
             return None
 
+        def callback() -> None:
+            if self.allClosed():
+                onsuccess()
+
         # ask all windows to close and await a reply
-        for name, (creator, instance) in self._dialogs.items():
+        for entry in self._dialogs.values():
+            instance = entry[1]
             if not instance:
                 continue
-
-            def callback() -> None:
-                if self.allClosed():
-                    onsuccess()
-                else:
-                    # still waiting for others to close
-                    pass
-
             if getattr(instance, "silentlyClose", False):
                 instance.close()
                 callback()
@@ -443,21 +437,17 @@ class AnkiApp(QApplication):
     def secondInstance(self) -> bool:
         # we accept only one command line argument. if it's missing, send
         # a blank screen to just raise the existing window
-        opts, args = parseArgs(self._argv)
-        buf = "raise"
-        if args and args[0]:
-            buf = os.path.abspath(args[0])
+        _, args = parseArgs(self._argv)
+        buf = os.path.abspath(args[0]) if args and args[0] else "raise"
         if self.sendMsg(buf):
             print("Already running; reusing existing instance.")
             return True
-        else:
-            # send failed, so we're the first instance or the
-            # previous instance died
-            QLocalServer.removeServer(self.KEY)
-            self._srv = QLocalServer(self)
-            qconnect(self._srv.newConnection, self.onRecv)
-            self._srv.listen(self.KEY)
-            return False
+        # send failed, so we're the first instance or the previous instance died
+        QLocalServer.removeServer(self.KEY)
+        self._srv = QLocalServer(self)
+        qconnect(self._srv.newConnection, self.onRecv)
+        self._srv.listen(self.KEY)
+        return False
 
     def sendMsg(self, txt: str) -> bool:
         sock = QLocalSocket(self)
@@ -589,8 +579,6 @@ def setupGL(pm: aqt.profiles.ProfileManager) -> None:
             category = "warning"
         elif category == QtMsgType.QtCriticalMsg:
             category = "critical"
-        elif category == QtMsgType.QtDebugMsg:
-            category = "debug"
         elif category == QtMsgType.QtFatalMsg:
             category = "fatal"
         else:
@@ -672,8 +660,7 @@ def write_profile_results() -> None:
     assert profiler is not None
 
     profiler.disable()
-    profile = "out/anki.prof"
-    profiler.dump_stats(profile)
+    profiler.dump_stats("out/anki.prof")
 
 
 def run() -> None:
@@ -699,8 +686,7 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
 
     If no 'argv' is supplied then 'sys.argv' will be used.
     """
-    global mw
-    global profiler
+    global mw, profiler
 
     sys.setswitchinterval(GIL_SWITCH_INTERVAL_SECS)
 
@@ -819,13 +805,10 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
     # proxy configured?
     from urllib.request import getproxies, proxy_bypass
 
-    disable_proxies = False
     try:
-        if "http" in getproxies():
-            # if it's not set up to bypass localhost, we'll
-            # need to disable proxies in the webviews
-            if not proxy_bypass("127.0.0.1"):
-                disable_proxies = True
+        # if it's not set up to bypass localhost, we'll need to disable
+        # proxies in the webviews
+        disable_proxies = "http" in getproxies() and not proxy_bypass("127.0.0.1")
     except UnicodeDecodeError:
         # proxy_bypass can't handle unicode in hostnames; assume we need
         # to disable proxies

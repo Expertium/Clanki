@@ -728,8 +728,7 @@ def _changes_by_day(
     changes: dict[int, list[tuple[int, _Event, int]]] = {}
     for card_id, card_events in events.items():
         for event, later in zip(card_events, [*card_events[1:], None]):
-            if later is None:
-                changes.setdefault(event.day, []).append((card_id, event, today + 1))
-            elif later.day != event.day:
-                changes.setdefault(event.day, []).append((card_id, event, later.day))
+            if later is None or later.day != event.day:
+                until = today + 1 if later is None else later.day
+                changes.setdefault(event.day, []).append((card_id, event, until))
     return changes
