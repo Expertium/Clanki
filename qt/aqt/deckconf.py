@@ -116,11 +116,9 @@ class DeckConf(QDialog):
         self.mw.col.decks.save(self.deck)
         self.loadConf()
         cnt = len(self.mw.col.decks.decks_using_config(conf))
-        if cnt > 1:
-            txt = tr.scheduling_your_changes_will_affect_multiple_decks()
-        else:
-            txt = ""
-        self.form.count.setText(txt)
+        self.form.count.setText(
+            tr.scheduling_your_changes_will_affect_multiple_decks() if cnt > 1 else ""
+        )
 
     def addGroup(self) -> None:
         name = getOnlyText(tr.scheduling_new_options_group_name())
@@ -174,13 +172,7 @@ class DeckConf(QDialog):
     ##################################################
 
     def listToUser(self, l: list[int | float]) -> str:
-        def num_to_user(n: int | float) -> str:
-            if n == round(n):
-                return str(int(n))
-            else:
-                return str(n)
-
-        return " ".join(map(num_to_user, l))
+        return " ".join(str(int(n)) if n == round(n) else str(n) for n in l)
 
     def parentLimText(self, type: str = "new") -> str:
         # top level?
@@ -188,12 +180,8 @@ class DeckConf(QDialog):
             return ""
         lim = -1
         for d in self.mw.col.decks.parents(self.deck["id"]):
-            c = self.mw.col.decks.config_dict_for_deck_id(d["id"])
-            x = c[type]["perDay"]
-            if lim == -1:
-                lim = x
-            else:
-                lim = min(x, lim)
+            x = self.mw.col.decks.config_dict_for_deck_id(d["id"])[type]["perDay"]
+            lim = x if lim == -1 else min(x, lim)
         return tr.scheduling_parent_limit(val=lim)
 
     def loadConf(self) -> None:
@@ -311,7 +299,7 @@ class DeckConf(QDialog):
         # general
         c = self.conf
         c["maxTaken"] = f.maxTaken.value()
-        c["timer"] = f.showTimer.isChecked() and 1 or 0
+        c["timer"] = int(f.showTimer.isChecked())
         c["autoplay"] = f.autoplaySounds.isChecked()
         c["replayq"] = f.replayQuestion.isChecked()
         gui_hooks.deck_conf_will_save_config(self, self.deck, self.conf)

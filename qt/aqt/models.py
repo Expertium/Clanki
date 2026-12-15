@@ -48,7 +48,7 @@ class Models(QDialog):
         parent = parent or mw
         self.fromMain = fromMain
         self.selected_notetype_id = selected_notetype_id
-        QDialog.__init__(self, parent or mw)
+        QDialog.__init__(self, parent)
         self.col = mw.col.weakref()
         assert self.col
         self.mm = self.col.models
@@ -291,9 +291,6 @@ class AddModel(QDialog):
         qconnect(self.dialog.buttonBox.helpRequested, self.onHelp)
         self.on_success = on_success
         self.show()
-
-    def reject(self) -> None:
-        QDialog.reject(self)
 
     def accept(self) -> None:
         model = self.notetypes[self.dialog.models.currentRow()]

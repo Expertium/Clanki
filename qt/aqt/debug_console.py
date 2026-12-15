@@ -130,11 +130,7 @@ class DebugConsole(QDialog):
         result = diag.run()
         if result == "Save":
             self._save_script()
-            return True
-        elif result == "Don't Save":
-            return True
-        else:  # Cancel
-            return False
+        return result in ("Save", "Don't Save")
 
     def _on_script_change(self, new_index: int) -> None:
         current_text = self._text.toPlainText()
@@ -192,15 +188,16 @@ class DebugConsole(QDialog):
                 return
             path = Path(new_file)
 
-        path.write_text(self._text.toPlainText(), encoding="utf8")
+        text = self._text.toPlainText()
+        path.write_text(text, encoding="utf8")
 
         item = self._path_to_item(path)
         if (idx := self._get_index(path)) == -1:
             self._script.addItem(item)
             idx = self._script.count() - 1
         # update existing buffer, so text edit doesn't change when index changes
-        self._buffers[idx] = self._text.toPlainText()
-        self._original_text = self._text.toPlainText()
+        self._buffers[idx] = text
+        self._original_text = text
         if switch_ui:
             self._script.setCurrentIndex(idx)
 
@@ -351,12 +348,8 @@ class DebugConsole(QDialog):
         except Exception:
             self._output += traceback.format_exc()
         self._captureOutput(False)
-        buf = ""
-        for c, line in enumerate(text.strip().split("\n")):
-            if c == 0:
-                buf += f">>> {line}\n"
-            else:
-                buf += f"... {line}\n"
+        lines = text.strip().split("\n")
+        buf = f">>> {lines[0]}\n" + "".join(f"... {line}\n" for line in lines[1:])
         try:
             to_append = buf + (self._output or "<no output>")
             to_append = gui_hooks.debug_console_did_evaluate_python(
@@ -377,5 +370,4 @@ class DebugConsole(QDialog):
 
 def _split_off_leading_whitespace(text: str) -> tuple[str, str]:
     stripped = text.lstrip()
-    whitespace = text[: len(text) - len(stripped)]
-    return whitespace, stripped
+    return text[: len(text) - len(stripped)], stripped

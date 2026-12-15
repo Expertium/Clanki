@@ -133,22 +133,13 @@ class StudyDeck(QDialog):
         l = self.form.list
         l.clear()
         l.addItems(self.names)
-        if focus in self.names:
-            idx = self.names.index(focus)
-        else:
-            idx = 0
+        idx = self.names.index(focus) if focus in self.names else 0
         l.setCurrentRow(idx)
         l.scrollToItem(l.item(idx), QAbstractItemView.ScrollHint.PositionAtCenter)
 
     def _matches(self, name: str, filt: str) -> bool:
         name = name.lower()
-        filt = filt.lower()
-        if not filt:
-            return True
-        for word in filt.split(" "):
-            if word not in name:
-                return False
-        return True
+        return all(word in name for word in filt.lower().split(" "))
 
     def onReset(self) -> None:
         # model updated?
@@ -161,7 +152,7 @@ class StudyDeck(QDialog):
         if row < 0:
             showInfo(tr.decks_please_select_something())
             return
-        self.name = self.names[self.form.list.currentRow()]
+        self.name = self.names[row]
         self.accept_with_callback()
 
     def accept_with_callback(self) -> None:
@@ -171,10 +162,7 @@ class StudyDeck(QDialog):
 
     def onAddDeck(self) -> None:
         row = self.form.list.currentRow()
-        if row < 0:
-            default = self.form.filter.text()
-        else:
-            default = self.names[self.form.list.currentRow()]
+        default = self.form.filter.text() if row < 0 else self.names[row]
 
         def success(out: OpChangesWithId) -> None:
             deck = self.mw.col.decks.get(DeckId(out.id))

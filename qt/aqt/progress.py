@@ -135,18 +135,11 @@ class ProgressManager:
                 print(f"Ignored progress func as collection unloaded: {repr(func)}")
                 return
 
-            if even_with_progress:
-                # the caller owns the progress window it would be waiting on,
-                # so waiting for it to close would wait for itself (spec
-                # ui.close-says-what-it-waits-for)
+            if even_with_progress or not self._levels:
+                # no current progress, or the caller owns the progress window
+                # it would wait on (spec ui.close-says-what-it-waits-for)
                 func()
-            elif not self._levels:
-                # no current progress; safe to fire
-                func()
-            elif repeat:
-                # skip this time; we'll fire again
-                pass
-            else:
+            elif not repeat:
                 # retry in 100ms
                 self.single_shot(100, func, requires_collection)
 
@@ -191,12 +184,11 @@ class ProgressManager:
         qconnect(self._busy_cursor_timer.timeout, self._set_busy_cursor)
         self._shown: float = 0
         self._counter = min
-        self._min = min
         self._max = max
         self._firstTime = time.monotonic()
         self._show_timer = QTimer(self.mw)
         self._show_timer.setSingleShot(True)
-        self._show_timer.start(immediate and 100 or 600)
+        self._show_timer.start(100 if immediate else 600)
         qconnect(self._show_timer.timeout, self._on_show_timer)
         return self._win
 
@@ -207,7 +199,6 @@ class ProgressManager:
         parent: QWidget | None = None,
     ) -> None:
         self._backend_timer = QTimer()
-        self._backend_timer.setSingleShot(False)
         self._backend_timer.setInterval(100)
 
         if not (dialog := self.start(immediate=True, label=start_label, parent=parent)):
@@ -272,8 +263,7 @@ class ProgressManager:
             if future is not None:
                 future.result()
 
-            next_levels = self._levels - 1
-            next_levels = max(0, next_levels)
+            next_levels = max(0, self._levels - 1)
             logger.debug("progress finish: levels=%s", next_levels)
             try:
                 if next_levels == 0:
@@ -304,7 +294,7 @@ class ProgressManager:
         # NOTE: we must not yield control if the window is not shown since we don't want
         # to expose ourselves to the possibility of something showing the window in the
         # meantime
-        if (not self._shown) or (time_to_wait <= 0):
+        if not self._shown or time_to_wait <= 0:
             do_window_cleanup()
         else:
             # NOTE: we can't use self.single_shot here since it won't call the callback
@@ -322,12 +312,9 @@ class ProgressManager:
             self.finish()
 
     def _maybeShow(self) -> None:
-        if not self._levels:
+        if not self._levels or self._shown:
             return
-        if self._shown:
-            return
-        delta = time.monotonic() - self._firstTime
-        if delta > 0.5:
+        if time.monotonic() - self._firstTime > 0.5:
             self._showWin()
 
     def _showWin(self) -> None:
@@ -364,16 +351,11 @@ class ProgressManager:
         self._showWin()
 
     def want_cancel(self) -> bool:
-        win = self._win
-        if win:
-            return win.wantCancel
-        else:
-            return False
+        return self._win.wantCancel if self._win else False
 
     def set_title(self, title: str) -> None:
-        win = self._win
-        if win:
-            win.setWindowTitle(title)
+        if self._win:
+            self._win.setWindowTitle(title)
 
 
 class ProgressDialog(QDialog):
