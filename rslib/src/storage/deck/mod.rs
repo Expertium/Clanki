@@ -91,7 +91,7 @@ impl SqliteStorage {
     /// Get all deck names in sorted, human-readable form (::)
     pub(crate) fn get_all_deck_names(&self) -> Result<Vec<(DeckId, String)>> {
         self.db
-            .prepare("select id, name from decks order by name")?
+            .prepare_cached("select id, name from decks order by name")?
             .query_and_then([], |row| {
                 Ok((
                     row.get(0)?,
@@ -103,7 +103,7 @@ impl SqliteStorage {
 
     pub(crate) fn get_deck_id(&self, machine_name: &str) -> Result<Option<DeckId>> {
         self.db
-            .prepare("select id from decks where name = ?")?
+            .prepare_cached("select id from decks where name = ?")?
             .query_and_then([machine_name], |row| row.get(0))?
             .next()
             .transpose()
@@ -419,7 +419,7 @@ impl SqliteStorage {
 
     pub(crate) fn clear_deck_usns(&self) -> Result<()> {
         self.db
-            .prepare("update decks set usn = 0 where usn != 0")?
+            .prepare_cached("update decks set usn = 0 where usn != 0")?
             .execute([])?;
         Ok(())
     }
@@ -494,7 +494,7 @@ impl SqliteStorage {
     }
 
     fn get_schema11_decks(&self) -> Result<HashMap<DeckId, DeckSchema11>> {
-        let mut stmt = self.db.prepare("select decks from col")?;
+        let mut stmt = self.db.prepare_cached("select decks from col")?;
         let decks = stmt
             .query_and_then([], |row| -> Result<HashMap<DeckId, DeckSchema11>> {
                 let v: HashMap<DeckId, DeckSchema11> =

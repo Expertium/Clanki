@@ -61,7 +61,7 @@ impl super::SqliteStorage {
 
     pub fn get_all_note_ids(&self) -> Result<HashSet<NoteId>> {
         self.db
-            .prepare("SELECT id FROM notes")?
+            .prepare_cached("SELECT id FROM notes")?
             .query_and_then([], |row| Ok(row.get(0)?))?
             .collect()
     }
@@ -155,7 +155,7 @@ impl super::SqliteStorage {
 
     pub(crate) fn clear_pending_note_usns(&self) -> Result<()> {
         self.db
-            .prepare("update notes set usn = 0 where usn = -1")?
+            .prepare_cached("update notes set usn = 0 where usn = -1")?
             .execute([])?;
         Ok(())
     }
@@ -189,7 +189,7 @@ impl super::SqliteStorage {
         csum: u32,
     ) -> Result<Vec<(NoteId, String)>> {
         self.db
-            .prepare("select id, field_at_index(flds, 0) from notes where csum=? and mid=?")?
+            .prepare_cached("select id, field_at_index(flds, 0) from notes where csum=? and mid=?")?
             .query_and_then(params![csum, ntid], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect()
     }
@@ -201,7 +201,7 @@ impl super::SqliteStorage {
         &self,
     ) -> Result<HashMap<(NotetypeId, u32), Vec<NoteId>>> {
         let mut map = HashMap::new();
-        let mut stmt = self.db.prepare("SELECT mid, csum, id FROM notes")?;
+        let mut stmt = self.db.prepare_cached("SELECT mid, csum, id FROM notes")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             map.entry((row.get(0)?, row.get(1)?))
@@ -230,7 +230,7 @@ impl super::SqliteStorage {
     /// Return total number of notes. Slow.
     pub(crate) fn total_notes(&self) -> Result<u32> {
         self.db
-            .prepare("select count() from notes")?
+            .prepare_cached("select count() from notes")?
             .query_row([], |r| r.get(0))
             .map_err(Into::into)
     }
@@ -373,14 +373,14 @@ impl super::SqliteStorage {
 
     pub(crate) fn note_guid_map(&mut self) -> Result<HashMap<String, NoteMeta>> {
         self.db
-            .prepare("SELECT guid, id, mod, mid FROM notes")?
+            .prepare_cached("SELECT guid, id, mod, mid FROM notes")?
             .query_and_then([], row_to_note_meta)?
             .collect()
     }
 
     pub(crate) fn all_notes_by_guid(&mut self) -> Result<HashMap<String, NoteId>> {
         self.db
-            .prepare("SELECT guid, id FROM notes")?
+            .prepare_cached("SELECT guid, id FROM notes")?
             .query_and_then([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect()
     }

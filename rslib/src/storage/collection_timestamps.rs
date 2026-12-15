@@ -29,7 +29,9 @@ impl SqliteStorage {
     }
 
     pub(crate) fn set_last_sync(&self, stamp: TimestampMillis) -> Result<()> {
-        self.db.prepare("update col set ls = ?")?.execute([stamp])?;
+        self.db
+            .prepare_cached("update col set ls = ?")?
+            .execute([stamp])?;
         Ok(())
     }
 
@@ -51,7 +53,7 @@ impl SqliteStorage {
 
     pub(crate) fn set_creation_stamp(&self, stamp: TimestampSecs) -> Result<()> {
         self.db
-            .prepare("update col set crt = ?")?
+            .prepare_cached("update col set crt = ?")?
             .execute([stamp])?;
         Ok(())
     }

@@ -61,14 +61,14 @@ impl SqliteStorage {
         assert_eq!(end.pop(), Some('_'));
         end.push(std::char::from_u32('_' as u32 + 1).unwrap());
         self.db
-            .prepare("select key, val from config where key > ? and key < ?")?
+            .prepare_cached("select key, val from config where key > ? and key < ?")?
             .query_and_then(params![prefix, &end], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect()
     }
 
     pub(crate) fn get_all_config(&self) -> Result<HashMap<String, Value>> {
         self.db
-            .prepare("select key, val from config")?
+            .prepare_cached("select key, val from config")?
             .query_and_then([], |row| {
                 let val: Value = serde_json::from_slice(row.get_ref_unwrap(1).as_blob()?)?;
                 Ok((row.get::<usize, String>(0)?, val))
@@ -96,7 +96,7 @@ impl SqliteStorage {
 
     pub(crate) fn clear_config_usns(&self) -> Result<()> {
         self.db
-            .prepare("update config set usn = 0 where usn != 0")?
+            .prepare_cached("update config set usn = 0 where usn != 0")?
             .execute([])?;
         Ok(())
     }
