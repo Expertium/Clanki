@@ -23,6 +23,7 @@ use crate::scheduler::rwkv::rwkv_review_order_keys;
 use crate::scheduler::rwkv::rwkv_review_relative_overdueness;
 use crate::scheduler::rwkv::rwkv_review_score_eligibility;
 use crate::scheduler::rwkv::rwkv_review_score_eligibility_ignoring_retention;
+use crate::scheduler::rwkv::RwkvReviewCandidateMetadata;
 use crate::scheduler::rwkv::RwkvReviewScoreEligibility;
 use crate::scheduler::timing::SchedTimingToday;
 use crate::storage::card::NewCardSorting;
@@ -31,8 +32,8 @@ pub(super) const RWKV_REVIEW_GATHER_MIN_CHUNK_SIZE: usize = 256;
 
 impl QueueBuilder {
     pub(super) fn gather_cards(&mut self, col: &mut Collection) -> Result<()> {
+        self.gather_intraday_learning_cards(col)?;
         if self.context.sort_options.uses_rwkv_review_order() {
-            self.gather_intraday_learning_cards(col)?;
             // review and interday learning cards come from RWKV-Instant's
             // scores (spec sched.rwkv-review-order); without scores, none:
             // the queue waits for RWKV instead of using FSRS-7's due dates
@@ -40,23 +41,100 @@ impl QueueBuilder {
             if self.context.uses_rwkv_review_order() {
                 self.gather_review_cards_with_rwkv_scores(col)?;
             }
-            self.gather_new_cards(col)?;
-            return Ok(());
-        }
-
-        if self.context.non_news_sorted_by_retrievability() {
-            self.gather_intraday_learning_cards(col)?;
+        } else if self.context.non_news_sorted_by_retrievability() {
             self.gather_due_non_new_cards_with_exact_retrievability(col)?;
-            self.gather_new_cards(col)?;
-            return Ok(());
+        } else {
+            self.gather_due_cards(col, DueCardKind::Learning)?;
+            self.gather_due_cards(col, DueCardKind::Review)?;
         }
-
-        self.gather_intraday_learning_cards(col)?;
-        self.gather_due_cards(col, DueCardKind::Learning)?;
-        self.gather_due_cards(col, DueCardKind::Review)?;
         self.gather_new_cards(col)?;
 
         Ok(())
+    }
+
+    fn rwkv_review_eligibility(
+        &self,
+        score: RwkvReviewQueueScoreEntry,
+        metadata: &RwkvReviewCandidateMetadata,
+    ) -> RwkvReviewScoreEligibility {
+        rwkv_review_score_eligibility(
+            score.retrievability,
+            metadata,
+            self.context.sort_options.rwkv_review_allow_same_day_review,
+            self.context
+                .sort_options
+                .rwkv_review_min_intervening_reviews,
+            self.context.sort_options.rwkv_review_min_elapsed_secs,
+            score.intervening_reviews,
+            score.target_retention,
+        )
+    }
+
+    fn rwkv_review_eligibility_ignoring_retention(
+        &self,
+        score: RwkvReviewQueueScoreEntry,
+        metadata: &RwkvReviewCandidateMetadata,
+    ) -> RwkvReviewScoreEligibility {
+        rwkv_review_score_eligibility_ignoring_retention(
+            score.retrievability,
+            metadata,
+            self.context.sort_options.rwkv_review_allow_same_day_review,
+            self.context
+                .sort_options
+                .rwkv_review_min_intervening_reviews,
+            self.context.sort_options.rwkv_review_min_elapsed_secs,
+            score.intervening_reviews,
+        )
+    }
+
+    /// Records a deferred RWKV review and tells whether the card is eligible
+    /// now.
+    fn accept_rwkv_score(
+        &mut self,
+        card_id: CardId,
+        eligibility: RwkvReviewScoreEligibility,
+    ) -> bool {
+        match eligibility {
+            RwkvReviewScoreEligibility::Eligible => true,
+            RwkvReviewScoreEligibility::Deferred { .. } => {
+                self.deferred_rwkv_reviews.insert(
+                    card_id,
+                    DeferredRwkvReview::from_eligibility(eligibility, self.context.timing.now)
+                        .unwrap(),
+                );
+                false
+            }
+            RwkvReviewScoreEligibility::Blocked => false,
+        }
+    }
+
+    fn add_review_card_if_within_limit(&mut self, card: DueCard) -> Result<()> {
+        if !self
+            .limits
+            .limit_reached(card.current_deck_id, LimitKind::Review)?
+            && self.add_due_card(card)
+        {
+            self.limits
+                .reserve_review(card.current_deck_id, card.original_deck_id)?;
+        }
+        Ok(())
+    }
+
+    fn scored_cards_by_id(
+        &self,
+        col: &mut Collection,
+        card_ids: &[CardId],
+        keep: impl Fn(&DueCard) -> bool,
+    ) -> Result<HashMap<CardId, DueCard>> {
+        let mut cards = HashMap::with_capacity(card_ids.len());
+        col.storage
+            .for_each_scored_card_in_active_decks_with_ids(card_ids, |card| {
+                if keep(&card) {
+                    cards.insert(card.id, card);
+                }
+                Ok(true)
+            })?;
+        Ok(cards)
     }
 
     fn gather_review_cards_with_rwkv_scores(&mut self, col: &mut Collection) -> Result<()> {
@@ -123,12 +201,7 @@ impl QueueBuilder {
             score_chunk.sort_unstable_by(compare_scores);
             let chunk_card_ids: Vec<_> =
                 score_chunk.iter().map(|(card_id, _, _)| *card_id).collect();
-            let mut cards_by_id = HashMap::with_capacity(score_chunk.len());
-            col.storage
-                .for_each_scored_card_in_active_decks_with_ids(&chunk_card_ids, |card| {
-                    cards_by_id.insert(card.id, card);
-                    Ok(true)
-                })?;
+            let cards_by_id = self.scored_cards_by_id(col, &chunk_card_ids, |_| true)?;
             let active_card_ids: Vec<_> = cards_by_id.keys().copied().collect();
             let fetched_metadata;
             let chunk_metadata = if relative_overdueness {
@@ -147,40 +220,11 @@ impl QueueBuilder {
                     continue;
                 };
                 let metadata = chunk_metadata.get(&card_id).or_not_found(card_id)?;
-                let eligibility = rwkv_review_score_eligibility(
-                    score.retrievability,
-                    metadata,
-                    self.context.sort_options.rwkv_review_allow_same_day_review,
-                    self.context
-                        .sort_options
-                        .rwkv_review_min_intervening_reviews,
-                    self.context.sort_options.rwkv_review_min_elapsed_secs,
-                    score.intervening_reviews,
-                    score.target_retention,
-                );
-                match eligibility {
-                    RwkvReviewScoreEligibility::Eligible => {}
-                    RwkvReviewScoreEligibility::Deferred { .. } => {
-                        self.deferred_rwkv_reviews.insert(
-                            card_id,
-                            DeferredRwkvReview::from_eligibility(
-                                eligibility,
-                                self.context.timing.now,
-                            )
-                            .unwrap(),
-                        );
-                        continue;
-                    }
-                    RwkvReviewScoreEligibility::Blocked => continue,
+                let eligibility = self.rwkv_review_eligibility(score, metadata);
+                if !self.accept_rwkv_score(card_id, eligibility) {
+                    continue;
                 }
-                if !self
-                    .limits
-                    .limit_reached(card.current_deck_id, LimitKind::Review)?
-                    && self.add_due_card(card)
-                {
-                    self.limits
-                        .reserve_review(card.current_deck_id, card.original_deck_id)?;
-                }
+                self.add_review_card_if_within_limit(card)?;
             }
 
             remaining_scores = rest;
@@ -209,35 +253,14 @@ impl QueueBuilder {
         let scored_card_ids: Vec<_> = scores.keys().copied().collect();
         let metadata = rwkv_review_candidate_metadata(col, &scored_card_ids, self.context.timing)?;
         let mut eligibility_by_card = HashMap::new();
-        let mut deferred_reviews = Vec::new();
         for (&card_id, score) in scores.iter() {
             let Some(metadata) = metadata.get(&card_id) else {
                 continue;
             };
-            let eligibility = rwkv_review_score_eligibility(
-                score.retrievability,
-                metadata,
-                self.context.sort_options.rwkv_review_allow_same_day_review,
-                self.context
-                    .sort_options
-                    .rwkv_review_min_intervening_reviews,
-                self.context.sort_options.rwkv_review_min_elapsed_secs,
-                score.intervening_reviews,
-                score.target_retention,
-            );
-            match eligibility {
-                RwkvReviewScoreEligibility::Eligible | RwkvReviewScoreEligibility::Blocked => {}
-                RwkvReviewScoreEligibility::Deferred { .. } => {
-                    deferred_reviews.push((
-                        card_id,
-                        DeferredRwkvReview::from_eligibility(eligibility, self.context.timing.now)
-                            .unwrap(),
-                    ));
-                }
-            }
+            let eligibility = self.rwkv_review_eligibility(*score, metadata);
+            self.accept_rwkv_score(card_id, eligibility);
             eligibility_by_card.insert(card_id, eligibility);
         }
-        self.deferred_rwkv_reviews.extend(deferred_reviews);
         let mut cards = Vec::new();
 
         col.storage.for_each_scored_card_in_active_decks(
@@ -259,14 +282,8 @@ impl QueueBuilder {
                 eligibility_by_card.get(&card.id),
                 Some(RwkvReviewScoreEligibility::Eligible)
             );
-            if eligible
-                && !self
-                    .limits
-                    .limit_reached(card.current_deck_id, LimitKind::Review)?
-                && self.add_due_card(card)
-            {
-                self.limits
-                    .reserve_review(card.current_deck_id, card.original_deck_id)?;
+            if eligible {
+                self.add_review_card_if_within_limit(card)?;
             }
         }
 
@@ -313,39 +330,11 @@ impl QueueBuilder {
                 }
                 let score = scores.get(&card.id).or_not_found(card.id)?;
                 let metadata = metadata.get(&card.id).or_not_found(card.id)?;
-                let eligibility = rwkv_review_score_eligibility_ignoring_retention(
-                    score.retrievability,
-                    metadata,
-                    self.context.sort_options.rwkv_review_allow_same_day_review,
-                    self.context
-                        .sort_options
-                        .rwkv_review_min_intervening_reviews,
-                    self.context.sort_options.rwkv_review_min_elapsed_secs,
-                    score.intervening_reviews,
-                );
-                match eligibility {
-                    RwkvReviewScoreEligibility::Eligible => {}
-                    RwkvReviewScoreEligibility::Deferred { .. } => {
-                        self.deferred_rwkv_reviews.insert(
-                            card.id,
-                            DeferredRwkvReview::from_eligibility(
-                                eligibility,
-                                self.context.timing.now,
-                            )
-                            .unwrap(),
-                        );
-                        continue;
-                    }
-                    RwkvReviewScoreEligibility::Blocked => continue,
+                let eligibility = self.rwkv_review_eligibility_ignoring_retention(*score, metadata);
+                if !self.accept_rwkv_score(card.id, eligibility) {
+                    continue;
                 }
-                if !self
-                    .limits
-                    .limit_reached(card.current_deck_id, LimitKind::Review)?
-                    && self.add_due_card(card)
-                {
-                    self.limits
-                        .reserve_review(card.current_deck_id, card.original_deck_id)?;
-                }
+                self.add_review_card_if_within_limit(card)?;
             }
         }
 
@@ -372,20 +361,17 @@ impl QueueBuilder {
         relative_overdueness: bool,
     ) -> Result<()> {
         let mut pull_scores = ranked_scores.to_vec();
+        let priority_of = |score: &RwkvReviewQueueScoreEntry, ranked: f32| {
+            if relative_overdueness {
+                ranked
+            } else {
+                score.retrievability
+            }
+        };
         pull_scores.sort_unstable_by(
             |(card_id_a, score_a, ranked_a), (card_id_b, score_b, ranked_b)| {
-                let priority_a = if relative_overdueness {
-                    *ranked_a
-                } else {
-                    score_a.retrievability
-                };
-                let priority_b = if relative_overdueness {
-                    *ranked_b
-                } else {
-                    score_b.retrievability
-                };
-                priority_a
-                    .total_cmp(&priority_b)
+                priority_of(score_a, *ranked_a)
+                    .total_cmp(&priority_of(score_b, *ranked_b))
                     .then_with(|| card_id_a.cmp(card_id_b))
             },
         );
@@ -395,15 +381,10 @@ impl QueueBuilder {
             }
             let chunk_card_ids: Vec<_> =
                 score_chunk.iter().map(|(card_id, _, _)| *card_id).collect();
-            let mut cards_by_id = HashMap::with_capacity(score_chunk.len());
-            col.storage
-                .for_each_scored_card_in_active_decks_with_ids(&chunk_card_ids, |card| {
-                    // the daily minimum pulls review cards only
-                    if matches!(card.kind, DueCardKind::Review) {
-                        cards_by_id.insert(card.id, card);
-                    }
-                    Ok(true)
-                })?;
+            // the daily minimum pulls review cards only
+            let cards_by_id = self.scored_cards_by_id(col, &chunk_card_ids, |card| {
+                matches!(card.kind, DueCardKind::Review)
+            })?;
             let active_card_ids: Vec<_> = cards_by_id.keys().copied().collect();
             let metadata =
                 rwkv_review_candidate_metadata(col, &active_card_ids, self.context.timing)?;
@@ -423,54 +404,16 @@ impl QueueBuilder {
                 }
                 let metadata = metadata.get(&card_id).or_not_found(card_id)?;
                 if !matches!(
-                    rwkv_review_score_eligibility(
-                        score.retrievability,
-                        metadata,
-                        self.context.sort_options.rwkv_review_allow_same_day_review,
-                        self.context
-                            .sort_options
-                            .rwkv_review_min_intervening_reviews,
-                        self.context.sort_options.rwkv_review_min_elapsed_secs,
-                        score.intervening_reviews,
-                        score.target_retention,
-                    ),
+                    self.rwkv_review_eligibility(score, metadata),
                     RwkvReviewScoreEligibility::Blocked
                 ) {
                     continue;
                 }
-                let eligibility = rwkv_review_score_eligibility_ignoring_retention(
-                    score.retrievability,
-                    metadata,
-                    self.context.sort_options.rwkv_review_allow_same_day_review,
-                    self.context
-                        .sort_options
-                        .rwkv_review_min_intervening_reviews,
-                    self.context.sort_options.rwkv_review_min_elapsed_secs,
-                    score.intervening_reviews,
-                );
-                match eligibility {
-                    RwkvReviewScoreEligibility::Eligible => {}
-                    RwkvReviewScoreEligibility::Deferred { .. } => {
-                        self.deferred_rwkv_reviews.insert(
-                            card_id,
-                            DeferredRwkvReview::from_eligibility(
-                                eligibility,
-                                self.context.timing.now,
-                            )
-                            .unwrap(),
-                        );
-                        continue;
-                    }
-                    RwkvReviewScoreEligibility::Blocked => continue,
+                let eligibility = self.rwkv_review_eligibility_ignoring_retention(score, metadata);
+                if !self.accept_rwkv_score(card_id, eligibility) {
+                    continue;
                 }
-                if !self
-                    .limits
-                    .limit_reached(card.current_deck_id, LimitKind::Review)?
-                    && self.add_due_card(card)
-                {
-                    self.limits
-                        .reserve_review(card.current_deck_id, card.original_deck_id)?;
-                }
+                self.add_review_card_if_within_limit(card)?;
             }
         }
         Ok(())
@@ -532,12 +475,7 @@ impl QueueBuilder {
             self.context.sort_options.review_order,
             ReviewCardOrder::RetrievabilityDescending
         );
-        with_key.sort_by(|(card_a, key_a, hash_a), (card_b, key_b, hash_b)| {
-            let ord = key_a.total_cmp(key_b);
-            let ord = if descending { ord.reverse() } else { ord };
-            ord.then_with(|| hash_a.cmp(hash_b))
-                .then_with(|| card_a.id.cmp(&card_b.id))
-        });
+        sort_by_key_hash_and_id(&mut with_key, descending);
 
         for (card, _, _) in with_key {
             if self.limits.root_limit_reached(LimitKind::Review) {
@@ -590,14 +528,7 @@ impl QueueBuilder {
                 if self.limits.root_limit_reached(LimitKind::Review) {
                     return Ok(false);
                 }
-                if !self
-                    .limits
-                    .limit_reached(card.current_deck_id, LimitKind::Review)?
-                    && self.add_due_card(card)
-                {
-                    self.limits
-                        .reserve_review(card.current_deck_id, card.original_deck_id)?;
-                }
+                self.add_review_card_if_within_limit(card)?;
                 Ok(true)
             },
         )
@@ -639,24 +570,12 @@ impl QueueBuilder {
                 (card, key, fnvhash_due_card(&card))
             })
             .collect();
-        with_key.sort_by(|(card_a, key_a, hash_a), (card_b, key_b, hash_b)| {
-            key_a
-                .total_cmp(key_b)
-                .then_with(|| hash_a.cmp(hash_b))
-                .then_with(|| card_a.id.cmp(&card_b.id))
-        });
+        sort_by_key_hash_and_id(&mut with_key, false);
         for (card, _, _) in with_key {
             if self.limits.root_limit_reached(LimitKind::Review) {
                 break;
             }
-            if !self
-                .limits
-                .limit_reached(card.current_deck_id, LimitKind::Review)?
-                && self.add_due_card(card)
-            {
-                self.limits
-                    .reserve_review(card.current_deck_id, card.original_deck_id)?;
-            }
+            self.add_review_card_if_within_limit(card)?;
         }
         Ok(())
     }
@@ -796,6 +715,15 @@ impl QueueBuilder {
     fn knuth_salt(base_salt: u32) -> u32 {
         base_salt.wrapping_mul(2654435761)
     }
+}
+
+fn sort_by_key_hash_and_id(cards: &mut [(DueCard, f32, i64)], descending: bool) {
+    cards.sort_by(|(card_a, key_a, hash_a), (card_b, key_b, hash_b)| {
+        let ord = key_a.total_cmp(key_b);
+        let ord = if descending { ord.reverse() } else { ord };
+        ord.then_with(|| hash_a.cmp(hash_b))
+            .then_with(|| card_a.id.cmp(&card_b.id))
+    });
 }
 
 /// The sort keys of FSRS's retrievability orders: the card's retrievability,
