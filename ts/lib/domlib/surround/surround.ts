@@ -9,21 +9,11 @@ import { boolMatcher } from "./match-type";
 import { splitPartiallySelected } from "./split-text";
 import type { SurroundFormat } from "./surround-format";
 
-function buildAndApply<T>(
-    node: Node,
-    buildFormat: BuildFormat<T>,
-    applyFormat: ApplyFormat<T>,
-): Range {
-    const forest = build(node, buildFormat);
-    apply(forest, applyFormat);
-    return buildFormat.recreateRange();
-}
-
 function surroundOnCorrectNode<T>(
     range: Range,
     base: Element,
-    build: BuildFormat<T>,
-    apply: ApplyFormat<T>,
+    buildFormat: BuildFormat<T>,
+    applyFormat: ApplyFormat<T>,
     matcher: Matcher,
 ): Range {
     const node = findFarthest(
@@ -31,8 +21,9 @@ function surroundOnCorrectNode<T>(
         base,
         matcher,
     ) ?? range.commonAncestorContainer;
-
-    return buildAndApply(node, build, apply);
+    const forest = build(node, buildFormat);
+    apply(forest, applyFormat);
+    return buildFormat.recreateRange();
 }
 
 /**

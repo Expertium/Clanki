@@ -18,23 +18,17 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     } = $props();
 
     $effect(() => {
-        let app: Record<string, unknown>;
-
-        if (target) {
-            app = mount(RenderChildren, {
-                target: target,
-                props: {
-                    children,
-                    $$slots: { default: children },
-                },
-            });
+        if (!target) {
+            return;
         }
-
-        return () => {
-            if (app) {
-                unmount(app);
-            }
-        };
+        const app = mount(RenderChildren, {
+            target,
+            props: {
+                children,
+                $$slots: { default: children },
+            },
+        });
+        return () => unmount(app);
     });
 </script>
 

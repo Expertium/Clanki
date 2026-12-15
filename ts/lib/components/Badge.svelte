@@ -19,9 +19,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let spanRef: HTMLSpanElement;
 
-    onMount(() => {
-        dispatch("mount", { span: spanRef });
-    });
+    onMount(() => dispatch("mount", { span: spanRef }));
 </script>
 
 <button

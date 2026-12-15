@@ -46,10 +46,7 @@ function useDOMMirror(): DOMMirrorAPI {
 
     function preventResubscription() {
         allowResubscription.set(false);
-
-        return () => {
-            allowResubscription.set(true);
-        };
+        return () => allowResubscription.set(true);
     }
 
     function mirror(

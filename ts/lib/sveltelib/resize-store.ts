@@ -23,11 +23,7 @@ function resizeStore(target: Element): ResizeStore {
     let setter: (args: ResizeObserverArgs) => void;
 
     const observer = new ResizeObserver(
-        (entries: ResizeObserverEntry[], observer: ResizeObserver): void =>
-            setter({
-                entries,
-                observer,
-            }),
+        (entries: ResizeObserverEntry[], observer: ResizeObserver): void => setter({ entries, observer }),
     );
 
     return readable(

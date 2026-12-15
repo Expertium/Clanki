@@ -37,9 +37,7 @@ export function attachId(name: string): Tag {
         id: Math.random().toString(36).substring(2),
         name,
         selected: false,
-        flash: () => {
-            /* noop */
-        },
+        flash: () => undefined,
     };
 }
 

@@ -13,9 +13,7 @@
 
     let spanRef: HTMLSpanElement;
 
-    onMount(() => {
-        dispatch("mount", { span: spanRef });
-    });
+    onMount(() => dispatch("mount", { span: spanRef }));
 </script>
 
 <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->

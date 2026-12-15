@@ -4,11 +4,8 @@
 export class CooldownTimer {
     private executing = false;
     private queuedAction: (() => void) | null = null;
-    private delay: number;
 
-    constructor(delayMs: number) {
-        this.delay = delayMs;
-    }
+    constructor(private readonly delayMs: number) {}
 
     schedule(action: () => void): void {
         if (this.executing) {
@@ -16,7 +13,7 @@ export class CooldownTimer {
         } else {
             this.executing = true;
             action();
-            setTimeout(this.#pop.bind(this), this.delay);
+            setTimeout(this.#pop.bind(this), this.delayMs);
         }
     }
 

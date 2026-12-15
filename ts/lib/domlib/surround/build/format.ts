@@ -42,20 +42,17 @@ export class BuildFormat<T> {
         before: FormattingNode<T>,
         after: FormattingNode<T>,
     ): FormattingNode<T> | null {
-        if (!this.format.merger || this.format.merger(before, after)) {
-            return FormattingNode.merge(before, after);
-        }
-
-        return null;
+        return !this.format.merger || this.format.merger(before, after)
+            ? FormattingNode.merge(before, after)
+            : null;
     }
 
     tryAscend(node: FormattingNode<T>, elementNode: ElementNode): boolean {
-        if (!elementIsBlock(elementNode.element) && elementNode.element !== this.base) {
-            node.ascendAbove(elementNode);
-            return true;
+        if (elementIsBlock(elementNode.element) || elementNode.element === this.base) {
+            return false;
         }
-
-        return false;
+        node.ascendAbove(elementNode);
+        return true;
     }
 
     isInsideRange(node: Node): boolean {
@@ -76,11 +73,9 @@ export class UnsurroundBuildFormat<T> extends BuildFormat<T> {
         before: FormattingNode<T>,
         after: FormattingNode<T>,
     ): FormattingNode<T> | null {
-        if (before.insideRange !== after.insideRange) {
-            return null;
-        }
-
-        return super.tryMerge(before, after);
+        return before.insideRange === after.insideRange
+            ? super.tryMerge(before, after)
+            : null;
     }
 }
 
@@ -89,10 +84,8 @@ export class ReformatBuildFormat<T> extends BuildFormat<T> {
         before: FormattingNode<T>,
         after: FormattingNode<T>,
     ): FormattingNode<T> | null {
-        if (before.hasMatch !== after.hasMatch) {
-            return null;
-        }
-
-        return super.tryMerge(before, after);
+        return before.hasMatch === after.hasMatch
+            ? super.tryMerge(before, after)
+            : null;
     }
 }

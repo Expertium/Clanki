@@ -11,12 +11,7 @@
  */
 export function getSelection(element: Node): Selection | null {
     const root = element.getRootNode();
-
-    if (root.getSelection) {
-        return root.getSelection();
-    }
-
-    return document.getSelection();
+    return root.getSelection ? root.getSelection() : document.getSelection();
 }
 
 /**
@@ -26,7 +21,6 @@ export function getSelection(element: Node): Selection | null {
  */
 export function getRange(selection: Selection): Range | null {
     const rangeCount = selection.rangeCount;
-
     return rangeCount === 0 ? null : selection.getRangeAt(rangeCount - 1);
 }
 

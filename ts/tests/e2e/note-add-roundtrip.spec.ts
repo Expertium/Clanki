@@ -27,7 +27,7 @@
 import { AddNoteRequest, AddNoteResponse } from "@generated/anki/notes_pb";
 
 import { expect, installBridgeStub, test } from "./fixtures";
-import { bridgeCalls, decodeRequestBody, editableField, isRpc, rpcUrl } from "./helpers";
+import { bridgeCalls, decodeRequestBody, editableField, isRpc, isRpcResponse, rpcUrl } from "./helpers";
 
 test("immediately clicking Add while second field is focused includes its latest value", async ({ editor: page }) => {
     const field0 = editableField(page, 0);
@@ -80,9 +80,7 @@ test("saveNow waits for the blur save before reporting completion", async ({ edi
     await field.pressSequentially("original");
 
     const addRequestPromise = addPage.waitForRequest(isRpc("addNote"));
-    const addResponsePromise = addPage.waitForResponse(
-        (response) => isRpc("addNote")(response.request()),
-    );
+    const addResponsePromise = addPage.waitForResponse(isRpcResponse("addNote"));
     await addPage.getByRole("button", { name: "Add", exact: true }).click();
     const addRequest = decodeRequestBody(await addRequestPromise, AddNoteRequest);
     const addResponse = AddNoteResponse.fromBinary(
@@ -115,13 +113,11 @@ test("saveNow waits for the blur save before reporting completion", async ({ edi
     await page.waitForTimeout(700);
 
     let releaseBlurSave!: () => void;
-    const blurSaveGate = new Promise<void>((resolve) => {
-        releaseBlurSave = resolve;
-    });
     let markBlurSaveStarted!: () => void;
-    const blurSaveStarted = new Promise<void>((resolve) => {
-        markBlurSaveStarted = resolve;
-    });
+    const blurSaveGate = new Promise<void>((resolve) => (releaseBlurSave = resolve));
+    const blurSaveStarted = new Promise<void>(
+        (resolve) => (markBlurSaveStarted = resolve),
+    );
     await page.route(
         "**/_anki/updateNotes",
         async (route) => {

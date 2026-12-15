@@ -29,11 +29,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             try {
                 result = await runWithBackendProgress(task, onUpdate);
             } catch (err) {
-                if (err instanceof Error) {
-                    error = err;
-                } else {
+                if (!(err instanceof Error)) {
                     throw err;
                 }
+                error = err;
             }
         }
     })();

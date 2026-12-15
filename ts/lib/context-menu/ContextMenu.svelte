@@ -21,18 +21,9 @@
 
         await tick();
         const rect = contextMenuElement!.getBoundingClientRect();
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
 
-        if (x + rect.width > viewportWidth) {
-            x = viewportWidth - rect.width;
-        }
-        if (y + rect.height > viewportHeight) {
-            y = viewportHeight - rect.height;
-        }
-
-        x = Math.max(0, x);
-        y = Math.max(0, y);
+        x = Math.max(0, Math.min(x, window.innerWidth - rect.width));
+        y = Math.max(0, Math.min(y, window.innerHeight - rect.height));
     }
 
     function hide() {

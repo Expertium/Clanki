@@ -25,9 +25,8 @@ function eventStore<T extends EventTarget, K extends keyof EventTargetToMap<T>>(
      */
     constructor: Init<EventTargetToMap<T>[K]>,
 ): Readable<EventTargetToMap<T>[K]> {
-    const initEvent = new constructor(eventType);
     return readable(
-        initEvent,
+        new constructor(eventType),
         (set: Subscriber<EventTargetToMap<T>[K]>): Callback => on(target, eventType, set),
     );
 }
@@ -41,10 +40,8 @@ export default eventStore;
  * floating area.
  */
 function mouseClickWithoutDragStore(): Readable<MouseEvent> {
-    const initEvent = new MouseEvent("click");
-
     return readable(
-        initEvent,
+        new MouseEvent("click"),
         (set: Subscriber<MouseEvent>): Callback => {
             let startingX: number;
             let startingY: number;
