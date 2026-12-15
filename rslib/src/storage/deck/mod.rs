@@ -44,6 +44,23 @@ fn row_to_deck(row: &Row) -> Result<Deck> {
 /// One of the counts in [DueCounts].
 type CountField = fn(&mut DueCounts) -> &mut u32;
 
+/// The native-name range covering the children of `name`.
+fn child_name_range(name: &str) -> (String, String) {
+    (format!("{name}\x1f"), format!("{name}\x20"))
+}
+
+/// The encoded `common` and `kind` blobs of a deck row.
+fn encoded_deck(deck: &Deck) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut common = vec![];
+    deck.common.encode(&mut common)?;
+    let mut kind = vec![];
+    DeckKindContainer {
+        kind: Some(deck.kind.clone()),
+    }
+    .encode(&mut kind)?;
+    Ok((common, kind))
+}
+
 /// The number of cards of `deck` and `queue` whose due value passes
 /// `stmt`'s comparison with `cutoff`. A range seek in the (did, queue, due)
 /// index, so it steps only over the due cards.
@@ -158,13 +175,7 @@ impl SqliteStorage {
     pub(crate) fn update_deck(&self, deck: &Deck) -> Result<()> {
         require!(deck.id.0 != 0, "deck with id 0");
         let mut stmt = self.db.prepare_cached(include_str!("update_deck.sql"))?;
-        let mut common = vec![];
-        deck.common.encode(&mut common)?;
-        let kind_enum = DeckKindContainer {
-            kind: Some(deck.kind.clone()),
-        };
-        let mut kind = vec![];
-        kind_enum.encode(&mut kind)?;
+        let (common, kind) = encoded_deck(deck)?;
         let count = stmt.execute(params![
             deck.name.as_native_str(),
             deck.mtime_secs,
@@ -185,13 +196,7 @@ impl SqliteStorage {
         let mut stmt = self
             .db
             .prepare_cached(include_str!("add_or_update_deck.sql"))?;
-        let mut common = vec![];
-        deck.common.encode(&mut common)?;
-        let kind_enum = DeckKindContainer {
-            kind: Some(deck.kind.clone()),
-        };
-        let mut kind = vec![];
-        kind_enum.encode(&mut kind)?;
+        let (common, kind) = encoded_deck(deck)?;
         stmt.execute(params![
             deck.id,
             deck.name.as_native_str(),
@@ -220,8 +225,7 @@ impl SqliteStorage {
 
     /// Returns the descendants of the given [Deck] in preorder.
     pub(crate) fn child_decks(&self, parent: &Deck) -> Result<Vec<Deck>> {
-        let prefix_start = format!("{}\x1f", parent.name);
-        let prefix_end = format!("{}\x20", parent.name);
+        let (prefix_start, prefix_end) = child_name_range(parent.name.as_native_str());
         self.db
             .prepare_cached(concat!(
                 include_str!("get_deck.sql"),
@@ -232,8 +236,7 @@ impl SqliteStorage {
     }
 
     pub(crate) fn deck_id_with_children(&self, parent: &Deck) -> Result<Vec<DeckId>> {
-        let prefix_start = format!("{}\x1f", parent.name);
-        let prefix_end = format!("{}\x20", parent.name);
+        let (prefix_start, prefix_end) = child_name_range(parent.name.as_native_str());
         self.db
             .prepare_cached("select id from decks where id = ? or (name >= ? and name < ?)")?
             .query_and_then(params![parent.id, prefix_start, prefix_end], |row| {
@@ -244,8 +247,7 @@ impl SqliteStorage {
 
     pub(crate) fn deck_with_children(&self, deck_id: DeckId) -> Result<Vec<Deck>> {
         let deck = self.get_deck(deck_id)?.or_not_found(deck_id)?;
-        let prefix_start = format!("{}\x1f", deck.name);
-        let prefix_end = format!("{}\x20", deck.name);
+        let (prefix_start, prefix_end) = child_name_range(deck.name.as_native_str());
         iter::once(Ok(deck))
             .chain(
                 self.db
@@ -265,17 +267,14 @@ impl SqliteStorage {
         while let Some(parent_name) = immediate_parent_name(
             decks
                 .last()
-                .map(|d| &d.name)
-                .unwrap_or_else(|| &child.name)
+                .map_or(&child.name, |deck| &deck.name)
                 .as_native_str(),
         ) {
-            if let Some(parent_did) = self.get_deck_id(parent_name)? {
-                let parent = self.get_deck(parent_did)?.unwrap();
-                decks.push(parent);
-            } else {
+            let Some(parent_did) = self.get_deck_id(parent_name)? else {
                 // missing parent
                 break;
-            }
+            };
+            decks.push(self.get_deck(parent_did)?.unwrap());
         }
 
         Ok(decks)
@@ -409,12 +408,12 @@ impl SqliteStorage {
     }
 
     pub(crate) fn deck_is_empty(&self, did: DeckId) -> Result<bool> {
-        self.db
+        Ok(self
+            .db
             .prepare_cached("select null from cards where did=?")?
             .query([did])?
-            .next()
-            .map(|o| o.is_none())
-            .map_err(Into::into)
+            .next()?
+            .is_none())
     }
 
     pub(crate) fn clear_deck_usns(&self) -> Result<()> {
@@ -432,12 +431,10 @@ impl SqliteStorage {
         ))?;
 
         let top = current.name.as_native_str();
-        let prefix_start = &format!("{top}\x1f");
-        let prefix_end = &format!("{top}\x20");
-
+        let (prefix_start, prefix_end) = child_name_range(top);
         self.db
             .prepare_cached(include_str!("update_active.sql"))?
-            .execute([top, prefix_start, prefix_end])?;
+            .execute([top, &prefix_start, &prefix_end])?;
 
         Ok(())
     }
@@ -475,8 +472,7 @@ impl SqliteStorage {
             }
             loop {
                 let name = UniCase::new(deck.name.as_native_str().to_string());
-                if !names.contains(&name) {
-                    names.insert(name);
+                if names.insert(name) {
                     break;
                 }
                 deck.name.add_suffix("_");
@@ -532,6 +528,17 @@ pub(crate) mod test {
     const LEARN_CUTOFF: u32 = 1_700_000_000;
 
     type Counts = (u32, u32, u32, u32, u32, u32);
+
+    fn as_tuple(c: DueCounts) -> Counts {
+        (
+            c.new,
+            c.review,
+            c.learning,
+            c.intraday_learning,
+            c.interday_learning,
+            c.total_cards,
+        )
+    }
 
     /// The due counts exactly as the original one-pass query computed them.
     fn reference_due_counts(storage: &SqliteStorage) -> HashMap<DeckId, Counts> {
@@ -704,19 +711,7 @@ pub(crate) mod test {
                 .due_counts(DAY_CUTOFF, LEARN_CUTOFF)
                 .unwrap()
                 .into_iter()
-                .map(|(did, c)| {
-                    (
-                        did,
-                        (
-                            c.new,
-                            c.review,
-                            c.learning,
-                            c.intraday_learning,
-                            c.interday_learning,
-                            c.total_cards,
-                        ),
-                    )
-                })
+                .map(|(did, c)| (did, as_tuple(c)))
                 .collect();
             assert_eq!(counts, reference_due_counts(&col.storage));
         }

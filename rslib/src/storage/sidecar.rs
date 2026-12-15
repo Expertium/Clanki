@@ -160,7 +160,7 @@ fn attach_sidecars_with(
             salvaged: rows,
         } = attached
         {
-            moved_aside.extend(aside.clone());
+            moved_aside.extend(aside.iter().cloned());
             salvaged.extend(rows.iter().flatten().cloned());
         }
     }
@@ -216,10 +216,9 @@ fn attach_one(
     let path = sidecar_path(schema, collection_path);
     let existed = path.exists();
     let damage = known_damage.or_else(|| file_damage(&path)).or_else(|| {
-        match checked_attach(db, schema, &path) {
-            Ok(()) => None,
-            Err(err) => Some(err.to_string()),
-        }
+        checked_attach(db, schema, &path)
+            .err()
+            .map(|err| err.to_string())
     });
     let Some(damage) = damage else {
         return Ok(Attached::Kept { existed });
@@ -228,7 +227,7 @@ fn attach_one(
     // a failed check may have left it attached
     let _ = db.execute(&format!("DETACH DATABASE {schema}"), []);
 
-    match move_aside(&path) {
+    let (aside, salvaged) = match move_aside(&path) {
         Ok(aside) => {
             let salvaged = salvage_scheduler_records(&aside);
             if checked_attach(db, schema, &path).is_ok() {
@@ -239,22 +238,15 @@ fn attach_one(
             }
             let _ = db.execute(&format!("DETACH DATABASE {schema}"), []);
             tracing::warn!(file = ?path, "could not make a new sidecar; kept in memory");
-            attach(db, schema, ":memory:")?;
-            Ok(Attached::Replaced {
-                aside: Some(aside),
-                salvaged,
-            })
+            (Some(aside), salvaged)
         }
         Err(err) => {
             tracing::warn!(file = ?path, ?err, "could not move a damaged sidecar aside; kept in memory");
-            let salvaged = salvage_scheduler_records(&path);
-            attach(db, schema, ":memory:")?;
-            Ok(Attached::Replaced {
-                aside: None,
-                salvaged,
-            })
+            (None, salvage_scheduler_records(&path))
         }
-    }
+    };
+    attach(db, schema, ":memory:")?;
+    Ok(Attached::Replaced { aside, salvaged })
 }
 
 fn attach(db: &Connection, schema: &str, file: &str) -> Result<()> {
@@ -329,11 +321,11 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
     let stem = path
         .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
+        .map(|s| s.to_string_lossy())
         .unwrap_or_default();
     let extension = path
         .extension()
-        .map(|ext| ext.to_string_lossy().into_owned())
+        .map(|e| e.to_string_lossy())
         .unwrap_or_default();
     let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
     let mut aside = path.with_file_name(format!("{stem}.damaged-{stamp}.{extension}"));
@@ -460,13 +452,11 @@ fn bring_scheduler_records_into_step(
         }
         Ok(())
     })();
-    match merged {
-        Ok(()) => db.execute_batch("commit")?,
-        Err(err) => {
-            let _ = db.execute_batch("rollback");
-            return Err(err);
-        }
+    if let Err(err) = merged {
+        let _ = db.execute_batch("rollback");
+        return Err(err);
     }
+    db.execute_batch("commit")?;
     Ok(())
 }
 
