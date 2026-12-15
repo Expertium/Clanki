@@ -106,6 +106,17 @@ function startingState(): DeckOptionsState {
     return new DeckOptionsState(123n, new DeckConfigsForUpdate(exampleData));
 }
 
+function configList(
+    ...entries: [name: string, useCount: number, current: boolean][]
+): { current: boolean; idx: number; name: string; useCount: number }[] {
+    return entries.map(([name, useCount, current], idx) => ({
+        current,
+        idx,
+        name,
+        useCount,
+    }));
+}
+
 test("start", () => {
     const state = startingState();
     expect(state.currentDeck.name).toBe("Default::\"child\"");
@@ -121,85 +132,29 @@ test("subtree presets and search names", () => {
 
 test("deck list", () => {
     const state = startingState();
-    expect(get(state.configList)).toStrictEqual([
-        {
-            current: true,
-            idx: 0,
-            name: "another one",
-            useCount: 1,
-        },
-        {
-            current: false,
-            idx: 1,
-            name: "Default",
-            useCount: 1,
-        },
-    ]);
+    expect(get(state.configList)).toStrictEqual(
+        configList(["another one", 1, true], ["Default", 1, false]),
+    );
     expect(get(state.currentConfig).newPerDay).toBe(40);
 
     // rename
     state.setCurrentName("zzz");
-    expect(get(state.configList)).toStrictEqual([
-        {
-            current: false,
-            idx: 0,
-            name: "Default",
-            useCount: 1,
-        },
-        {
-            current: true,
-            idx: 1,
-            name: "zzz",
-            useCount: 1,
-        },
-    ]);
+    expect(get(state.configList)).toStrictEqual(
+        configList(["Default", 1, false], ["zzz", 1, true]),
+    );
 
     // add
     state.addConfig("hello");
-    expect(get(state.configList)).toStrictEqual([
-        {
-            current: false,
-            idx: 0,
-            name: "Default",
-            useCount: 1,
-        },
-        {
-            current: true,
-            idx: 1,
-            name: "hello",
-            useCount: 1,
-        },
-        {
-            current: false,
-            idx: 2,
-            name: "zzz",
-            useCount: 0,
-        },
-    ]);
+    expect(get(state.configList)).toStrictEqual(
+        configList(["Default", 1, false], ["hello", 1, true], ["zzz", 0, false]),
+    );
     expect(get(state.currentConfig).newPerDay).toBe(20);
 
     // change current
     state.setCurrentIndex(0);
-    expect(get(state.configList)).toStrictEqual([
-        {
-            current: true,
-            idx: 0,
-            name: "Default",
-            useCount: 2,
-        },
-        {
-            current: false,
-            idx: 1,
-            name: "hello",
-            useCount: 0,
-        },
-        {
-            current: false,
-            idx: 2,
-            name: "zzz",
-            useCount: 0,
-        },
-    ]);
+    expect(get(state.configList)).toStrictEqual(
+        configList(["Default", 2, true], ["hello", 0, false], ["zzz", 0, false]),
+    );
     expect(get(state.currentConfig).newPerDay).toBe(10);
 
     // can't delete default
@@ -336,9 +291,7 @@ test("clears incompatible FSRS params across presets for optimize all", () => {
 test("aux data", () => {
     const state = startingState();
     expect(get(state.currentAuxData)).toStrictEqual({});
-    state.currentAuxData.update((val) => {
-        return { ...val, hello: "world" };
-    });
+    state.currentAuxData.update((val) => ({ ...val, hello: "world" }));
 
     // check default
     state.setCurrentIndex(1);
@@ -351,9 +304,7 @@ test("aux data", () => {
             minSpace: 1,
         },
     });
-    state.currentAuxData.update((val) => {
-        return { ...val, defaultAddition: true };
-    });
+    state.currentAuxData.update((val) => ({ ...val, defaultAddition: true }));
 
     // ensure changes serialize
     const out = state.dataForSaving(UpdateDeckConfigsMode.APPLY_TO_CHILDREN);

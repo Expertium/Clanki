@@ -78,7 +78,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         const nameUptoCaret = name.slice(0, position);
 
         if (nameUptoCaret.endsWith(delimChar)) {
-            name = name.slice(0, position - 1) + name.slice(position, name.length);
+            name = name.slice(0, position - 1) + name.slice(position);
             await tick();
 
             event.preventDefault();
@@ -133,7 +133,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         const positionEnd = input.selectionEnd!;
 
         const before = name.slice(0, positionStart);
-        const after = name.slice(positionEnd, name.length);
+        const after = name.slice(positionEnd);
 
         if (before.endsWith(delimChar)) {
             event.preventDefault();
@@ -141,10 +141,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             return;
         } else if (before.endsWith(":")) {
             event.preventDefault();
-            name = `${before.slice(0, -1)}${delimChar}${name.slice(
-                positionEnd,
-                name.length,
-            )}`;
+            name = `${before.slice(0, -1)}${delimChar}${name.slice(positionEnd)}`;
 
             await tick();
             setPosition(positionStart);
@@ -152,7 +149,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             return;
         } else if (after.startsWith(":")) {
             event.preventDefault();
-            name = `${before}${delimChar}${name.slice(positionEnd + 1, name.length)}`;
+            name = `${before}${delimChar}${name.slice(positionEnd + 1)}`;
         } else if (single) {
             return;
         } else {
@@ -310,11 +307,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         font: inherit;
         font-size: var(--font-size);
         outline: none;
-        border: none;
         margin: 0;
-    }
-
-    .tag-input {
         /* recreates positioning of Tag component
          * so that the text does not move when accepting */
         border: 1px solid transparent !important;

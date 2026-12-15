@@ -55,10 +55,9 @@ export function gatherData(
         }),
     );
     const timeFunction = timeFunctionForDay(firstDayOfWeek);
-    const weekdayLabels: number[] = [];
-    for (let i = 0; i < 7; i++) {
-        weekdayLabels.push((firstDayOfWeek + i) % 7);
-    }
+    const weekdayLabels = [0, 1, 2, 3, 4, 5, 6].map(
+        (i) => (firstDayOfWeek + i) % 7,
+    );
 
     return { reviewCount, timeFunction, weekdayLabels, rolloverHour: data.rolloverHour };
 }
@@ -86,9 +85,11 @@ export function renderCalendar(
     const dayMap: Map<number, DayDatum> = new Map();
     let maxCount = 0;
     for (const [day, count] of sourceData.reviewCount.entries()) {
-        let date = timeDay.offset(now, day);
         // anki day does not necessarily roll over at midnight, we account for this when mapping onto calendar days
-        date = timeHour.offset(date, -1 * sourceData.rolloverHour);
+        const date = timeHour.offset(
+            timeDay.offset(now, day),
+            -sourceData.rolloverHour,
+        );
         if (count > maxCount) {
             maxCount = count;
         }
@@ -101,11 +102,9 @@ export function renderCalendar(
         dayMap.set(yearDay, { day, count, weekNumber, weekDay, date });
     }
 
+    setDataAvailable(svg, Boolean(maxCount));
     if (!maxCount) {
-        setDataAvailable(svg, false);
         return;
-    } else {
-        setDataAvailable(svg, true);
     }
 
     // fill in any blanks, including the current calendar day even if the anki day has not rolled over
@@ -114,12 +113,8 @@ export function renderCalendar(
     oneYearAgoFromNow.setFullYear(now.getFullYear() - 1);
     for (let i = 0; i < 365; i++) {
         const date = timeDay.offset(startDate, i);
-        if (date > now) {
-            // don't fill out future dates
-            continue;
-        }
-        if (revlogRange == RevlogRange.Year && date < oneYearAgoFromNow) {
-            // don't fill out dates older than a year
+        // don't fill out future dates or dates older than a year in the year view
+        if (date > now || (revlogRange == RevlogRange.Year && date < oneYearAgoFromNow)) {
             continue;
         }
         const yearDay = timeDay.count(timeYear(date), date);
@@ -155,8 +150,6 @@ export function renderCalendar(
     const height = bounds.height / 10;
     const emptyColour = nightMode ? "#333" : "#ddd";
 
-    const firstLang = firstLanguage();
-
     svg.select("g.weekdays")
         .selectAll("text")
         .data(sourceData.weekdayLabels)
@@ -169,7 +162,7 @@ export function renderCalendar(
         .attr("fill", nightMode ? "#ddd" : "black")
         .attr("dominant-baseline", "hanging")
         .attr("text-anchor", "end")
-        .attr("font-size", firstLang.includes("zh") ? "xx-small" : "small")
+        .attr("font-size", firstLanguage().includes("zh") ? "xx-small" : "small")
         .attr("font-family", "monospace")
         .attr("direction", "ltr")
         .style("user-select", "none")

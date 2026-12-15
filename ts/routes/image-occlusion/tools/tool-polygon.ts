@@ -13,7 +13,6 @@ let activeLine;
 let activeShape;
 let linesList: fabric.Line[] = [];
 let pointsList: fabric.Circle[] = [];
-let drawMode = false;
 
 export const drawPolygon = (canvas: fabric.Canvas): void => {
     // remove selectable for shapes
@@ -26,7 +25,7 @@ export const drawPolygon = (canvas: fabric.Canvas): void => {
     canvas.on("mouse:down", function(options) {
         try {
             if (options.target && options.target["id"] === pointsList[0]["id"]) {
-                generatePolygon(canvas, pointsList);
+                generatePolygon(canvas);
             } else {
                 addPoint(canvas, options);
             }
@@ -61,20 +60,13 @@ export const drawPolygon = (canvas: fabric.Canvas): void => {
     });
 };
 
-const toggleDrawPolygon = (canvas: fabric.Canvas): void => {
-    drawMode = !drawMode;
-    if (drawMode) {
-        activeLine = null;
-        activeShape = null;
-        linesList = [];
-        pointsList = [];
-        drawMode = false;
-        canvas.selection = true;
-    } else {
-        drawMode = true;
-        canvas.selection = false;
-    }
-};
+function resetDrawState(canvas: fabric.Canvas): void {
+    activeLine = null;
+    activeShape = null;
+    linesList = [];
+    pointsList = [];
+    canvas.selection = true;
+}
 
 const addPoint = (canvas: fabric.Canvas, options): void => {
     const pointer = canvas.getPointer(options.e);
@@ -123,47 +115,23 @@ const addPoint = (canvas: fabric.Canvas, options): void => {
     });
     line["class"] = "line";
 
+    const points = activeShape ? activeShape.get("points") : [];
+    points.push({ x: origX, y: origY });
     if (activeShape) {
-        const pointer = canvas.getPointer(options.e);
-        const points = activeShape.get("points");
-        points.push({
-            x: pointer.x,
-            y: pointer.y,
-        });
-
-        const polygon = new fabric.Polygon(points, {
-            stroke: "#333333",
-            strokeWidth: 1,
-            fill: "#cccccc",
-            opacity: 0.3,
-            selectable: false,
-            hasBorders: false,
-            hasControls: false,
-            evented: false,
-            objectCaching: false,
-        });
-
         canvas.remove(activeShape);
-        canvas.add(polygon);
-        activeShape = polygon;
-        canvas.renderAll();
-    } else {
-        const polyPoint = [{ x: origX, y: origY }];
-        const polygon = new fabric.Polygon(polyPoint, {
-            stroke: "#333333",
-            strokeWidth: 1,
-            fill: "#cccccc",
-            opacity: 0.3,
-            selectable: false,
-            hasBorders: false,
-            hasControls: false,
-            evented: false,
-            objectCaching: false,
-        });
-
-        activeShape = polygon;
-        canvas.add(polygon);
     }
+    activeShape = new fabric.Polygon(points, {
+        stroke: "#333333",
+        strokeWidth: 1,
+        fill: "#cccccc",
+        opacity: 0.3,
+        selectable: false,
+        hasBorders: false,
+        hasControls: false,
+        evented: false,
+        objectCaching: false,
+    });
+    canvas.add(activeShape);
 
     activeLine = line;
     pointsList.push(point);
@@ -174,20 +142,13 @@ const addPoint = (canvas: fabric.Canvas, options): void => {
     canvas.renderAll();
 };
 
-const generatePolygon = (canvas: fabric.Canvas, pointsList): void => {
-    const points: { x: number; y: number }[] = [];
-    pointsList.forEach((point) => {
-        points.push({
-            x: point.left,
-            y: point.top,
-        });
+const generatePolygon = (canvas: fabric.Canvas): void => {
+    const points = pointsList.map((point) => {
+        const xy = { x: point.left!, y: point.top! };
         canvas.remove(point);
+        return xy;
     });
-
-    linesList.forEach((line) => {
-        canvas.remove(line);
-    });
-
+    linesList.forEach((line) => canvas.remove(line));
     canvas.remove(activeShape).remove(activeLine);
 
     const polygon = new fabric.Polygon(points, {
@@ -200,7 +161,7 @@ const generatePolygon = (canvas: fabric.Canvas, pointsList): void => {
         selectable: false,
         opacity: get(opacityStateStore) ? 0.4 : 1,
     });
-    polygon["id"] = "polygon-" + new Date().getTime();
+    polygon["id"] = "polygon-" + Date.now();
     if (polygon.width! > 5 && polygon.height! > 5) {
         canvas.add(polygon);
         canvas.setActiveObject(polygon);
@@ -208,19 +169,18 @@ const generatePolygon = (canvas: fabric.Canvas, pointsList): void => {
         undoStack.onObjectAdded(polygon["id"]);
     }
 
-    toggleDrawPolygon(canvas);
+    resetDrawState(canvas);
 };
 
 // https://github.com/fabricjs/fabric.js/issues/6522
 export const modifiedPolygon = (canvas: fabric.Canvas, polygon: fabric.Polygon): void => {
     const matrix = polygon.calcTransformMatrix();
-    const transformedPoints = polygon.get("points")!
-        .map(function(p) {
-            return new fabric.Point(p.x - polygon.pathOffset.x, p.y - polygon.pathOffset.y);
-        })
-        .map(function(p) {
-            return fabric.util.transformPoint(p, matrix);
-        });
+    const transformedPoints = polygon.get("points")!.map((p) =>
+        fabric.util.transformPoint(
+            new fabric.Point(p.x - polygon.pathOffset.x, p.y - polygon.pathOffset.y),
+            matrix,
+        )
+    );
 
     const polygon1 = new fabric.Polygon(transformedPoints, {
         fill: polygon.fill ?? SHAPE_MASK_COLOR,
@@ -247,17 +207,8 @@ export const removeUnfinishedPolygon = (canvas: fabric.Canvas): boolean => {
         return false;
     }
     canvas.remove(activeShape).remove(activeLine);
-    pointsList.forEach((point) => {
-        canvas.remove(point);
-    });
-    linesList.forEach((line) => {
-        canvas.remove(line);
-    });
-    activeLine = null;
-    activeShape = null;
-    linesList = [];
-    pointsList = [];
-    drawMode = false;
-    canvas.selection = true;
+    pointsList.forEach((point) => canvas.remove(point));
+    linesList.forEach((line) => canvas.remove(line));
+    resetDrawState(canvas);
     return true;
 };

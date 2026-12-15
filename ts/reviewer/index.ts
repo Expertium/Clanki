@@ -70,8 +70,7 @@ function _runHook(
 
     for (const hook of hooks) {
         try {
-            const result = hook();
-            promises.push(result);
+            promises.push(hook());
         } catch (error) {
             console.log("Hook failed: ", error);
         }
@@ -120,12 +119,10 @@ export function _queueAction(action: Callback): void {
 function replaceScript(oldScript: HTMLScriptElement): Promise<void> {
     return new Promise((resolve) => {
         const newScript = document.createElement("script");
-        let mustWaitForNetwork = true;
-        if (oldScript.src) {
+        const waitsForNetwork = Boolean(oldScript.src);
+        if (waitsForNetwork) {
             newScript.addEventListener("load", () => resolve());
             newScript.addEventListener("error", () => resolve());
-        } else {
-            mustWaitForNetwork = false;
         }
 
         for (const attribute of oldScript.attributes) {
@@ -135,7 +132,7 @@ function replaceScript(oldScript: HTMLScriptElement): Promise<void> {
         newScript.appendChild(document.createTextNode(oldScript.innerHTML));
         oldScript.replaceWith(newScript);
 
-        if (!mustWaitForNetwork) {
+        if (!waitsForNetwork) {
             resolve();
         }
     });
@@ -144,11 +141,7 @@ function replaceScript(oldScript: HTMLScriptElement): Promise<void> {
 async function setInnerHTML(element: Element, html: string): Promise<void> {
     for (const oldVideo of element.getElementsByTagName("video")) {
         oldVideo.pause();
-
-        while (oldVideo.firstChild) {
-            oldVideo.removeChild(oldVideo.firstChild);
-        }
-
+        oldVideo.replaceChildren();
         oldVideo.load();
     }
 
@@ -161,12 +154,9 @@ async function setInnerHTML(element: Element, html: string): Promise<void> {
 
 const renderError = (type: string) => (error: unknown): string => {
     const errorMessage = String(error).substring(0, 2000);
-    let errorStack: string;
-    if (error instanceof Error) {
-        errorStack = String(error.stack).substring(0, 2000);
-    } else {
-        errorStack = "";
-    }
+    const errorStack = error instanceof Error
+        ? String(error.stack).substring(0, 2000)
+        : "";
     return `<div>Invalid ${type} on card: ${errorMessage}\n${errorStack}</div>`.replace(
         /\n/g,
         "<br>",
@@ -351,9 +341,7 @@ export function _showAnswer(
                 // avoid scrolling to the answer until images load
                 allImagesLoaded().then(scrollToAnswer);
             },
-            function() {
-                /* noop */
-            },
+            () => {/* noop */},
             updateContext,
             bodyclass,
         )

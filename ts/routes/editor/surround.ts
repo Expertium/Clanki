@@ -29,6 +29,16 @@ function isSurroundedInner(
     );
 }
 
+function selectRange(range: Range, selection: Selection): void {
+    selection.removeAllRanges();
+    selection.addRange(range);
+}
+
+function getSelectionRange(base: HTMLElement): [Selection, Range | null] {
+    const selection = getSelection(base)!;
+    return [selection, getRange(selection)];
+}
+
 function surroundAndSelect<T>(
     matches: boolean,
     range: Range,
@@ -39,9 +49,7 @@ function surroundAndSelect<T>(
     const surroundedRange = matches
         ? unsurround(range, base, format)
         : surround(range, base, format);
-
-    selection.removeAllRanges();
-    selection.addRange(surroundedRange);
+    selectRange(surroundedRange, selection);
 }
 
 function removeFormats(
@@ -116,6 +124,20 @@ export class Surrounder<T = unknown> {
         return this.#api.element;
     }
 
+    #formatsNamed(names: string[]): SurroundFormat<T>[] {
+        return names.map((name) => this.#formats.get(name)).filter(isValid);
+    }
+
+    async #resolve(formatName: string, exclusiveNames: string[]) {
+        const base = await this.#getBaseElement();
+        return {
+            base,
+            format: this.#formats.get(formatName),
+            trigger: this.#triggers.get(formatName),
+            exclusives: this.#formatsNamed(exclusiveNames),
+        };
+    }
+
     #toggleTrigger<T>(
         base: HTMLElement,
         selection: Selection,
@@ -151,9 +173,7 @@ export class Surrounder<T = unknown> {
             range.selectNode(text);
 
             const clearedRange = removeFormats(range, base, exclusive);
-            const surroundedRange = surround(clearedRange, base, format);
-            selection.removeAllRanges();
-            selection.addRange(surroundedRange);
+            selectRange(surround(clearedRange, base, format), selection);
             selection.collapseToEnd();
         });
     }
@@ -195,8 +215,7 @@ export class Surrounder<T = unknown> {
                     remainingFormats,
                     reformat,
                 );
-                selection.removeAllRanges();
-                selection.addRange(clearedRange);
+                selectRange(clearedRange, selection);
                 selection.collapseToEnd();
             },
             { once: true },
@@ -243,21 +262,14 @@ export class Surrounder<T = unknown> {
      * If the range is already surrounded, it will unsurround instead.
      */
     async surround(formatName: string, exclusiveNames: string[] = []): Promise<void> {
-        const base = await this.#getBaseElement();
-        const selection = getSelection(base)!;
-        const range = getRange(selection);
-        const format = this.#formats.get(formatName);
-        const trigger = this.#triggers.get(formatName);
+        const { base, format, trigger, exclusives } = await this.#resolve(formatName, exclusiveNames);
+        const [selection, range] = getSelectionRange(base);
 
         if (!format || !range || !trigger) {
             return;
         }
 
         const matcher = boolMatcher(format);
-
-        const exclusives = exclusiveNames
-            .map((name) => this.#formats.get(name))
-            .filter(isValid);
 
         if (range.collapsed) {
             return this.#toggleTrigger(
@@ -285,19 +297,12 @@ export class Surrounder<T = unknown> {
         formatName: string,
         exclusiveNames: string[] = [],
     ): Promise<void> {
-        const base = await this.#getBaseElement();
-        const selection = getSelection(base)!;
-        const range = getRange(selection);
-        const format = this.#formats.get(formatName);
-        const trigger = this.#triggers.get(formatName);
+        const { base, format, trigger, exclusives } = await this.#resolve(formatName, exclusiveNames);
+        const [selection, range] = getSelectionRange(base);
 
         if (!format || !range || !trigger) {
             return;
         }
-
-        const exclusives = exclusiveNames
-            .map((name) => this.#formats.get(name))
-            .filter(isValid);
 
         if (range.collapsed) {
             return this.#toggleTriggerOverwrite(
@@ -310,9 +315,7 @@ export class Surrounder<T = unknown> {
         }
 
         const clearedRange = removeFormats(range, base, exclusives);
-        const surroundedRange = surround(clearedRange, base, format);
-        selection.removeAllRanges();
-        selection.addRange(surroundedRange);
+        selectRange(surround(clearedRange, base, format), selection);
     }
 
     /**
@@ -322,11 +325,8 @@ export class Surrounder<T = unknown> {
      * text insert).
      */
     async isSurrounded(formatName: string): Promise<boolean> {
-        const base = await this.#getBaseElement();
-        const selection = getSelection(base)!;
-        const range = getRange(selection);
-        const format = this.#formats.get(formatName);
-        const trigger = this.#triggers.get(formatName);
+        const { base, format, trigger } = await this.#resolve(formatName, []);
+        const [, range] = getSelectionRange(base);
 
         if (!range || !format || !trigger) {
             return false;
@@ -341,8 +341,7 @@ export class Surrounder<T = unknown> {
      */
     async remove(formatNames: string[], reformatNames: string[] = []): Promise<void> {
         const base = await this.#getBaseElement();
-        const selection = getSelection(base)!;
-        const range = getRange(selection);
+        const [selection, range] = getSelectionRange(base);
 
         if (!range) {
             return;
@@ -373,9 +372,7 @@ export class Surrounder<T = unknown> {
                 return get(trigger.active) ? !isSurrounded : isSurrounded;
             });
 
-        const reformats = reformatNames
-            .map((name) => this.#formats.get(name))
-            .filter(isValid);
+        const reformats = this.#formatsNamed(reformatNames);
 
         if (range.collapsed) {
             return this.#toggleTriggerRemove(base, selection, activeFormats, reformats);
@@ -387,8 +384,7 @@ export class Surrounder<T = unknown> {
             activeFormats.map(({ format }) => format),
             reformats,
         );
-        selection.removeAllRanges();
-        selection.addRange(surroundedRange);
+        selectRange(surroundedRange, selection);
     }
 }
 

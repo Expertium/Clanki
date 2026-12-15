@@ -88,13 +88,9 @@ export function drawable(pair: UmPlusPair): boolean {
 export function pairOptions(
     progress: ReviewMetricsProgress | null,
 ): { key: string; label: string }[] {
-    if (!progress) {
-        return [];
-    }
-    return progress.umPlus.filter(drawable).map((pair) => ({
-        key: pairKey(pair),
-        label: pairLabel(pair),
-    }));
+    return (progress?.umPlus ?? [])
+        .filter(drawable)
+        .map((pair) => ({ key: pairKey(pair), label: pairLabel(pair) }));
 }
 
 /**
@@ -102,10 +98,7 @@ export function pairOptions(
  * it has, how many it needs, and what would fill it.
  */
 export function thinPairNotes(progress: ReviewMetricsProgress | null): string[] {
-    if (!progress) {
-        return [];
-    }
-    return progress.umPlus
+    return (progress?.umPlus ?? [])
         .filter((pair) => !drawable(pair))
         .map((pair) =>
             tr.statisticsUmPlusTooFew({
@@ -121,14 +114,8 @@ export function chosenPair(
     progress: ReviewMetricsProgress | null,
     chosen: string | null,
 ): UmPlusPair | null {
-    if (!progress) {
-        return null;
-    }
-    const pairs = progress.umPlus.filter(drawable);
-    if (pairs.length === 0) {
-        return null;
-    }
-    return pairs.find((pair) => pairKey(pair) === chosen) ?? pairs[0];
+    const pairs = progress?.umPlus.filter(drawable) ?? [];
+    return pairs.find((pair) => pairKey(pair) === chosen) ?? pairs[0] ?? null;
 }
 
 function points(bins: UmPlusBin[], reviews: number): UmPlusPoint[] {
@@ -139,6 +126,14 @@ function points(bins: UmPlusBin[], reviews: number): UmPlusPoint[] {
         count: bin.count,
         share: reviews > 0 ? bin.count / reviews : 0,
     }));
+}
+
+function legendLabel(algorithm: SchedulingAlgorithm, um: number, slope: number): string {
+    return tr.statisticsUmPlusLegend({
+        algorithm: algorithmName(algorithm),
+        um: localizedNumber(um, 4),
+        slope: localizedNumber(slope, 3),
+    });
 }
 
 export function umPlusView(
@@ -153,16 +148,8 @@ export function umPlusView(
     return {
         algorithmA: pair.algorithmA,
         algorithmB: pair.algorithmB,
-        labelA: tr.statisticsUmPlusLegend({
-            algorithm: algorithmName(pair.algorithmA),
-            um: localizedNumber(pair.umA, 4),
-            slope: localizedNumber(pair.slopeA, 3),
-        }),
-        labelB: tr.statisticsUmPlusLegend({
-            algorithm: algorithmName(pair.algorithmB),
-            um: localizedNumber(pair.umB, 4),
-            slope: localizedNumber(pair.slopeB, 3),
-        }),
+        labelA: legendLabel(pair.algorithmA, pair.umA, pair.slopeA),
+        labelB: legendLabel(pair.algorithmB, pair.umB, pair.slopeB),
         colourA: ALGORITHM_COLOURS[pair.algorithmA] ?? ZERO_COLOUR,
         colourB: ALGORITHM_COLOURS[pair.algorithmB] ?? ZERO_COLOUR,
         points: drawn,
@@ -180,29 +167,33 @@ export function renderUmPlus(
     svg.selectAll(".um-plus-drawing").remove();
     const drawing = svg.append("g").attr("class", "um-plus-drawing");
 
+    const viewPoints = view?.points ?? [];
     const spread = Math.max(
         0.1,
-        ...(view?.points ?? []).map((point) => Math.abs(point.difference)),
+        ...viewPoints.map((point) => Math.abs(point.difference)),
     );
     const x = scaleLinear()
         .domain([-spread, spread])
         .range([bounds.marginLeft, bounds.width - bounds.marginRight]);
-    const errors = (view?.points ?? []).flatMap((point) => [point.errorA, point.errorB]);
-    const reach = Math.max(0.05, ...errors.map((error) => Math.abs(error)));
+    const reach = Math.max(
+        0.05,
+        ...viewPoints.flatMap((point) => [Math.abs(point.errorA), Math.abs(point.errorB)]),
+    );
     const y = scaleLinear()
         .domain([-reach, reach])
         .range([bounds.height - bounds.marginBottom, bounds.marginTop]);
     drawGrid(drawing, bounds, x, y, x.ticks(7), y.ticks(5));
+    const formatTick = (value: unknown): string => localizedNumber(value as number, 2);
 
     drawing
         .append("g")
         .attr("transform", `translate(0, ${bounds.height - bounds.marginBottom})`)
-        .call(axisBottom(x).ticks(7).tickFormat((value) => localizedNumber(value as number, 2)))
+        .call(axisBottom(x).ticks(7).tickFormat(formatTick))
         .attr("opacity", 0.6);
     drawing
         .append("g")
         .attr("transform", `translate(${bounds.marginLeft}, 0)`)
-        .call(axisLeft(y).ticks(5).tickFormat((value) => localizedNumber(value as number, 2)))
+        .call(axisLeft(y).ticks(5).tickFormat(formatTick))
         .attr("opacity", 0.6);
     drawing
         .append("text")
@@ -237,12 +228,11 @@ export function renderUmPlus(
         return;
     }
     const shape = line<UmPlusPoint>().x((point) => x(point.difference));
-    for (
-        const [colour, error, klass] of [
-            [view.colourA, (point: UmPlusPoint) => point.errorA, "um-plus-a"],
-            [view.colourB, (point: UmPlusPoint) => point.errorB, "um-plus-b"],
-        ] as [string, (point: UmPlusPoint) => number, string][]
-    ) {
+    const series: [string, (point: UmPlusPoint) => number, string][] = [
+        [view.colourA, (point) => point.errorA, "um-plus-a"],
+        [view.colourB, (point) => point.errorB, "um-plus-b"],
+    ];
+    for (const [colour, error, klass] of series) {
         drawing
             .append("path")
             .attr("class", klass)
