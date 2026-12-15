@@ -2,6 +2,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -14,7 +15,6 @@ use itertools::Itertools;
 use nom::branch::alt;
 use nom::bytes::complete::tag;
 use nom::bytes::complete::take_while;
-use nom::combinator::map;
 use nom::IResult;
 use nom::Parser;
 use regex::Captures;
@@ -58,15 +58,14 @@ enum Token<'a> {
 fn tokenize(mut text: &str) -> impl Iterator<Item = Token<'_>> {
     fn open_cloze(text: &str) -> IResult<&str, Token<'_>> {
         // opening brackets and 'c'
-        let (text, _opening_brackets_and_c) = tag("{{c")(text)?;
+        let (text, _) = tag("{{c")(text)?;
         // following comma-seperated numbers
         let (text, ordinals) = take_while(|c: char| c.is_ascii_digit() || c == ',')(text)?;
         let ordinals: Vec<u16> = ordinals
             .split(',')
             .filter_map(|s| s.parse().ok())
-            .collect::<HashSet<_>>() // deduplicate
+            .collect::<BTreeSet<_>>() // deduplicate and sort
             .into_iter()
-            .sorted() // set conversion can de-order
             .collect();
         if ordinals.is_empty() {
             return Err(nom::Err::Error(nom::error::make_error(
@@ -75,12 +74,13 @@ fn tokenize(mut text: &str) -> impl Iterator<Item = Token<'_>> {
             )));
         }
         // ::
-        let (text, _colons) = tag("::")(text)?;
+        let (text, _) = tag("::")(text)?;
         Ok((text, Token::OpenCloze(ordinals)))
     }
 
     fn close_cloze(text: &str) -> IResult<&str, Token<'_>> {
-        map(tag("}}"), |_| Token::CloseCloze).parse(text)
+        let (text, _) = tag("}}")(text)?;
+        Ok((text, Token::CloseCloze))
     }
 
     /// Match a run of text until an open/close marker is encountered.
@@ -132,11 +132,7 @@ struct ExtractedCloze<'a> {
 
 /// Generate a string representation of the ordinals for HTML
 fn ordinals_str(ordinals: &[u16]) -> String {
-    ordinals
-        .iter()
-        .map(|o| o.to_string())
-        .collect::<Vec<_>>()
-        .join(",")
+    ordinals.iter().join(",")
 }
 
 impl ExtractedCloze<'_> {
@@ -147,10 +143,8 @@ impl ExtractedCloze<'_> {
 
     fn clozed_text(&self) -> Cow<'_, str> {
         // happy efficient path?
-        if self.nodes.len() == 1 {
-            if let TextOrCloze::Text(text) = self.nodes.last().unwrap() {
-                return (*text).into();
-            }
+        if let [TextOrCloze::Text(text)] = self.nodes.as_slice() {
+            return (*text).into();
         }
 
         let mut buf = String::new();
@@ -228,21 +222,49 @@ fn parse_text_with_clozes(text: &str) -> Vec<TextOrCloze<'_>> {
 }
 
 fn reveal_cloze_text_in_nodes(
-    node: &TextOrCloze,
+    nodes: &[TextOrCloze],
     cloze_ord: u16,
     question: bool,
     output: &mut Vec<String>,
 ) {
-    if let TextOrCloze::Cloze(cloze) = node {
-        if cloze.contains_ordinal(cloze_ord) {
-            if question {
-                output.push(cloze.hint().into())
-            } else {
-                output.push(cloze.clozed_text().into())
+    for node in nodes {
+        if let TextOrCloze::Cloze(cloze) = node {
+            if cloze.contains_ordinal(cloze_ord) {
+                if question {
+                    output.push(cloze.hint().into())
+                } else {
+                    output.push(cloze.clozed_text().into())
+                }
             }
+            reveal_cloze_text_in_nodes(&cloze.nodes, cloze_ord, question, output);
         }
-        for node in &cloze.nodes {
-            reveal_cloze_text_in_nodes(node, cloze_ord, question, output);
+    }
+}
+
+fn reveal_cloze_texts(text: &str, cloze_ord: u16, question: bool) -> Vec<String> {
+    let mut output = Vec::new();
+    reveal_cloze_text_in_nodes(
+        &parse_text_with_clozes(text),
+        cloze_ord,
+        question,
+        &mut output,
+    );
+    output
+}
+
+fn reveal_cloze_nodes(
+    nodes: &[TextOrCloze],
+    cloze_ord: u16,
+    question: bool,
+    active_cloze_found_in_text: &mut bool,
+    buf: &mut String,
+) {
+    for node in nodes {
+        match node {
+            TextOrCloze::Text(text) => buf.push_str(text),
+            TextOrCloze::Cloze(cloze) => {
+                reveal_cloze(cloze, cloze_ord, question, active_cloze_found_in_text, buf)
+            }
         }
     }
 }
@@ -266,66 +288,42 @@ fn reveal_cloze(
         ));
         return;
     }
-    match (question, active) {
-        (true, true) => {
-            // question side with active cloze; all inner content is elided
-            let mut content_buf = String::new();
-            for node in &cloze.nodes {
-                match node {
-                    TextOrCloze::Text(text) => content_buf.push_str(text),
-                    TextOrCloze::Cloze(cloze) => reveal_cloze(
-                        cloze,
-                        cloze_ord,
-                        question,
-                        active_cloze_found_in_text,
-                        &mut content_buf,
-                    ),
-                }
-            }
-            write!(
-                buf,
-                r#"<span class="cloze" data-cloze="{}" data-ordinal="{}">[{}]</span>"#,
-                encode_attribute(&content_buf),
-                ordinals_str(&cloze.ordinals),
-                cloze.hint()
-            )
-            .unwrap();
-        }
-        (false, true) => {
-            write!(
-                buf,
-                r#"<span class="cloze" data-ordinal="{}">"#,
-                ordinals_str(&cloze.ordinals)
-            )
-            .unwrap();
-            for node in &cloze.nodes {
-                match node {
-                    TextOrCloze::Text(text) => buf.push_str(text),
-                    TextOrCloze::Cloze(cloze) => {
-                        reveal_cloze(cloze, cloze_ord, question, active_cloze_found_in_text, buf)
-                    }
-                }
-            }
-            buf.push_str("</span>");
-        }
-        (_, false) => {
-            // question or answer side inactive cloze; text shown, children may be active
-            write!(
-                buf,
-                r#"<span class="cloze-inactive" data-ordinal="{}">"#,
-                ordinals_str(&cloze.ordinals)
-            )
-            .unwrap();
-            for node in &cloze.nodes {
-                match node {
-                    TextOrCloze::Text(text) => buf.push_str(text),
-                    TextOrCloze::Cloze(cloze) => {
-                        reveal_cloze(cloze, cloze_ord, question, active_cloze_found_in_text, buf)
-                    }
-                }
-            }
-            buf.push_str("</span>")
-        }
+    if question && active {
+        // question side with active cloze; all inner content is elided
+        let mut content_buf = String::new();
+        reveal_cloze_nodes(
+            &cloze.nodes,
+            cloze_ord,
+            question,
+            active_cloze_found_in_text,
+            &mut content_buf,
+        );
+        write!(
+            buf,
+            r#"<span class="cloze" data-cloze="{}" data-ordinal="{}">[{}]</span>"#,
+            encode_attribute(&content_buf),
+            ordinals_str(&cloze.ordinals),
+            cloze.hint()
+        )
+        .unwrap();
+    } else {
+        // inactive cloze, or an active one on the answer side; text shown,
+        // children may be active
+        let class = if active { "cloze" } else { "cloze-inactive" };
+        write!(
+            buf,
+            r#"<span class="{class}" data-ordinal="{}">"#,
+            ordinals_str(&cloze.ordinals)
+        )
+        .unwrap();
+        reveal_cloze_nodes(
+            &cloze.nodes,
+            cloze_ord,
+            question,
+            active_cloze_found_in_text,
+            buf,
+        );
+        buf.push_str("</span>");
     }
 }
 
@@ -335,27 +333,18 @@ fn render_image_occlusion(
     active: bool,
     ordinals: &[u16],
 ) -> String {
-    if (question_side && active) || ordinals.contains(&0) {
-        format!(
-            r#"<div class="cloze" data-ordinal="{}" {}></div>"#,
-            ordinals_str(ordinals),
-            get_image_cloze_data(text)
-        )
+    let class = if (question_side && active) || ordinals.contains(&0) {
+        "cloze"
     } else if !active {
-        format!(
-            r#"<div class="cloze-inactive" data-ordinal="{}" {}></div>"#,
-            ordinals_str(ordinals),
-            get_image_cloze_data(text)
-        )
-    } else if !question_side && active {
-        format!(
-            r#"<div class="cloze-highlight" data-ordinal="{}" {}></div>"#,
-            ordinals_str(ordinals),
-            get_image_cloze_data(text)
-        )
+        "cloze-inactive"
     } else {
-        "".into()
-    }
+        "cloze-highlight"
+    };
+    format!(
+        r#"<div class="{class}" data-ordinal="{}" {}></div>"#,
+        ordinals_str(ordinals),
+        get_image_cloze_data(text)
+    )
 }
 
 pub fn parse_image_occlusions(text: &str) -> Vec<ImageOcclusion> {
@@ -365,8 +354,8 @@ pub fn parse_image_occlusions(text: &str) -> Vec<ImageOcclusion> {
     let mut occlusions: HashMap<u16, Vec<ImageOcclusionShape>> = HashMap::new();
     for node in parse_text_with_clozes(text) {
         if let TextOrCloze::Cloze(cloze) = node {
-            if cloze.image_occlusion().is_some() {
-                if let Some(shape) = parse_image_cloze(cloze.image_occlusion().unwrap()) {
+            if let Some(text) = cloze.image_occlusion() {
+                if let Some(shape) = parse_image_cloze(text) {
                     // Associate this occlusion with all ordinals in this cloze
                     for &ordinal in &cloze.ordinals {
                         occlusions.entry(ordinal).or_default().push(shape.clone());
@@ -377,17 +366,17 @@ pub fn parse_image_occlusions(text: &str) -> Vec<ImageOcclusion> {
     }
 
     occlusions
-        .iter()
-        .map(|(k, v)| ImageOcclusion {
-            ordinal: *k as u32,
-            shapes: v.to_vec(),
+        .into_iter()
+        .map(|(ordinal, shapes)| ImageOcclusion {
+            ordinal: ordinal as u32,
+            shapes,
         })
         .collect()
 }
 
 pub fn reveal_cloze_text(text: &str, cloze_ord: u16, question: bool) -> Cow<'_, str> {
     if !text.contains("{{c") {
-        return Cow::from("");
+        return "".into();
     }
     let mut buf = String::new();
     let mut active_cloze_found_in_text = false;
@@ -407,7 +396,7 @@ pub fn reveal_cloze_text(text: &str, cloze_ord: u16, question: bool) -> Cow<'_, 
     if active_cloze_found_in_text {
         buf.into()
     } else {
-        Cow::from("")
+        "".into()
     }
 }
 
@@ -415,21 +404,16 @@ pub fn reveal_cloze_text_only(text: &str, cloze_ord: u16, question: bool) -> Cow
     if !text.contains("{{c") {
         return "".into();
     }
-    let mut output = Vec::new();
-    for node in &parse_text_with_clozes(text) {
-        reveal_cloze_text_in_nodes(node, cloze_ord, question, &mut output);
-    }
-    output.join(", ").into()
+    reveal_cloze_texts(text, cloze_ord, question)
+        .join(", ")
+        .into()
 }
 
 pub fn extract_cloze_for_typing(text: &str, cloze_ord: u16) -> Cow<'_, str> {
     if !text.contains("{{c") {
         return "".into();
     }
-    let mut output = Vec::new();
-    for node in &parse_text_with_clozes(text) {
-        reveal_cloze_text_in_nodes(node, cloze_ord, false, &mut output);
-    }
+    let mut output = reveal_cloze_texts(text, cloze_ord, false);
     if output.is_empty() {
         "".into()
     } else if output.iter().min() == output.iter().max() {
@@ -513,14 +497,12 @@ pub(crate) fn strip_clozes(text: &str) -> Cow<'_, str> {
 }
 
 fn strip_html_inside_mathjax(text: &str) -> Cow<'_, str> {
-    MATHJAX.replace_all(text, |caps: &Captures| -> String {
-        format!(
-            "{}{}{}",
-            caps.get(mathjax_caps::OPENING_TAG).unwrap().as_str(),
-            strip_html_preserving_entities(caps.get(mathjax_caps::INNER_TEXT).unwrap().as_str())
-                .as_ref(),
-            caps.get(mathjax_caps::CLOSING_TAG).unwrap().as_str()
-        )
+    MATHJAX.replace_all(text, |caps: &Captures| {
+        let opening = caps.get(mathjax_caps::OPENING_TAG).unwrap().as_str();
+        let closing = caps.get(mathjax_caps::CLOSING_TAG).unwrap().as_str();
+        let inner =
+            strip_html_preserving_entities(caps.get(mathjax_caps::INNER_TEXT).unwrap().as_str());
+        format!("{opening}{inner}{closing}")
     })
 }
 
@@ -545,19 +527,20 @@ mod test {
     use super::*;
     use crate::text::strip_html;
 
+    fn cloze_set(ordinals: &[u16]) -> HashSet<u16> {
+        ordinals.iter().copied().collect()
+    }
+
     #[test]
     fn cloze() {
-        assert_eq!(
-            cloze_numbers_in_string("test"),
-            vec![].into_iter().collect::<HashSet<u16>>()
-        );
+        assert_eq!(cloze_numbers_in_string("test"), cloze_set(&[]));
         assert_eq!(
             cloze_numbers_in_string("{{c2::te}}{{c1::s}}t{{"),
-            vec![1, 2].into_iter().collect::<HashSet<u16>>()
+            cloze_set(&[1, 2])
         );
         assert_eq!(
             cloze_numbers_in_string("{{c0::te}}s{{c2::t}}s"),
-            vec![2].into_iter().collect::<HashSet<u16>>()
+            cloze_set(&[2])
         );
 
         assert_eq!(
@@ -633,7 +616,7 @@ mod test {
     fn nested_cloze_html() {
         assert_eq!(
             cloze_numbers_in_string("{{c2::te{{c1::s}}}}t{{"),
-            vec![1, 2].into_iter().collect::<HashSet<u16>>()
+            cloze_set(&[1, 2])
         );
         assert_eq!(
             reveal_cloze_text("foo {{c1::bar {{c2::baz}}}}", 1, true),
@@ -703,19 +686,14 @@ mod test {
                 1,
                 true
             ),
-            format!(
-                r#"<div class="cloze" data-ordinal="1" data-shape="rect" data-left="10.0" data-top="20" data-width="30" data-height="10" ></div>"#,
-            )
+            r#"<div class="cloze" data-ordinal="1" data-shape="rect" data-left="10.0" data-top="20" data-width="30" data-height="10" ></div>"#
         );
     }
 
     #[test]
     fn multi_card_card_generation() {
         let text = "{{c1,2,3::multi}}";
-        assert_eq!(
-            cloze_number_in_fields(vec![text]),
-            vec![1, 2, 3].into_iter().collect::<HashSet<u16>>()
-        );
+        assert_eq!(cloze_number_in_fields(vec![text]), cloze_set(&[1, 2, 3]));
     }
 
     #[test]
@@ -738,10 +716,7 @@ mod test {
             strip_html(&reveal_cloze_text(text, 2, false)).as_ref(),
             "shared word and first vs second"
         );
-        assert_eq!(
-            cloze_numbers_in_string(text),
-            vec![1, 2].into_iter().collect::<HashSet<u16>>()
-        );
+        assert_eq!(cloze_numbers_in_string(text), cloze_set(&[1, 2]));
     }
 
     #[test]
@@ -785,17 +760,17 @@ mod test {
     fn multi_card_cloze_edge_cases() {
         assert_eq!(
             cloze_numbers_in_string("{{c1,1,2::test}}"),
-            vec![1, 2].into_iter().collect::<HashSet<u16>>()
+            cloze_set(&[1, 2])
         );
 
         assert_eq!(
             cloze_numbers_in_string("{{c0,1,2::test}}"),
-            vec![1, 2].into_iter().collect::<HashSet<u16>>()
+            cloze_set(&[1, 2])
         );
 
         assert_eq!(
             cloze_numbers_in_string("{{c1,,3::test}}"),
-            vec![1, 3].into_iter().collect::<HashSet<u16>>()
+            cloze_set(&[1, 3])
         );
     }
 
@@ -828,10 +803,7 @@ mod test {
             "outer [...]"
         );
 
-        assert_eq!(
-            cloze_numbers_in_string(text),
-            vec![1, 2, 3].into_iter().collect::<HashSet<u16>>()
-        );
+        assert_eq!(cloze_numbers_in_string(text), cloze_set(&[1, 2, 3]));
     }
 
     #[test]
@@ -843,10 +815,7 @@ mod test {
             "[...]"
         );
 
-        assert_eq!(
-            cloze_numbers_in_string(text),
-            vec![1].into_iter().collect::<HashSet<u16>>()
-        );
+        assert_eq!(cloze_numbers_in_string(text), cloze_set(&[1]));
     }
 
     #[test]
