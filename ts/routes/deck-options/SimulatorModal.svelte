@@ -415,6 +415,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         return ["Again", "Hard", "Good", "Easy"][index] ?? "";
     }
 
+    $: reviewTimeCoeffRows = [
+        { label: "Again", values: reviewTimeAgainCoeffs },
+        { label: "Hard", values: reviewTimeHardCoeffs },
+        { label: "Good", values: reviewTimeGoodCoeffs },
+        { label: "Easy", values: reviewTimeEasyCoeffs },
+    ];
+
     function transitionIndex(fromGrade: number, toGrade: number): number {
         return fromGrade * 4 + toGrade;
     }
@@ -554,17 +561,24 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         const [, hardMax] = seriesMinMax(hardLines);
         const [, goodMax] = seriesMinMax(goodLines);
         const [, easyMax] = seriesMinMax(easyLines);
+        const gradeWeights = Array.from(
+            { length: matrix.rBucketCount },
+            (_, rIndex) => [
+                finalGradeProb(rIndex, 0),
+                finalGradeProb(rIndex, 1),
+                finalGradeProb(rIndex, 2),
+                finalGradeProb(rIndex, 3),
+            ],
+        );
         const weightedLines = againLines.map((line, sIndex) =>
             line.map((_value, rIndex) => {
-                const again = againLines[sIndex][rIndex];
-                const hard = hardLines[sIndex][rIndex];
-                const good = goodLines[sIndex][rIndex];
-                const easy = easyLines[sIndex][rIndex];
-                const wAgain = finalGradeProb(rIndex, 0);
-                const wHard = finalGradeProb(rIndex, 1);
-                const wGood = finalGradeProb(rIndex, 2);
-                const wEasy = finalGradeProb(rIndex, 3);
-                return wAgain * again + wHard * hard + wGood * good + wEasy * easy;
+                const [wAgain, wHard, wGood, wEasy] = gradeWeights[rIndex];
+                return (
+                    wAgain * againLines[sIndex][rIndex] +
+                    wHard * hardLines[sIndex][rIndex] +
+                    wGood * goodLines[sIndex][rIndex] +
+                    wEasy * easyLines[sIndex][rIndex]
+                );
             }),
         );
         const [, weightedMax] = seriesMinMax(weightedLines);
@@ -578,58 +592,31 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             weightedMax,
         );
 
+        const lineSpecs: {
+            color: string;
+            kind: ReviewTimeGraphLine["kind"];
+            series: number[][];
+        }[] = [
+            { color: graphAgainColor, kind: "again", series: againLines },
+            { color: graphHardColor, kind: "hard", series: hardLines },
+            { color: graphGoodColor, kind: "good", series: goodLines },
+            { color: graphEasyColor, kind: "easy", series: easyLines },
+            { color: graphWeightedColor, kind: "weighted", series: weightedLines },
+        ];
         const graphLines: ReviewTimeGraphLine[] = [];
         for (let sIndex = 0; sIndex < matrix.sBucketCount; sIndex++) {
-            graphLines.push({
-                color: graphAgainColor,
-                kind: "again",
-                points: linePoints(
-                    againLines[sIndex],
-                    matrix.rBucketCount,
-                    reviewTimeGraphTimeYMin,
-                    reviewTimeGraphTimeYMax,
-                ),
-            });
-            graphLines.push({
-                color: graphHardColor,
-                kind: "hard",
-                points: linePoints(
-                    hardLines[sIndex],
-                    matrix.rBucketCount,
-                    reviewTimeGraphTimeYMin,
-                    reviewTimeGraphTimeYMax,
-                ),
-            });
-            graphLines.push({
-                color: graphGoodColor,
-                kind: "good",
-                points: linePoints(
-                    goodLines[sIndex],
-                    matrix.rBucketCount,
-                    reviewTimeGraphTimeYMin,
-                    reviewTimeGraphTimeYMax,
-                ),
-            });
-            graphLines.push({
-                color: graphEasyColor,
-                kind: "easy",
-                points: linePoints(
-                    easyLines[sIndex],
-                    matrix.rBucketCount,
-                    reviewTimeGraphTimeYMin,
-                    reviewTimeGraphTimeYMax,
-                ),
-            });
-            graphLines.push({
-                color: graphWeightedColor,
-                kind: "weighted",
-                points: linePoints(
-                    weightedLines[sIndex],
-                    matrix.rBucketCount,
-                    reviewTimeGraphTimeYMin,
-                    reviewTimeGraphTimeYMax,
-                ),
-            });
+            for (const { color, kind, series } of lineSpecs) {
+                graphLines.push({
+                    color,
+                    kind,
+                    points: linePoints(
+                        series[sIndex],
+                        matrix.rBucketCount,
+                        reviewTimeGraphTimeYMin,
+                        reviewTimeGraphTimeYMax,
+                    ),
+                });
+            }
         }
         reviewTimeGraphLines = graphLines;
 
@@ -1187,38 +1174,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr>
-                                        <th>Again</th>
-                                        <td>{coeff(0, reviewTimeAgainCoeffs)}</td>
-                                        <td>{coeff(1, reviewTimeAgainCoeffs)}</td>
-                                        <td>{coeff(2, reviewTimeAgainCoeffs)}</td>
-                                        <td>{coeff(3, reviewTimeAgainCoeffs)}</td>
-                                        <td>{coeff(4, reviewTimeAgainCoeffs)}</td>
-                                    </tr>
-                                    <tr>
-                                        <th>Hard</th>
-                                        <td>{coeff(0, reviewTimeHardCoeffs)}</td>
-                                        <td>{coeff(1, reviewTimeHardCoeffs)}</td>
-                                        <td>{coeff(2, reviewTimeHardCoeffs)}</td>
-                                        <td>{coeff(3, reviewTimeHardCoeffs)}</td>
-                                        <td>{coeff(4, reviewTimeHardCoeffs)}</td>
-                                    </tr>
-                                    <tr>
-                                        <th>Good</th>
-                                        <td>{coeff(0, reviewTimeGoodCoeffs)}</td>
-                                        <td>{coeff(1, reviewTimeGoodCoeffs)}</td>
-                                        <td>{coeff(2, reviewTimeGoodCoeffs)}</td>
-                                        <td>{coeff(3, reviewTimeGoodCoeffs)}</td>
-                                        <td>{coeff(4, reviewTimeGoodCoeffs)}</td>
-                                    </tr>
-                                    <tr>
-                                        <th>Easy</th>
-                                        <td>{coeff(0, reviewTimeEasyCoeffs)}</td>
-                                        <td>{coeff(1, reviewTimeEasyCoeffs)}</td>
-                                        <td>{coeff(2, reviewTimeEasyCoeffs)}</td>
-                                        <td>{coeff(3, reviewTimeEasyCoeffs)}</td>
-                                        <td>{coeff(4, reviewTimeEasyCoeffs)}</td>
-                                    </tr>
+                                    {#each reviewTimeCoeffRows as { label, values }}
+                                        <tr>
+                                            <th>{label}</th>
+                                            {#each [0, 1, 2, 3, 4] as index}
+                                                <td>{coeff(index, values)}</td>
+                                            {/each}
+                                        </tr>
+                                    {/each}
                                     <tr>
                                         <th>Weights</th>
                                         <td>
