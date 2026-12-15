@@ -59,20 +59,15 @@ pub fn determine_required_change(
         (_, "", _) => RequiredChange::Delete,
         // if pending but the same as server, don't need to upload
         (lsum, rsum, LocalState::InDbAndPending) if lsum == rsum => RequiredChange::RemovePending,
-        (lsum, rsum, _) => {
-            if lsum == rsum {
-                // not pending and same as server, nothing to do
-                RequiredChange::None
-            } else {
-                // differs from server, favour server
-                RequiredChange::Download
-            }
-        }
+        // same as server, nothing to do
+        (lsum, rsum, _) if lsum == rsum => RequiredChange::None,
+        // differs from server, favour server
+        _ => RequiredChange::Download,
     }
 }
 
 /// Get a list of server filenames and the actions required on them.
-/// Returns filenames in (to_download, to_delete).
+/// Returns filenames in (to_download, to_delete, to_remove_pending).
 pub fn determine_required_changes(
     ctx: &MediaDatabase,
     records: Vec<MediaChange>,
@@ -84,10 +79,7 @@ pub fn determine_required_changes(
     for remote in records {
         let (local_sha1, local_state) = match ctx.get_entry(&remote.fname)? {
             Some(entry) => (
-                match entry.sha1 {
-                    Some(arr) => hex::encode(arr),
-                    None => "".to_string(),
-                },
+                entry.sha1.map(hex::encode).unwrap_or_default(),
                 if entry.sync_required {
                     LocalState::InDbAndPending
                 } else {

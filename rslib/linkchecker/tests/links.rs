@@ -24,17 +24,6 @@ use strum::IntoEnumIterator;
 
 const WEB_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Aggregates [`Outcome`]s by collecting the error messages of the invalid
-/// ones.
-#[derive(Default)]
-struct Outcomes(Vec<String>);
-
-#[derive(Debug)]
-enum Outcome {
-    Valid,
-    Invalid(String),
-}
-
 #[derive(Clone)]
 enum CheckableUrl {
     HelpPage(HelpPage),
@@ -57,18 +46,6 @@ impl CheckableUrl {
     }
 }
 
-impl From<HelpPage> for CheckableUrl {
-    fn from(value: HelpPage) -> Self {
-        Self::HelpPage(value)
-    }
-}
-
-impl From<&'static str> for CheckableUrl {
-    fn from(value: &'static str) -> Self {
-        Self::String(value)
-    }
-}
-
 fn ts_help_pages() -> impl Iterator<Item = &'static str> {
     static QUOTED_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new("\"(http.+)\"").unwrap());
 
@@ -84,59 +61,43 @@ async fn check_links() {
         return;
     }
     let ctx = BasicContext::default();
-    let result = futures::stream::iter(
+    let results: Vec<_> = futures::stream::iter(
         HelpPage::iter()
-            .map(CheckableUrl::from)
-            .chain(ts_help_pages().map(CheckableUrl::from)),
+            .map(CheckableUrl::HelpPage)
+            .chain(ts_help_pages().map(CheckableUrl::String)),
     )
     .map(|page| check_url(page, &ctx))
     .buffer_unordered(ctx.concurrency())
-    .collect::<Outcomes>()
+    .collect()
     .await;
-    if !result.0.is_empty() {
-        panic!("{}", result.message());
+    let invalid: Vec<_> = results.into_iter().filter_map(Result::err).collect();
+    if !invalid.is_empty() {
+        let message = iter::once("invalid links found:")
+            .chain(invalid.iter().map(String::as_str))
+            .join("\n  - ");
+        panic!("{message}");
     }
 }
 
-async fn check_url(page: CheckableUrl, ctx: &BasicContext) -> Outcome {
+async fn check_url(page: CheckableUrl, ctx: &BasicContext) -> Result<(), String> {
     let link = page.url();
     match Url::parse(&link) {
         Ok(url) if url.as_str() == link => {
-            let future = check_web(&url, ctx);
-            let timeout = tokio::time::timeout(WEB_TIMEOUT, future);
+            let timeout = tokio::time::timeout(WEB_TIMEOUT, check_web(&url, ctx));
             match timeout.await {
-                Err(_) => Outcome::Invalid(format!("Timed out: {link}")),
-                Ok(Ok(())) => Outcome::Valid,
-                Ok(Err(Reason::Dom)) => Outcome::Invalid(format!(
+                Err(_) => Err(format!("Timed out: {link}")),
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(Reason::Dom)) => Err(format!(
                     "'#{}' not found on '{}{}'",
                     url.fragment().unwrap(),
                     url.domain().unwrap(),
                     url.path(),
                 )),
-                Ok(Err(Reason::Web(err))) => Outcome::Invalid(err.to_string()),
+                Ok(Err(Reason::Web(err))) => Err(err.to_string()),
                 _ => unreachable!(),
             }
         }
-        Ok(_) => Outcome::Invalid(format!("'{}' is not a valid URL part", page.anchor(),)),
-        Err(err) => Outcome::Invalid(err.to_string()),
-    }
-}
-
-impl Extend<Outcome> for Outcomes {
-    fn extend<T: IntoIterator<Item = Outcome>>(&mut self, items: T) {
-        for outcome in items {
-            match outcome {
-                Outcome::Valid => (),
-                Outcome::Invalid(err) => self.0.push(err),
-            }
-        }
-    }
-}
-
-impl Outcomes {
-    fn message(&self) -> String {
-        iter::once("invalid links found:")
-            .chain(self.0.iter().map(String::as_str))
-            .join("\n  - ")
+        Ok(_) => Err(format!("'{}' is not a valid URL part", page.anchor())),
+        Err(err) => Err(err.to_string()),
     }
 }

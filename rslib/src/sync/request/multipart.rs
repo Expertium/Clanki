@@ -58,16 +58,11 @@ impl<T> SyncRequest<T> {
                 _ => {}
             }
         }
-        let data = {
-            let data = data.unwrap_or_default();
-            if data.is_empty() {
-                // AnkiDroid omits 'data' when downloading
-                b"{}".to_vec()
-            } else if compressed {
-                decode_gzipped_data(data).await?
-            } else {
-                data.to_vec()
-            }
+        let data = match data {
+            Some(data) if !data.is_empty() && compressed => decode_gzipped_data(data).await?,
+            Some(data) if !data.is_empty() => data.to_vec(),
+            // AnkiDroid omits 'data' when downloading
+            _ => b"{}".to_vec(),
         };
         Ok(Self {
             ip,

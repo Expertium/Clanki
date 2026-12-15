@@ -41,12 +41,9 @@ impl User {
         F: FnOnce(&mut Collection, &mut ServerSyncState) -> error::Result<T>,
     {
         match &self.sync_state {
+            Some(state) if state.skey == skey => (),
+            Some(_) => None.or_conflict("active sync with different key")?,
             None => None.or_conflict("no active sync")?,
-            Some(state) => {
-                if state.skey != skey {
-                    None.or_conflict("active sync with different key")?;
-                }
-            }
         };
 
         self.ensure_col_open()?;

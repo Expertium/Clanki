@@ -45,7 +45,7 @@ impl ServerMediaManager {
                             sha1,
                         } => {
                             info!(filename, sha1 = hex::encode(sha1), "added");
-                            add_or_replace_file(&folder.join(filename), data)?;
+                            write_file(folder.join(filename), data)?;
                         }
                         UploadedChangeResult::Replaced {
                             filename,
@@ -59,7 +59,7 @@ impl ServerMediaManager {
                                 new_sha1 = hex::encode(new_sha1),
                                 "replaced"
                             );
-                            add_or_replace_file(&folder.join(filename), data)?;
+                            write_file(folder.join(filename), data)?;
                         }
                         UploadedChangeResult::Removed { filename, sha1 } => {
                             info!(filename, sha1 = hex::encode(sha1), "removed");
@@ -78,19 +78,14 @@ impl ServerMediaManager {
     }
 }
 
-fn add_or_replace_file(path: &Path, data: Vec<u8>) -> error::Result<(), FileIoError> {
-    write_file(path, data)
-}
-
 fn remove_file(path: &Path) -> error::Result<(), FileIoError> {
-    if let Err(err) = fs::remove_file(path) {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
         // if transaction was previously aborted, the file may have already been deleted
-        if err.kind() != ErrorKind::NotFound {
-            return Err(err).context(FileIoSnafu {
-                path,
-                op: FileOp::Remove,
-            });
-        }
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).context(FileIoSnafu {
+            path,
+            op: FileOp::Remove,
+        }),
     }
-    Ok(())
 }
