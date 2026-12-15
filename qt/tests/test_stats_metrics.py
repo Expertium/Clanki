@@ -13,13 +13,14 @@ same three numbers, so the two languages are pinned to each other.
 
 from __future__ import annotations
 
+import gc
 import struct
 from types import SimpleNamespace
 
 import pytest
 
 import aqt.stats_metrics as metrics
-from anki.stats_pb2 import ReviewPredictionsResponse
+from anki.stats_pb2 import ReviewPredictionsResponse, UmPlusBin, UmPlusPair
 
 Series = metrics.Series
 
@@ -143,6 +144,10 @@ def _absent(algorithm: int) -> Series:
     return _series(algorithm, unavailable=metrics.Unavailable.NO_REVIEWS)
 
 
+def _by_algorithm(progress: metrics.Progress) -> dict[int, Series]:
+    return {series.algorithm: series for series in progress.series}
+
+
 def _job_of(response: ReviewPredictionsResponse) -> metrics._Job:
     class _Backend:
         def review_predictions(self, search: str, days: int) -> object:
@@ -187,19 +192,19 @@ def test_the_job_passes_each_algorithms_series_through() -> None:
     )
     progress = job.progress()
 
-    by_algorithm = {series.algorithm: series for series in progress.series}
-    assert by_algorithm[metrics.FSRS_7].auc == 0.75
-    assert by_algorithm[metrics.FSRS_7].sample_role == "validation_fold"
-    assert by_algorithm[metrics.RWKV_INSTANT].auc == 0.25
+    by_algorithm = _by_algorithm(progress)
+    fsrs = by_algorithm[metrics.FSRS_7]
+    instant = by_algorithm[metrics.RWKV_INSTANT]
+    assert fsrs.auc == 0.75
+    assert fsrs.sample_role == "validation_fold"
+    assert instant.auc == 0.25
     # RWKV-Curve is read from its own rows, never from RWKV-Instant's
     curve = by_algorithm[metrics.RWKV_CURVE]
     assert curve.unavailable == metrics.Unavailable.AVAILABLE
     assert curve.reviews == 4
     assert curve.sample_role == "final_fit"
     # its own numbers, not RWKV-Instant's
-    assert (
-        curve.average_predicted != by_algorithm[metrics.RWKV_INSTANT].average_predicted
-    )
+    assert curve.average_predicted != instant.average_predicted
     # the graph can say what was left out and how fresh the rows are
     assert progress.scored == 4
     assert progress.shared == 4
@@ -213,10 +218,6 @@ def test_the_job_keeps_its_own_copy_of_the_response() -> None:
     its own copies, because a sub-message taken straight out of the response
     shares the response's memory and kept all of it alive after the Stats
     window closed; this pins that the copies are exact."""
-    import gc
-
-    from anki.stats_pb2 import UmPlusBin, UmPlusPair
-
     pair = UmPlusPair(
         algorithm_a=metrics.FSRS_7,
         algorithm_b=metrics.RWKV_INSTANT,
@@ -237,9 +238,9 @@ def test_the_job_keeps_its_own_copy_of_the_response() -> None:
     gc.collect()
 
     assert list(job.um_plus) == [pair]
-    assert list(job.progress().um_plus) == [pair]
-    by_algorithm = {series.algorithm: series for series in job.progress().series}
-    assert by_algorithm[metrics.FSRS_7] == fsrs
+    progress = job.progress()
+    assert list(progress.um_plus) == [pair]
+    assert _by_algorithm(progress)[metrics.FSRS_7] == fsrs
 
 
 # Pins spec/ui.md#ui.stats-model-metrics
@@ -255,13 +256,11 @@ def test_an_algorithm_whose_rows_nothing_wrote_says_so() -> None:
             scored=2,
         )
     )
-    by_algorithm = {series.algorithm: series for series in job.progress().series}
+    curve = _by_algorithm(job.progress())[metrics.RWKV_CURVE]
 
     # not "the model cannot compute it": nothing has recorded it yet
-    assert (
-        by_algorithm[metrics.RWKV_CURVE].unavailable == metrics.Unavailable.NOT_RECORDED
-    )
-    assert not by_algorithm[metrics.RWKV_CURVE].false_positive_rate
+    assert curve.unavailable == metrics.Unavailable.NOT_RECORDED
+    assert not curve.false_positive_rate
 
 
 # Pins spec/ui.md#ui.stats-model-metrics
@@ -278,9 +277,7 @@ def test_a_partly_recorded_algorithm_says_how_far_back_it_reaches() -> None:
             rwkv_curve_earlier_reviews=4321,
         )
     )
-    curve = {series.algorithm: series for series in job.progress().series}[
-        metrics.RWKV_CURVE
-    ]
+    curve = _by_algorithm(job.progress())[metrics.RWKV_CURVE]
 
     # a series covering days must not look like one covering years
     assert curve.unavailable == metrics.Unavailable.AVAILABLE
@@ -429,9 +426,8 @@ def test_the_graphs_read_their_numbers_again_when_the_pass_finishes(
 
     assert read[0] == 2, "the numbers are read again, once, after the pass"
     assert job.state == metrics.State.DONE
-    by_algorithm = {series.algorithm: series for series in job.progress().series}
     # the second reading, the one taken after the pass finished
-    assert by_algorithm[metrics.RWKV_CURVE].auc == pytest.approx(0.8)
+    assert _by_algorithm(job.progress())[metrics.RWKV_CURVE].auc == pytest.approx(0.8)
 
 
 def test_while_the_recording_pass_runs_the_graphs_say_it_is_computing(
@@ -453,11 +449,8 @@ def test_while_the_recording_pass_runs_the_graphs_say_it_is_computing(
             scored=2,
         )
     )
-    by_algorithm = {series.algorithm: series for series in job.progress().series}
+    curve = _by_algorithm(job.progress())[metrics.RWKV_CURVE]
 
     # the pass is writing the rows now, so the graph says that, not that
     # nothing ever recorded them
-    assert (
-        by_algorithm[metrics.RWKV_CURVE].unavailable
-        == metrics.Unavailable.COMPUTING_PREDICTIONS
-    )
+    assert curve.unavailable == metrics.Unavailable.COMPUTING_PREDICTIONS

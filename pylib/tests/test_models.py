@@ -4,12 +4,13 @@
 # coding: utf-8
 import copy
 import html
-import re
 import time
+
+import pytest
 
 from anki.consts import MODEL_CLOZE
 from anki.errors import NotFoundError
-from anki.utils import is_win, strip_html
+from anki.utils import strip_html
 from tests.shared import getEmptyCol
 
 
@@ -17,6 +18,21 @@ def encode_attribute(s):
     return "".join(
         c if c.isalnum() else "&#x{:X};".format(ord(c)) for c in html.escape(s)
     )
+
+
+def _cloze_data(answer: str) -> str:
+    return f'class="cloze" data-cloze="{encode_attribute(answer)}"'
+
+
+def _cloze_with_single_template(col, qfmt: str) -> None:
+    m = col.models.by_name("Cloze")
+    t = col.models.new_template("ChainedCloze")
+    t["qfmt"] = qfmt
+    t["afmt"] = qfmt
+    col.models.add_template(m, t)
+    col.models.save(m)
+    col.models.remove_template(m, m["tmpls"][0])
+    col.models.update(m)
 
 
 def test_modelDelete():
@@ -58,37 +74,38 @@ def test_fields():
     # add a field
     field = col.models.new_field("foo")
     col.models.addField(m, field)
-    assert col.get_note(col.models.nids(m)[0]).fields == ["1", "2", ""]
+    nid = col.models.nids(m)[0]
+    assert col.get_note(nid).fields == ["1", "2", ""]
     assert col.models.scmhash(m) != h
     # rename it
     field = m["flds"][2]
     col.models.renameField(m, field, "bar")
-    assert col.get_note(col.models.nids(m)[0])["bar"] == ""
+    assert col.get_note(nid)["bar"] == ""
     # delete back
     col.models.remField(m, m["flds"][1])
-    assert col.get_note(col.models.nids(m)[0]).fields == ["1", ""]
+    assert col.get_note(nid).fields == ["1", ""]
     # move 0 -> 1
     col.models.moveField(m, m["flds"][0], 1)
-    assert col.get_note(col.models.nids(m)[0]).fields == ["", "1"]
+    assert col.get_note(nid).fields == ["", "1"]
     # move 1 -> 0
     col.models.moveField(m, m["flds"][1], 0)
-    assert col.get_note(col.models.nids(m)[0]).fields == ["1", ""]
+    assert col.get_note(nid).fields == ["1", ""]
     # add another and put in middle
     field = col.models.new_field("baz")
     col.models.addField(m, field)
-    note = col.get_note(col.models.nids(m)[0])
+    note = col.get_note(nid)
     note["baz"] = "2"
     note.flush()
-    assert col.get_note(col.models.nids(m)[0]).fields == ["1", "", "2"]
+    assert col.get_note(nid).fields == ["1", "", "2"]
     # move 2 -> 1
     col.models.moveField(m, m["flds"][2], 1)
-    assert col.get_note(col.models.nids(m)[0]).fields == ["1", "2", ""]
+    assert col.get_note(nid).fields == ["1", "2", ""]
     # move 0 -> 2
     col.models.moveField(m, m["flds"][0], 2)
-    assert col.get_note(col.models.nids(m)[0]).fields == ["2", "", "1"]
+    assert col.get_note(nid).fields == ["2", "", "1"]
     # move 0 -> 1
     col.models.moveField(m, m["flds"][0], 1)
-    assert col.get_note(col.models.nids(m)[0]).fields == ["", "2", "1"]
+    assert col.get_note(nid).fields == ["", "2", "1"]
 
 
 def test_field_map_tracks_unsaved_edits_and_isolates_callers():
@@ -191,17 +208,8 @@ def test_templates():
 
 def test_cloze_ordinals():
     col = getEmptyCol()
-    m = col.models.by_name("Cloze")
-    mm = col.models
-
     # We replace the default Cloze template
-    t = mm.new_template("ChainedCloze")
-    t["qfmt"] = "{{text:cloze:Text}}"
-    t["afmt"] = "{{text:cloze:Text}}"
-    mm.add_template(m, t)
-    mm.save(m)
-    col.models.remove_template(m, m["tmpls"][0])
-    col.models.update(m)
+    _cloze_with_single_template(col, "{{text:cloze:Text}}")
 
     note = col.newNote()
     note["Text"] = "{{c1::firstQ::firstA}}{{c2::secondQ::secondA}}"
@@ -316,26 +324,12 @@ def test_cloze_mathjax():
     )
     assert col.addNote(note)
     assert len(note.cards()) == 5
-    assert (
-        f'class="cloze" data-cloze="{encode_attribute(q1)}"'
-        in note.cards()[0].question()
-    )
-    assert (
-        f'class="cloze" data-cloze="{encode_attribute(q2)}"'
-        in note.cards()[1].question()
-    )
-    assert (
-        f'class="cloze" data-cloze="{encode_attribute(q3)}"'
-        not in note.cards()[2].question()
-    )
-    assert (
-        f'class="cloze" data-cloze="{encode_attribute(q4)}"'
-        in note.cards()[3].question()
-    )
-    assert (
-        f'class="cloze" data-cloze="{encode_attribute(q5)}"'
-        in note.cards()[4].question()
-    )
+    cards = note.cards()
+    assert _cloze_data(q1) in cards[0].question()
+    assert _cloze_data(q2) in cards[1].question()
+    assert _cloze_data(q3) not in cards[2].question()
+    assert _cloze_data(q4) in cards[3].question()
+    assert _cloze_data(q5) in cards[4].question()
 
     note = col.new_note(m)
     note["Text"] = r"\(a\) {{c1::b}} \[ {{c1::c}} \]"
@@ -363,17 +357,8 @@ def test_typecloze():
 
 def test_chained_mods():
     col = getEmptyCol()
-    m = col.models.by_name("Cloze")
-    mm = col.models
-
     # We replace the default Cloze template
-    t = mm.new_template("ChainedCloze")
-    t["qfmt"] = "{{cloze:text:Text}}"
-    t["afmt"] = "{{cloze:text:Text}}"
-    mm.add_template(m, t)
-    mm.save(m)
-    col.models.remove_template(m, m["tmpls"][0])
-    col.models.update(m)
+    _cloze_with_single_template(col, "{{cloze:text:Text}}")
 
     note = col.newNote()
     a1 = '<span style="color:red">phrase</span>'
@@ -447,11 +432,8 @@ def test_modelChange():
     note.load()
     c0.load()
     # the card was deleted
-    try:
+    with pytest.raises(NotFoundError):
         c1.load()
-        assert 0
-    except NotFoundError:
-        pass
     # but we have two cards, as a new one was generated
     assert len(note.cards()) == 2
     # an unmapped field becomes blank

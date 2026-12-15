@@ -86,6 +86,16 @@ def _quiet() -> tuple[threading.Event, threading.Event]:
     return started, release
 
 
+def _wait_for_pass() -> None:
+    while predictions.is_running():
+        pass
+
+
+def _wait_for_pass_sleeping() -> None:
+    while predictions.is_running():
+        time.sleep(0.01)
+
+
 @pytest.fixture(autouse=True)
 def _forget_the_failure_report() -> object:
     predictions.reset_failure_report()
@@ -101,8 +111,7 @@ def test_the_pass_runs_by_itself_and_only_once_a_day() -> None:
 
     predictions.ensure_ready(mw)
     started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
 
     assert backend.calls == 1
     assert mw.pm.profile[predictions.LAST_PASS_DAY_KEY] == 3
@@ -110,21 +119,18 @@ def test_the_pass_runs_by_itself_and_only_once_a_day() -> None:
     # the same day, on its own, it only asks whether a preset is due for
     # optimization, and with none due it writes nothing
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.calls == 1
 
     # a parameter change does not wait for tomorrow
     predictions.ensure_ready(mw, force=True)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.calls == 2
 
     # and the next day it runs on its own again
     mw.col.sched.today = 4
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.calls == 3
 
 
@@ -146,8 +152,7 @@ def test_a_graph_can_see_that_the_pass_is_running() -> None:
     assert backend.calls == 1
 
     release.set()
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert not predictions.is_running()
 
 
@@ -170,8 +175,7 @@ def test_the_pass_waits_for_the_rwkv_state_cache() -> None:
     # once the load is done, the waiting pass starts by itself
     mw._rwkv_state_cache_loading = False
     assert started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.calls == 1
 
 
@@ -209,8 +213,7 @@ def test_a_request_while_the_rwkv_state_cache_loads_reads_no_collection(
 
     mw._rwkv_state_cache_loading = False
     assert started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.calls == 1
     # the day was read for the pass, never by the thread that asked
     assert reads
@@ -226,8 +229,7 @@ def test_the_collection_is_free_between_presets() -> None:
 
     predictions.ensure_ready(mw)
     started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
 
     # one call per stale preset, never one call for all of them
     assert backend.presets_asked == 1
@@ -259,8 +261,7 @@ def test_the_pass_waits_for_a_pause_in_what_the_user_does(
 
     # after the pause it starts by itself
     assert started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.spans[0][0] - mw.app.last_input_at >= predictions.USER_IDLE_SECS
     assert backend.refreshed == [11, 22]
     assert mw.pm.profile[predictions.LAST_PASS_DAY_KEY] == 3
@@ -309,8 +310,7 @@ def test_a_started_pass_never_waits_for_the_user_to_stop(
     still_running = predictions.is_running()
     # so that a pass which did wait does not run on into the next test
     mw.col = None
-    while predictions.is_running():
-        time.sleep(0.01)
+    _wait_for_pass_sleeping()
 
     assert not still_running
     assert backend.optimized == [11, 22]
@@ -366,8 +366,7 @@ def test_the_pass_holds_the_collection_only_inside_its_backend_calls(
     assert started.wait(5)
     assert predictions.is_holding_collection()
     release.set()
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert not predictions.is_holding_collection()
 
 
@@ -424,13 +423,10 @@ def test_the_fake_backend_returns_what_the_real_backend_returns() -> None:
     assert "list[int]" in str(fake.return_annotation)
     assert list(real.parameters) == list(fake.parameters) == ["self"]
 
-    assert (
-        inspect.signature(RustBackend.refresh_fsrs_review_predictions).return_annotation
-        == "int"
-    )
-    assert list(
-        inspect.signature(RustBackend.refresh_fsrs_review_predictions).parameters
-    ) == list(inspect.signature(_Backend.refresh_fsrs_review_predictions).parameters)
+    real_refresh = inspect.signature(RustBackend.refresh_fsrs_review_predictions)
+    fake_refresh = inspect.signature(_Backend.refresh_fsrs_review_predictions)
+    assert real_refresh.return_annotation == "int"
+    assert list(real_refresh.parameters) == list(fake_refresh.parameters)
 
 
 # Pins spec/ui.md#ui.stats-fsrs-predictions-ready
@@ -443,11 +439,9 @@ def test_a_pass_that_fails_says_so() -> None:
     started, release = _quiet()
     backend = _BrokenBackend(started, release)
     mw = _mw(backend)
-    predictions.reset_failure_report()
 
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
 
     # it wrote nothing AND it said so: an empty series alone cannot be told
     # apart from a collection that needs no pass
@@ -460,8 +454,7 @@ def test_a_pass_that_fails_says_so() -> None:
     # a second failure in the same session does not warn again
     mw.col.sched.today = 4
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert len(mw.reported_failures) == 1
 
 
@@ -500,8 +493,7 @@ def test_a_pass_cut_short_by_a_profile_switch_stops_quietly() -> None:
     mw = _mw(backend)
 
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        time.sleep(0.01)
+    _wait_for_pass_sleeping()
 
     # no warning box, no second preset, and the day is not counted as
     # done, so the pass runs again when the profile next opens
@@ -524,8 +516,7 @@ def test_a_pass_cut_short_by_a_full_sync_stops_quietly() -> None:
     mw = _mw(backend)
 
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        time.sleep(0.01)
+    _wait_for_pass_sleeping()
 
     assert not mw.reported_failures
     assert predictions.LAST_PASS_DAY_KEY not in mw.pm.profile
@@ -553,8 +544,7 @@ def test_the_next_profile_gets_its_pass_when_the_old_one_stops_late() -> None:
 
     predictions.ensure_ready(mw)
     assert started.wait(5)
-    while predictions.is_running():
-        time.sleep(0.01)
+    _wait_for_pass_sleeping()
 
     assert not mw.reported_failures
     assert new_backend.refreshed == [1]
@@ -570,8 +560,7 @@ def test_a_failure_with_the_collection_still_open_still_says_so() -> None:
     mw = _mw(backend)
 
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        time.sleep(0.01)
+    _wait_for_pass_sleeping()
 
     assert len(mw.reported_failures) == 1
 
@@ -600,8 +589,7 @@ def test_one_bad_preset_does_not_stop_the_others() -> None:
 
     predictions.ensure_ready(mw)
     started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
 
     # every other preset is optimized and refreshed, after the bad one too
     assert backend.optimized == [1, 3]
@@ -621,8 +609,7 @@ def test_due_presets_are_optimized_before_the_predictions() -> None:
 
     predictions.ensure_ready(mw)
     started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
 
     # the predictions come after the optimization they depend on
     assert backend.optimized == [2]
@@ -636,8 +623,7 @@ def test_due_presets_are_optimized_before_the_predictions() -> None:
     backend.optimize_changes = False
     mw.reported_failures.clear()
     predictions.ensure_ready(mw, force=True)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert mw.reported_failures == []
 
 
@@ -653,8 +639,7 @@ def test_a_preset_due_after_todays_pass_is_optimized_at_the_next_open(
     mw = _mw(backend)
     predictions.ensure_ready(mw)
     started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.optimized == []
     assert mw.pm.profile[predictions.LAST_PASS_DAY_KEY] == 3
 
@@ -669,8 +654,7 @@ def test_a_preset_due_after_todays_pass_is_optimized_at_the_next_open(
 
     monkeypatch.setattr(predictions, "_wait_for_a_pause", pause)
     predictions.ensure_ready(mw)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert waits == [True]
     assert backend.optimized == [5]
     assert backend.order[-3:] == ["refresh", "optimize", "refresh"]
@@ -683,10 +667,9 @@ def test_the_fake_auto_optimize_matches_the_real_backend() -> None:
     real = inspect.signature(RustBackend.fsrs_presets_due_for_auto_optimize)
     assert "Sequence[int]" in str(real.return_annotation)
     optimize = inspect.signature(RustBackend.auto_optimize_fsrs_preset)
+    fake = inspect.signature(_Backend.auto_optimize_fsrs_preset)
     assert optimize.return_annotation == "bool"
-    assert list(optimize.parameters) == list(
-        inspect.signature(_Backend.auto_optimize_fsrs_preset).parameters
-    )
+    assert list(optimize.parameters) == list(fake.parameters)
 
 
 # Pins spec/ui.md#ui.stats-fsrs-predictions-ready: a parameter change while a
@@ -701,8 +684,7 @@ def test_a_parameter_change_while_a_same_day_pass_waits_still_writes(
     mw = _mw(backend)
     predictions.ensure_ready(mw)
     started.wait(5)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.calls == 1
 
     # a later open the same day: the pass waits while the user works in
@@ -717,8 +699,7 @@ def test_a_parameter_change_while_a_same_day_pass_waits_still_writes(
     deadline = time.monotonic() + 5
     while backend.calls < 2 and time.monotonic() < deadline:
         time.sleep(0.01)
-    while predictions.is_running():
-        pass
+    _wait_for_pass()
     assert backend.calls == 2
 
 
@@ -744,8 +725,7 @@ def test_the_next_profile_gets_its_pass_when_the_old_one_was_waiting(
     predictions.ensure_ready(mw)
 
     assert started.wait(5)
-    while predictions.is_running():
-        time.sleep(0.01)
+    _wait_for_pass_sleeping()
     assert old_backend.calls == 0
     assert new_backend.refreshed == [1]
 
@@ -797,5 +777,4 @@ def test_a_full_sync_stops_the_pass_and_asks_for_it_again() -> None:
     # still stale, so a request that came during the sync may add one more)
     assert backend.refreshed[:3] == [11, 11, 22]
     assert mw.pm.profile[predictions.LAST_PASS_DAY_KEY] == 3
-    while predictions.is_running():
-        time.sleep(0.01)
+    _wait_for_pass_sleeping()

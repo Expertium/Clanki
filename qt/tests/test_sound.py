@@ -105,13 +105,10 @@ def test_packagedcmd_returns_absolute_path_when_anki_audio_available():
         pytest.skip("anki_audio binary preference is only used on macOS/Windows")
 
     try:
-        from pathlib import Path as _Path
-
         import anki_audio
-
-        audio_pkg_path = _Path(anki_audio.__file__).parent
     except ImportError:
         pytest.skip("anki_audio package not installed")
+    audio_pkg_path = Path(anki_audio.__file__).parent
 
     cmd, _env = _packagedCmd(["mpv"])
     mpv_path = Path(cmd[0])
@@ -203,10 +200,7 @@ def test_mpv_can_play_generated_wav(generated_wav: Path):
     raise AssertionError("mpv never played the file: " + "; ".join(failures))
 
 
-@pytest.mark.skipif(is_lin, reason="mpv is not bundled for Linux")
-def test_mpvmanager_can_play_generated_wav(
-    monkeypatch, tmp_path: Path, generated_wav: Path
-):
+def _mpv_manager(monkeypatch, tmp_path: Path) -> MpvManager:
     monkeypatch.setattr(
         MpvManager, "default_argv", MpvManager.default_argv + ["--ao=null", "--vo=null"]
     )
@@ -215,7 +209,14 @@ def test_mpvmanager_can_play_generated_wav(
         lambda task, on_done=None, **kwargs: task()
     )
     monkeypatch.setattr(aqt, "mw", mock_mw)
-    manager = MpvManager(tmp_path, tmp_path)
+    return MpvManager(tmp_path, tmp_path)
+
+
+@pytest.mark.skipif(is_lin, reason="mpv is not bundled for Linux")
+def test_mpvmanager_can_play_generated_wav(
+    monkeypatch, tmp_path: Path, generated_wav: Path
+):
+    manager = _mpv_manager(monkeypatch, tmp_path)
     manager.play(SoundOrVideoTag(filename=str(generated_wav.name)), lambda _: None)
 
 
@@ -223,15 +224,7 @@ def test_mpvmanager_can_play_generated_wav(
 def test_mpv_replies_reach_the_thread_that_asked(
     monkeypatch, tmp_path: Path, generated_wav: Path
 ):
-    monkeypatch.setattr(
-        MpvManager, "default_argv", MpvManager.default_argv + ["--ao=null", "--vo=null"]
-    )
-    mock_mw = MagicMock()
-    mock_mw.taskman.run_in_background.side_effect = (
-        lambda task, on_done=None, **kwargs: task()
-    )
-    monkeypatch.setattr(aqt, "mw", mock_mw)
-    manager = MpvManager(tmp_path, tmp_path)
+    manager = _mpv_manager(monkeypatch, tmp_path)
     try:
         replies: dict[str, object] = {}
 
