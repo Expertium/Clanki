@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::path::PathBuf;
 
 use anki_io::atomic_rename;
 use anki_io::new_tempfile;
@@ -85,7 +84,9 @@ impl Collection {
             data.gather_media_names(progress)?;
         }
 
-        let mut temp_col = Collection::new_minimal(path)?;
+        // Start with an empty notetype set; the gathered data provides the rest.
+        let mut temp_col = CollectionBuilder::new(path).build()?;
+        temp_col.storage.db.execute_batch("DELETE FROM notetypes")?;
         progress.set(ExportProgress::File)?;
         temp_col.insert_data(&data)?;
         temp_col.set_creation_stamp(self.storage.creation_stamp()?)?;
@@ -93,11 +94,5 @@ impl Collection {
         temp_col.close(Some(meta.schema_version()))?;
 
         Ok(data)
-    }
-
-    fn new_minimal(path: impl Into<PathBuf>) -> Result<Self> {
-        let col = CollectionBuilder::new(path).build()?;
-        col.storage.db.execute_batch("DELETE FROM notetypes")?;
-        Ok(col)
     }
 }

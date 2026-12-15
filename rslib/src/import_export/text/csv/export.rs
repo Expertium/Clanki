@@ -81,33 +81,12 @@ impl Collection {
 fn file_writer_with_header(path: &str, with_html: bool) -> Result<csv::Writer<File>> {
     let mut file = File::create(path)?;
     write_file_header(&mut file, with_html)?;
-    Ok(csv::WriterBuilder::new()
-        .delimiter(DELIMITER.byte())
-        .comment(Some(b'#'))
-        .from_writer(file))
-}
-
-fn write_file_header(writer: &mut impl Write, with_html: bool) -> Result<()> {
-    writeln!(writer, "#separator:{}", DELIMITER.name())?;
-    writeln!(writer, "#html:{with_html}")?;
-    Ok(())
+    Ok(new_csv_writer(file))
 }
 
 fn note_file_writer_with_header(path: &str, ctx: &NoteContext) -> Result<csv::Writer<File>> {
     let mut file = File::create(path)?;
-    write_note_file_header(&mut file, ctx)?;
-    Ok(csv::WriterBuilder::new()
-        .delimiter(DELIMITER.byte())
-        .comment(Some(b'#'))
-        .from_writer(file))
-}
-
-fn write_note_file_header(writer: &mut impl Write, ctx: &NoteContext) -> Result<()> {
-    write_file_header(writer, ctx.with_html)?;
-    write_column_header(ctx, writer)
-}
-
-fn write_column_header(ctx: &NoteContext, writer: &mut impl Write) -> Result<()> {
+    write_file_header(&mut file, ctx.with_html)?;
     for (name, column) in [
         ("guid", ctx.guid_column()),
         ("notetype", ctx.notetype_column()),
@@ -115,10 +94,26 @@ fn write_column_header(ctx: &NoteContext, writer: &mut impl Write) -> Result<()>
         ("tags", ctx.tags_column()),
     ] {
         if let Some(index) = column {
-            writeln!(writer, "#{name} column:{index}")?;
+            writeln!(file, "#{name} column:{index}")?;
         }
     }
+    Ok(new_csv_writer(file))
+}
+
+fn write_file_header(writer: &mut impl Write, with_html: bool) -> Result<()> {
+    write!(
+        writer,
+        "#separator:{}\n#html:{with_html}\n",
+        DELIMITER.name()
+    )?;
     Ok(())
+}
+
+fn new_csv_writer(file: File) -> csv::Writer<File> {
+    csv::WriterBuilder::new()
+        .delimiter(DELIMITER.byte())
+        .comment(Some(b'#'))
+        .from_writer(file)
 }
 
 fn rendered_nodes_to_record_field(
@@ -126,15 +121,14 @@ fn rendered_nodes_to_record_field(
     with_html: bool,
     answer_side: bool,
 ) -> String {
-    let text = rendered_nodes_to_str(nodes);
-    let mut text = strip_redundant_sections(&text);
-    if answer_side {
-        text = text.map_cow(strip_answer_side_question);
-    }
-    if !with_html {
-        text = text.map_cow(|t| html_to_text_line(t, false));
-    }
-    text.into()
+    let rendered = rendered_nodes_to_str(nodes);
+    let text = strip_redundant_sections(&rendered);
+    let text = if answer_side {
+        text.map_cow(strip_answer_side_question)
+    } else {
+        text
+    };
+    finish_record_text(text, with_html).into()
 }
 
 fn rendered_nodes_to_str(nodes: &[RenderedNode]) -> String {
@@ -148,11 +142,15 @@ fn rendered_nodes_to_str(nodes: &[RenderedNode]) -> String {
 }
 
 fn field_to_record_field(field: &str, with_html: bool) -> Cow<'_, str> {
-    let mut text = strip_redundant_sections(field);
-    if !with_html {
-        text = text.map_cow(|t| html_to_text_line(t, false));
+    finish_record_text(strip_redundant_sections(field), with_html)
+}
+
+fn finish_record_text(text: Cow<'_, str>, with_html: bool) -> Cow<'_, str> {
+    if with_html {
+        text
+    } else {
+        text.map_cow(|t| html_to_text_line(t, false))
     }
-    text
 }
 
 fn strip_redundant_sections(text: &str) -> Cow<'_, str> {
@@ -212,33 +210,28 @@ impl NoteContext {
         })
     }
 
+    fn metadata_column(&self, enabled: bool, prior: &[bool]) -> Option<usize> {
+        enabled.then(|| 1 + prior.iter().filter(|&&enabled| enabled).count())
+    }
+
     fn guid_column(&self) -> Option<usize> {
-        self.with_guid.then_some(1)
+        self.metadata_column(self.with_guid, &[])
     }
 
     fn notetype_column(&self) -> Option<usize> {
-        self.with_notetype
-            .then(|| 1 + self.guid_column().unwrap_or_default())
+        self.metadata_column(self.with_notetype, &[self.with_guid])
     }
 
     fn deck_column(&self) -> Option<usize> {
-        self.with_deck.then(|| {
-            1 + self
-                .notetype_column()
-                .or_else(|| self.guid_column())
-                .unwrap_or_default()
-        })
+        self.metadata_column(self.with_deck, &[self.with_guid, self.with_notetype])
     }
 
     fn tags_column(&self) -> Option<usize> {
-        self.with_tags.then(|| {
-            1 + self
-                .deck_column()
-                .or_else(|| self.notetype_column())
-                .or_else(|| self.guid_column())
-                .unwrap_or_default()
-                + self.field_columns
-        })
+        self.metadata_column(
+            self.with_tags,
+            &[self.with_guid, self.with_notetype, self.with_deck],
+        )
+        .map(|index| index + self.field_columns)
     }
 
     fn record<'c, 's: 'c, 'n: 'c>(&'s self, note: &'n Note) -> impl Iterator<Item = Cow<'c, [u8]>> {
@@ -255,7 +248,9 @@ impl NoteContext {
         self.with_notetype.then(|| {
             self.notetypes
                 .get(&note.notetype_id)
-                .map_or(Cow::from(vec![]), |nt| Cow::from(nt.name.as_bytes()))
+                .map_or(Cow::Borrowed(b"".as_slice()), |nt| {
+                    Cow::Borrowed(nt.name.as_bytes())
+                })
         })
     }
 
@@ -264,13 +259,15 @@ impl NoteContext {
             self.deck_ids
                 .get(&note.id)
                 .and_then(|did| self.deck_names.get(did))
-                .map_or(Cow::from(vec![]), |name| Cow::from(name.as_bytes()))
+                .map_or(Cow::Borrowed(b"".as_slice()), |name| {
+                    Cow::Borrowed(name.as_bytes())
+                })
         })
     }
 
     fn tags(&self, note: &Note) -> Option<Cow<'_, [u8]>> {
         self.with_tags
-            .then(|| Cow::from(note.tags.join(" ").into_bytes()))
+            .then(|| Cow::Owned(note.tags.join(" ").into_bytes()))
     }
 
     fn note_fields<'n>(&self, note: &'n Note) -> impl Iterator<Item = Cow<'n, [u8]>> {
@@ -278,10 +275,10 @@ impl NoteContext {
         note.fields()
             .iter()
             .map(move |f| field_to_record_field(f, with_html))
-            .pad_using(self.field_columns, |_| Cow::from(""))
-            .map(|cow| match cow {
-                Cow::Borrowed(s) => Cow::from(s.as_bytes()),
-                Cow::Owned(s) => Cow::from(s.into_bytes()),
+            .pad_using(self.field_columns, |_| Cow::Borrowed(""))
+            .map(|text| match text {
+                Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()),
+                Cow::Owned(s) => Cow::Owned(s.into_bytes()),
             })
     }
 }
@@ -298,20 +295,29 @@ mod tests {
     use anki_proto::import_export::ExportLimit;
     use anki_proto::import_export::ExportNoteCsvRequest;
     use tempfile::tempdir;
-    use tempfile::NamedTempFile;
-    use tempfile::TempDir;
 
     use super::*;
+    use crate::search::TryIntoSearch;
     use crate::tests::DeckAdder;
     use crate::tests::NoteAdder;
 
-    fn col_and_dir() -> (Collection, TempDir) {
-        (Collection::new(), tempdir().unwrap())
+    fn export_cards(
+        col: &mut Collection,
+        search: impl TryIntoSearch,
+        with_html: bool,
+    ) -> (usize, String) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("cards.csv");
+        let count = col
+            .export_card_csv(path.to_str().unwrap(), search, with_html)
+            .unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        (count, content)
     }
 
-    fn note_csv_request(out_path: String) -> ExportNoteCsvRequest {
+    fn note_csv_request(out_path: &str) -> ExportNoteCsvRequest {
         ExportNoteCsvRequest {
-            out_path,
+            out_path: out_path.into(),
             with_html: true,
             with_tags: true,
             with_deck: true,
@@ -321,46 +327,68 @@ mod tests {
         }
     }
 
-    #[test]
-    fn export_card_csv_writes_separator_and_html_header() {
-        let (mut col, dir) = col_and_dir();
-        NoteAdder::basic(&mut col).add(&mut col);
-        let path = dir.path().join("cards.csv");
-        col.export_card_csv(path.to_str().unwrap(), SearchNode::WholeCollection, true)
+    fn no_metadata_note_csv_request(out_path: &str) -> ExportNoteCsvRequest {
+        ExportNoteCsvRequest {
+            with_tags: false,
+            with_deck: false,
+            with_notetype: false,
+            with_guid: false,
+            ..note_csv_request(out_path)
+        }
+    }
+
+    fn export_notes(
+        col: &mut Collection,
+        request: impl FnOnce(&str) -> ExportNoteCsvRequest,
+    ) -> (usize, String) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("notes.csv");
+        let count = col
+            .export_note_csv(request(path.to_str().unwrap()))
             .unwrap();
         let content = std::fs::read_to_string(&path).unwrap();
+        (count, content)
+    }
+
+    fn first_record(content: &str) -> csv::StringRecord {
+        let mut reader = csv::ReaderBuilder::new()
+            .delimiter(b'\t')
+            .comment(Some(b'#'))
+            .has_headers(false)
+            .from_reader(content.as_bytes());
+        reader.records().next().unwrap().unwrap()
+    }
+
+    #[test]
+    fn export_card_csv_writes_separator_and_html_header() {
+        let mut col = Collection::new();
+        NoteAdder::basic(&mut col).add(&mut col);
+        let (_, content) = export_cards(&mut col, SearchNode::WholeCollection, true);
         assert!(
             content.starts_with("#separator:tab\n#html:true\n"),
-            "expected CSV header, got: {content}"
+            "got: {content}"
         );
     }
 
     #[test]
     fn export_card_csv_html_false_writes_html_false_in_header() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col).add(&mut col);
-        let path = dir.path().join("cards.csv");
-        col.export_card_csv(path.to_str().unwrap(), SearchNode::WholeCollection, false)
-            .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
+        let (_, content) = export_cards(&mut col, SearchNode::WholeCollection, false);
         assert!(
             content.starts_with("#separator:tab\n#html:false\n"),
-            "expected CSV header, got: {content}"
+            "got: {content}"
         );
     }
 
     #[test]
     fn export_card_csv_empty_collection_still_writes_header() {
-        let (mut col, dir) = col_and_dir();
-        let path = dir.path().join("cards.csv");
-        let count = col
-            .export_card_csv(path.to_str().unwrap(), SearchNode::WholeCollection, true)
-            .unwrap();
-        assert_eq!(count, 0, "expected 0 cards exported");
-        let content = std::fs::read_to_string(&path).unwrap();
+        let mut col = Collection::new();
+        let (count, content) = export_cards(&mut col, SearchNode::WholeCollection, true);
+        assert_eq!(count, 0);
         assert!(
             content.starts_with("#separator:tab\n#html:true\n"),
-            "expected header even with empty collection, got: {content}"
+            "got: {content}"
         );
     }
 
@@ -368,15 +396,8 @@ mod tests {
     fn export_card_csv_returns_card_count() {
         let mut col = Collection::new();
         NoteAdder::basic(&mut col).add(&mut col);
-        let csv = NamedTempFile::new().unwrap();
-        let count = col
-            .export_card_csv(
-                csv.path().to_str().unwrap(),
-                SearchNode::WholeCollection,
-                true,
-            )
-            .unwrap();
-        assert_eq!(count, 1, "expected 1 card exported");
+        let (count, _) = export_cards(&mut col, SearchNode::WholeCollection, true);
+        assert_eq!(count, 1);
     }
 
     #[test]
@@ -385,15 +406,8 @@ mod tests {
         for _ in 0..3 {
             NoteAdder::basic(&mut col).add(&mut col);
         }
-        let csv = NamedTempFile::new().unwrap();
-        let count = col
-            .export_card_csv(
-                csv.path().to_str().unwrap(),
-                SearchNode::WholeCollection,
-                true,
-            )
-            .unwrap();
-        assert_eq!(count, 3, "expected 3 cards exported");
+        let (count, _) = export_cards(&mut col, SearchNode::WholeCollection, true);
+        assert_eq!(count, 3);
     }
 
     #[test]
@@ -401,89 +415,59 @@ mod tests {
         let mut col = Collection::new();
         let target_deck = DeckAdder::new("target").add(&mut col);
         let other_deck = DeckAdder::new("other").add(&mut col);
-        NoteAdder::basic(&mut col)
-            .deck(target_deck.id)
-            .add(&mut col);
-        NoteAdder::basic(&mut col)
-            .deck(target_deck.id)
-            .add(&mut col);
+        for _ in 0..2 {
+            NoteAdder::basic(&mut col)
+                .deck(target_deck.id)
+                .add(&mut col);
+        }
         NoteAdder::basic(&mut col).deck(other_deck.id).add(&mut col);
-        let csv = NamedTempFile::new().unwrap();
-        let count = col
-            .export_card_csv(
-                csv.path().to_str().unwrap(),
-                SearchNode::DeckIdWithChildren(target_deck.id),
-                true,
-            )
-            .unwrap();
-        assert_eq!(count, 2, "expected only cards from target deck");
+        let (count, _) = export_cards(
+            &mut col,
+            SearchNode::DeckIdWithChildren(target_deck.id),
+            true,
+        );
+        assert_eq!(count, 2);
     }
 
     #[test]
     fn export_card_csv_front_and_back_in_correct_columns() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col)
             .fields(&["front text", "back text"])
             .add(&mut col);
-        let path = dir.path().join("cards.csv");
-        col.export_card_csv(path.to_str().unwrap(), SearchNode::WholeCollection, false)
-            .unwrap();
-        let mut reader = csv::ReaderBuilder::new()
-            .delimiter(b'\t')
-            .comment(Some(b'#'))
-            .has_headers(false)
-            .from_path(&path)
-            .unwrap();
-        let record = reader.records().next().unwrap().unwrap();
-        assert_eq!(&record[0], "front text", "expected front field in column 0");
-        assert_eq!(&record[1], "back text", "expected back field in column 1");
+        let (_, content) = export_cards(&mut col, SearchNode::WholeCollection, false);
+        let record = first_record(&content);
+        assert_eq!(&record[0], "front text");
+        assert_eq!(&record[1], "back text");
     }
 
     #[test]
     fn export_card_csv_preserves_html_when_with_html_true() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col)
             .fields(&["<b>bold front</b>", "back text"])
             .add(&mut col);
-        let path = dir.path().join("cards.csv");
-        col.export_card_csv(path.to_str().unwrap(), SearchNode::WholeCollection, true)
-            .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            content.contains("<b>bold front</b>"),
-            "expected HTML preserved in CSV, got: {content}"
-        );
+        let (_, content) = export_cards(&mut col, SearchNode::WholeCollection, true);
+        assert!(content.contains("<b>bold front</b>"), "got: {content}");
     }
 
     #[test]
     fn export_card_csv_strips_html_from_fields_when_with_html_false() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col)
             .fields(&["<b>bold front</b>", "back text"])
             .add(&mut col);
-        let path = dir.path().join("cards.csv");
-        col.export_card_csv(path.to_str().unwrap(), SearchNode::WholeCollection, false)
-            .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            content.contains("bold front"),
-            "expected stripped text in CSV, got: {content}"
-        );
-        assert!(
-            !content.contains("<b>"),
-            "expected no HTML tags in CSV, got: {content}"
-        );
+        let (_, content) = export_cards(&mut col, SearchNode::WholeCollection, false);
+        assert!(content.contains("bold front"), "got: {content}");
+        assert!(!content.contains("<b>"), "got: {content}");
     }
 
     #[test]
     fn export_note_csv_returns_note_count() {
         let mut col = Collection::new();
         NoteAdder::basic(&mut col).add(&mut col);
-        let csv = NamedTempFile::new().unwrap();
-        let count = col
-            .export_note_csv(note_csv_request(csv.path().to_str().unwrap().into()))
-            .unwrap();
-        assert_eq!(count, 1, "expected 1 note exported");
+        let (count, _) = export_notes(&mut col, note_csv_request);
+        assert_eq!(count, 1);
     }
 
     #[test]
@@ -492,11 +476,8 @@ mod tests {
         for _ in 0..3 {
             NoteAdder::basic(&mut col).add(&mut col);
         }
-        let csv = NamedTempFile::new().unwrap();
-        let count = col
-            .export_note_csv(note_csv_request(csv.path().to_str().unwrap().into()))
-            .unwrap();
-        assert_eq!(count, 3, "expected 3 notes exported");
+        let (count, _) = export_notes(&mut col, note_csv_request);
+        assert_eq!(count, 3);
     }
 
     #[test]
@@ -504,188 +485,101 @@ mod tests {
         let mut col = Collection::new();
         let target_deck = DeckAdder::new("target").add(&mut col);
         let other_deck = DeckAdder::new("other").add(&mut col);
-        NoteAdder::basic(&mut col)
-            .deck(target_deck.id)
-            .add(&mut col);
-        NoteAdder::basic(&mut col)
-            .deck(target_deck.id)
-            .add(&mut col);
+        for _ in 0..2 {
+            NoteAdder::basic(&mut col)
+                .deck(target_deck.id)
+                .add(&mut col);
+        }
         NoteAdder::basic(&mut col).deck(other_deck.id).add(&mut col);
-        let csv = NamedTempFile::new().unwrap();
-        let count = col
-            .export_note_csv(ExportNoteCsvRequest {
-                out_path: csv.path().to_str().unwrap().into(),
-                with_html: true,
-                with_tags: false,
-                with_deck: false,
-                with_notetype: false,
-                with_guid: false,
-                limit: Some(ExportLimit {
-                    limit: Some(Limit::DeckId(target_deck.id.0)),
-                }),
-            })
-            .unwrap();
-        assert_eq!(count, 2, "expected only notes from target deck");
+        let (count, _) = export_notes(&mut col, |path| ExportNoteCsvRequest {
+            limit: Some(ExportLimit {
+                limit: Some(Limit::DeckId(target_deck.id.0)),
+            }),
+            ..no_metadata_note_csv_request(path)
+        });
+        assert_eq!(count, 2);
     }
 
     #[test]
     fn export_note_csv_column_indices_match_actual_column_positions() {
         // basic note has 2 fields; with all metadata enabled:
-        //   col 1: guid
-        //   col 2: notetype
-        //   col 3: deck
-        //   col 4-5: note fields
-        //   col 6: tags  (1 + deck(3) + 2 fields)
-        let (mut col, dir) = col_and_dir();
+        //   col 1: guid, col 2: notetype, col 3: deck, col 6: tags
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col).add(&mut col);
-        let path = dir.path().join("notes.csv");
-        col.export_note_csv(note_csv_request(path.to_str().unwrap().into()))
-            .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            content.contains("#guid column:1\n"),
-            "wrong guid column index"
-        );
-        assert!(
-            content.contains("#notetype column:2\n"),
-            "wrong notetype column index"
-        );
-        assert!(
-            content.contains("#deck column:3\n"),
-            "wrong deck column index"
-        );
-        assert!(
-            content.contains("#tags column:6\n"),
-            "wrong tags column index"
-        );
+        let (_, content) = export_notes(&mut col, note_csv_request);
+        for header in [
+            "#guid column:1\n",
+            "#notetype column:2\n",
+            "#deck column:3\n",
+            "#tags column:6\n",
+        ] {
+            assert!(content.contains(header), "missing {header:?}");
+        }
     }
 
     #[test]
     fn export_note_csv_omits_column_headers_when_metadata_disabled() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col).add(&mut col);
-        let path = dir.path().join("notes.csv");
-        col.export_note_csv(ExportNoteCsvRequest {
-            out_path: path.to_str().unwrap().into(),
-            with_html: true,
-            with_guid: false,
-            with_notetype: false,
-            with_deck: false,
-            with_tags: false,
-            limit: None,
-        })
-        .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            !content.contains("#guid column:"),
-            "guid column header should be absent"
-        );
-        assert!(
-            !content.contains("#notetype column:"),
-            "notetype column header should be absent"
-        );
-        assert!(
-            !content.contains("#deck column:"),
-            "deck column header should be absent"
-        );
-        assert!(
-            !content.contains("#tags column:"),
-            "tags column header should be absent"
-        );
+        let (_, content) = export_notes(&mut col, no_metadata_note_csv_request);
+        for header in [
+            "#guid column:",
+            "#notetype column:",
+            "#deck column:",
+            "#tags column:",
+        ] {
+            assert!(!content.contains(header), "unexpected {header:?}");
+        }
     }
 
     #[test]
     fn export_note_csv_fields_and_guid_in_correct_columns() {
         // with all metadata: guid(0) | notetype(1) | deck(2) | front(3) | back(4) |
         // tags(5)
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         let note = NoteAdder::basic(&mut col)
             .fields(&["hello", "world"])
             .add(&mut col);
-        let path = dir.path().join("notes.csv");
-        col.export_note_csv(note_csv_request(path.to_str().unwrap().into()))
-            .unwrap();
-        // use the csv reader so quoted fields (GUIDs may contain '"') are handled
-        // correctly
-        let mut reader = csv::ReaderBuilder::new()
-            .delimiter(b'\t')
-            .comment(Some(b'#'))
-            .has_headers(false)
-            .from_path(&path)
-            .unwrap();
-        let record = reader.records().next().unwrap().unwrap();
-        assert_eq!(&record[0], &note.guid, "expected guid in column 0");
-        assert_eq!(&record[3], "hello", "expected Front field in column 3");
-        assert_eq!(&record[4], "world", "expected Back field in column 4");
+        let (_, content) = export_notes(&mut col, note_csv_request);
+        let record = first_record(&content);
+        assert_eq!(&record[0], &note.guid);
+        assert_eq!(&record[3], "hello");
+        assert_eq!(&record[4], "world");
     }
 
     #[test]
     fn export_note_csv_omits_guid_value_when_with_guid_false() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         let note = NoteAdder::basic(&mut col)
             .fields(&["hello", "world"])
             .add(&mut col);
-        let path = dir.path().join("notes.csv");
-        col.export_note_csv(ExportNoteCsvRequest {
-            out_path: path.to_str().unwrap().into(),
-            with_html: true,
-            with_guid: false,
-            with_notetype: false,
-            with_deck: false,
-            with_tags: false,
-            limit: None,
-        })
-        .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            !content.contains(&note.guid),
-            "guid should be absent when with_guid is false, got: {content}"
-        );
-        assert!(content.contains("hello"), "fields should still be exported");
-        assert!(content.contains("world"), "fields should still be exported");
+        let (_, content) = export_notes(&mut col, no_metadata_note_csv_request);
+        assert!(!content.contains(&note.guid), "got: {content}");
+        assert!(content.contains("hello"), "got: {content}");
+        assert!(content.contains("world"), "got: {content}");
     }
 
     #[test]
     fn export_note_csv_preserves_html_in_fields_when_with_html_true() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col)
             .fields(&["<i>italic</i>", "plain back"])
             .add(&mut col);
-        let path = dir.path().join("notes.csv");
-        col.export_note_csv(note_csv_request(path.to_str().unwrap().into()))
-            .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            content.contains("<i>italic</i>"),
-            "expected HTML preserved in note CSV, got: {content}"
-        );
+        let (_, content) = export_notes(&mut col, note_csv_request);
+        assert!(content.contains("<i>italic</i>"), "got: {content}");
     }
 
     #[test]
     fn export_note_csv_with_html_false_strips_html_tags() {
-        let (mut col, dir) = col_and_dir();
+        let mut col = Collection::new();
         NoteAdder::basic(&mut col)
             .fields(&["<b>bold text</b>", "world"])
             .add(&mut col);
-        let path = dir.path().join("notes.csv");
-        col.export_note_csv(ExportNoteCsvRequest {
-            out_path: path.to_str().unwrap().into(),
+        let (_, content) = export_notes(&mut col, |path| ExportNoteCsvRequest {
             with_html: false,
-            with_tags: false,
-            with_deck: false,
-            with_notetype: false,
-            with_guid: false,
-            limit: None,
-        })
-        .unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            content.contains("bold text"),
-            "expected stripped text in CSV, got: {content}"
-        );
-        assert!(
-            !content.contains("<b>"),
-            "expected no HTML tags in CSV, got: {content}"
-        );
+            ..no_metadata_note_csv_request(path)
+        });
+        assert!(content.contains("bold text"), "got: {content}");
+        assert!(!content.contains("<b>"), "got: {content}");
     }
 }
