@@ -127,17 +127,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         curve: boolean,
         id: number,
     ): Promise<void> {
-        let progress: TotalKnowledgeRwkvProgress;
-        try {
-            progress = await postProto(
-                "totalKnowledgeRwkvStart",
-                new TotalKnowledgeRwkvRequest({ search, curve }),
-                TotalKnowledgeRwkvProgress,
-                { alertOnError: false },
-            );
-        } catch (error) {
-            progress = failed(error);
-        }
+        const progress = await postProto(
+            "totalKnowledgeRwkvStart",
+            new TotalKnowledgeRwkvRequest({ search, curve }),
+            TotalKnowledgeRwkvProgress,
+            { alertOnError: false },
+        ).catch(failed);
         showProgress(progress, id, () => startRwkv(search, curve, id));
     }
 
@@ -168,17 +163,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     async function poll(jobId: number, id: number, restart: () => void): Promise<void> {
         pollTimer = undefined;
-        let progress: TotalKnowledgeRwkvProgress;
-        try {
-            progress = await postProto(
-                "totalKnowledgeRwkvProgress",
-                new TotalKnowledgeRwkvJob({ jobId }),
-                TotalKnowledgeRwkvProgress,
-                { alertOnError: false },
-            );
-        } catch (error) {
-            progress = failed(error);
-        }
+        const progress = await postProto(
+            "totalKnowledgeRwkvProgress",
+            new TotalKnowledgeRwkvJob({ jobId }),
+            TotalKnowledgeRwkvProgress,
+            { alertOnError: false },
+        ).catch(failed);
         showProgress(progress, id, restart);
     }
 

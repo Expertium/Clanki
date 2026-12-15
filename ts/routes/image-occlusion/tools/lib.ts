@@ -67,12 +67,9 @@ export const groupShapes = (canvas: fabric.Canvas): void => {
     const activeObject = canvas.getActiveObject() as fabric.ActiveSelection;
     const items = activeObject.getObjects();
 
-    let minOrdinal: number | undefined = Math.min(...items.map((item) => item.ordinal));
-    minOrdinal = Number.isNaN(minOrdinal) ? undefined : minOrdinal;
-
-    items.forEach((item) => {
-        item.set({ opacity: 1, ordinal: minOrdinal });
-    });
+    const rawOrdinal = Math.min(...items.map((item) => item.ordinal));
+    const minOrdinal = Number.isNaN(rawOrdinal) ? undefined : rawOrdinal;
+    items.forEach((item) => item.set({ opacity: 1, ordinal: minOrdinal }));
 
     activeObject.toGroup().set({
         opacity: get(opacityStateStore) ? 0.4 : 1,
@@ -156,8 +153,7 @@ export const makeMaskTransparent = (
     opacity = false,
 ): void => {
     opacityStateStore.set(opacity);
-    const objects = canvas.getObjects();
-    objects.forEach((object) => {
+    canvas.getObjects().forEach((object) => {
         object.set({
             opacity: opacity ? 0.4 : 1,
             transparentCorners: false,
@@ -179,7 +175,7 @@ export const moveShapeToCanvasBoundaries = (canvas: fabric.Canvas, boundingBox: 
             modifiedEllipse(boundingBox, activeObject as unknown as fabric.Ellipse);
         }
         if (activeObject.type === "i-text") {
-            modifiedText(boundingBox, activeObject);
+            setShapePosition(boundingBox, activeObject);
         }
     });
 };
@@ -217,10 +213,6 @@ const modifiedEllipse = (
         scaleX: 1,
         scaleY: 1,
     });
-    setShapePosition(boundingBox, object);
-};
-
-const modifiedText = (boundingBox: fabric.Rect, object: fabric.Object): void => {
     setShapePosition(boundingBox, object);
 };
 
@@ -320,20 +312,17 @@ export const selectAllShapes = (canvas: fabric.Canvas) => {
 
 export const isPointerInBoundingBox = (pointer): boolean => {
     const boundingBox = getBoundingBox();
-    if (boundingBox === undefined) {
+    if (!boundingBox) {
         return false;
     }
     boundingBox.selectable = false;
     boundingBox.evented = false;
-    if (
+    return !(
         pointer.x < boundingBox.left!
         || pointer.x > boundingBox.left! + boundingBox.width!
         || pointer.y < boundingBox.top!
         || pointer.y > boundingBox.top! + boundingBox.height!
-    ) {
-        return false;
-    }
-    return true;
+    );
 };
 
 export const getBoundingBox = (): fabric.Rect | undefined => {
@@ -342,9 +331,6 @@ export const getBoundingBox = (): fabric.Rect | undefined => {
 };
 
 export const getBoundingBoxSize = (): Size => {
-    const boundingBoxSize = getBoundingBox()?.getBoundingRect(true);
-    if (boundingBoxSize) {
-        return { width: boundingBoxSize.width, height: boundingBoxSize.height };
-    }
-    return { width: 0, height: 0 };
+    const size = getBoundingBox()?.getBoundingRect(true);
+    return { width: size?.width ?? 0, height: size?.height ?? 0 };
 };

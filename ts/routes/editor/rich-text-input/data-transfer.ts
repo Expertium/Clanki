@@ -86,12 +86,9 @@ function escapeHtml(text: string, quote = true): string {
 }
 
 async function getUrls(data: DataTransfer | ReadClipboardResponse): Promise<string[]> {
-    let dataString: string;
-    if (data instanceof DataTransfer) {
-        dataString = data.getData(URI_LIST_MIME);
-    } else {
-        dataString = new TextDecoder().decode(data.data[URI_LIST_MIME]);
-    }
+    const dataString = data instanceof DataTransfer
+        ? data.getData(URI_LIST_MIME)
+        : new TextDecoder().decode(data.data[URI_LIST_MIME]);
     const urls = dataString.split("\n");
     return urls[0] ? urls : [];
 }
@@ -127,9 +124,7 @@ async function getImageData(data: DataTransfer | ReadClipboardResponse): Promise
 }
 
 async function getAudioFile(data: DataTransfer): Promise<{ name: string; data: Uint8Array } | null> {
-    const files = [...(data.files ?? [])].filter((file) =>
-        audioSuffixes.includes(file.name.split(".").pop()?.toLowerCase() ?? "")
-    );
+    const files = [...(data.files ?? [])].filter((file) => audioSuffixes.includes(extToLowerCase(file.name)));
     for (const file of files) {
         try {
             return { name: file.name, data: new Uint8Array(await file.arrayBuffer()) };
@@ -151,30 +146,27 @@ async function retrieveUrl(url: string): Promise<string | null> {
 
 async function urlToFile(url: string, allowedSuffixes = mediaSuffixes): Promise<string | null> {
     const lowerUrl = url.toLowerCase();
-    for (const suffix of allowedSuffixes) {
-        if (lowerUrl.endsWith(`.${suffix}`)) {
-            return await retrieveUrl(url);
-        }
+    if (!allowedSuffixes.some((suffix) => lowerUrl.endsWith(`.${suffix}`))) {
+        // Not a supported type
+        return null;
     }
-    // Not a supported type
-    return null;
+    return await retrieveUrl(url);
 }
 
 function extToLowerCase(filename: string): string {
-    const filenameParts = filename.split(".");
-    return filenameParts[filenameParts.length - 1].toLowerCase();
+    return filename.split(".").pop()!.toLowerCase();
 }
 
 export function filenameToLink(filename: string): string {
     const ext = extToLowerCase(filename);
     if (imageSuffixes.includes(ext)) {
         return `<img src="${encodeURI(filename)}">`;
-    } else if (audioSuffixes.includes(ext)) {
+    }
+    if (audioSuffixes.includes(ext)) {
         playFile({ val: filename });
         return `[sound:${escapeHtml(filename, false)}]`;
-    } else {
-        return filename;
     }
+    return filename;
 }
 
 export function isAudio(filename: string): boolean {
@@ -201,30 +193,18 @@ function imageDataToUint8Array(data: ImageData): Uint8Array {
 async function checksum(data: string | Uint8Array): Promise<string> {
     const bytes = imageDataToUint8Array(data);
     const hashBuffer = await crypto.subtle.digest("SHA-1", bytes);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    const hashHex = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
-
-    return hashHex;
+    return Array.from(new Uint8Array(hashBuffer), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function addMediaFromData(filename: string, data: Uint8Array): Promise<string> {
-    filename = (await addMediaFile({
-        desiredName: filename,
-        data,
-    })).val;
-    return filename;
-}
-
-async function pastedImageFilename(data: ImageData, ext: string): Promise<string> {
-    const csum = await checksum(data);
-    return `paste-${csum}.${ext}`;
+    return (await addMediaFile({ desiredName: filename, data })).val;
 }
 
 async function addPastedImage(data: ImageData, ext: string, convert = false): Promise<string> {
     if (convert) {
         data = (await convertPastedImage({ data: imageDataToUint8Array(data), ext })).data;
     }
-    const filename = await pastedImageFilename(data, ext);
+    const filename = `paste-${await checksum(data)}.${ext}`;
     return await addMediaFromData(filename, imageDataToUint8Array(data));
 }
 
@@ -254,15 +234,14 @@ async function inlinedImageToLink(src: string): Promise<string> {
     return "";
 }
 
+const URL_PREFIX = /^(?:https?|ftp|file):\/\//i;
+
 function isURL(s: string): boolean {
-    s = s.toLowerCase();
-    const prefixes = ["http://", "https://", "ftp://", "file://"];
-    return prefixes.some(prefix => s.startsWith(prefix));
+    return URL_PREFIX.test(s);
 }
 
 async function processUrls(
     data: DataTransfer | ReadClipboardResponse,
-    _extended: Promise<boolean>,
     allowedSuffixes: string[] = mediaSuffixes,
 ): Promise<string | null> {
     const urls = await getUrls(data);
@@ -279,13 +258,12 @@ async function processUrls(
 }
 
 async function getPreferredImageExtension(): Promise<string> {
-    if ((await getConfigBool({ key: ConfigKey_Bool.PASTE_IMAGES_AS_PNG })).val) {
-        return "png";
-    }
-    return "jpg";
+    return (await getConfigBool({ key: ConfigKey_Bool.PASTE_IMAGES_AS_PNG })).val
+        ? "png"
+        : "jpg";
 }
 
-async function processImages(data: DataTransfer, _extended: Promise<boolean>): Promise<string | null> {
+async function processImages(data: DataTransfer): Promise<string | null> {
     const image = await getImageData(data);
     if (!image) {
         return null;
@@ -294,10 +272,7 @@ async function processImages(data: DataTransfer, _extended: Promise<boolean>): P
     return filenameToLink(await addPastedImage(image, ext, true));
 }
 
-async function processAudioFiles(
-    data: DataTransfer,
-    _extended: Promise<boolean>,
-): Promise<string | null> {
+async function processAudioFiles(data: DataTransfer): Promise<string | null> {
     const file = await getAudioFile(data);
     if (!file) {
         return null;
@@ -314,13 +289,14 @@ async function processText(data: DataTransfer, extended: Promise<boolean>): Prom
     if (text.length === 0) {
         return null;
     }
+    const isExtended = await extended;
     const processed: string[] = [];
     for (const line of text.split("\n")) {
         for (let token of line.split(/(\S+)/g)) {
             // Inlined data in base64?
-            if ((await extended) && token.startsWith("data:image/")) {
+            if (isExtended && token.startsWith("data:image/")) {
                 processed.push(await inlinedImageToLink(token));
-            } else if ((await extended) && isURL(token)) {
+            } else if (isExtended && isURL(token)) {
                 // If the user is pasting an image or sound link, convert it to local, otherwise paste as a hyperlink
                 processed.push(await urlToLink(token));
             } else {
@@ -348,15 +324,13 @@ async function processDataTransferEvent(
         return { html, internal: false };
     }
     const urls = await getUrls(data);
-    let handlers: ((data: DataTransfer, extended: Promise<boolean>) => Promise<string | null>)[];
-    if (urls.length > 0 && urls[0].startsWith("file://")) {
-        handlers = [processUrls, processImages, processAudioFiles, processText];
-    } else {
-        handlers = [processImages, processAudioFiles, processUrls, processText];
-    }
+    const text = (data: DataTransfer) => processText(data, extended);
+    const handlers: ((data: DataTransfer) => Promise<string | null>)[] = urls[0]?.startsWith("file://")
+        ? [processUrls, processImages, processAudioFiles, text]
+        : [processImages, processAudioFiles, processUrls, text];
 
     for (const handler of handlers) {
-        const html = await handler(data, extended);
+        const html = await handler(data);
         if (html) {
             return { html, internal: true };
         }
@@ -380,15 +354,13 @@ async function runPreFilter(html: string, internal = false): Promise<string> {
             if (match) {
                 src = match[1];
             }
-        } else {
-            if (isURL(src)) {
-                const filename = await retrieveUrl(src);
-                if (filename) {
-                    src = filename;
-                }
-            } else if (src.startsWith("data:image/")) {
-                src = await inlinedImageToFilename(src);
+        } else if (isURL(src)) {
+            const filename = await retrieveUrl(src);
+            if (filename) {
+                src = filename;
             }
+        } else if (src.startsWith("data:image/")) {
+            src = await inlinedImageToFilename(src);
         }
         img.src = src;
     }
@@ -443,36 +415,30 @@ export function handleCutOrCopy(event: ClipboardEvent, isLegacy: boolean) {
 const FILE_PICKER_MEDIA_KEY = "media";
 
 export async function openFilePickerForSuffixes(suffixes: string[]): Promise<string> {
-    const filename = (await openFilePicker({
+    return (await openFilePicker({
         title: tr.editingAddMedia(),
         filterDescription: tr.editingMedia(),
         extensions: suffixes,
         key: FILE_PICKER_MEDIA_KEY,
     })).val;
-    return filename;
 }
 
 export async function openFilePickerForImageOcclusion(): Promise<string> {
-    return await openFilePickerForSuffixes(imageSuffixes);
+    return openFilePickerForSuffixes(imageSuffixes);
 }
 
 export async function openFilePickerForMedia(): Promise<string> {
-    return await openFilePickerForSuffixes(mediaSuffixes);
+    return openFilePickerForSuffixes(mediaSuffixes);
 }
 
 export async function extractImagePathFromHtml(html: string): Promise<string | null> {
     const images = (await extractMediaFiles({ val: html })).vals;
-    if (images.length === 0) {
-        return null;
-    }
-    return decodeURI(images[0]);
+    return images.length ? decodeURI(images[0]) : null;
 }
+
 export async function extractImagePathFromData(data: DataTransfer | ReadClipboardResponse): Promise<string | null> {
-    const html = await processUrls(data, Promise.resolve(false), imageSuffixes);
-    if (html) {
-        return await extractImagePathFromHtml(html);
-    }
-    return null;
+    const html = await processUrls(data, imageSuffixes);
+    return html ? extractImagePathFromHtml(html) : null;
 }
 
 export async function readImageFromClipboard(): Promise<string | null> {
@@ -483,8 +449,7 @@ export async function readImageFromClipboard(): Promise<string | null> {
         if (!image) {
             return null;
         }
-        const ext = await getPreferredImageExtension();
-        path = await addPastedImage(image, ext, true);
+        path = await addPastedImage(image, await getPreferredImageExtension(), true);
     }
     return (await getAbsoluteMediaPath({ val: path })).val;
 }

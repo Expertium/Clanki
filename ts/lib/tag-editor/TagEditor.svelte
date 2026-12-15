@@ -39,13 +39,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     });
 
     let tagTypes: TagType[];
-    function tagsToTagTypes(tags: string[]): void {
-        tagTypes = tags.map((tag: string): TagType =>
-            attachId(replaceWithUnicodeSeparator(tag)),
-        );
-    }
-
-    $: tagsToTagTypes($tags);
+    $: tagTypes = $tags.map((tag: string): TagType =>
+        attachId(replaceWithUnicodeSeparator(tag)),
+    );
 
     const show = writable(false);
     const dispatch = createEventDispatcher();
@@ -149,12 +145,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         names.splice(index, 1);
 
         const contained = names.indexOf(activeName);
-        if (contained >= 0) {
-            tagTypes[contained >= index ? contained + 1 : contained].flash();
-            return false;
+        if (contained < 0) {
+            return true;
         }
-
-        return true;
+        tagTypes[contained >= index ? contained + 1 : contained].flash();
+        return false;
     }
 
     async function splitTag(index: number, start: number, end: number): Promise<void> {
@@ -252,12 +247,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     function deleteTagIfNotUnique(tag: TagType, index: number): void {
-        if (!tagTypes.includes(tag)) {
-            // already deleted
-            return;
-        }
-
-        if (!isActiveNameUniqueAt(index)) {
+        if (tagTypes.includes(tag) && !isActiveNameUniqueAt(index)) {
             deleteTagAt(index);
         }
     }
@@ -375,11 +365,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     function deleteSelectedTags() {
-        tagTypes
-            .map((tag, index): [boolean, number] => [tag.selected, index])
-            .filter(([selected]) => selected)
-            .reverse()
-            .forEach(([, index]) => deleteTagAt(index));
+        for (let index = tagTypes.length - 1; index >= 0; index--) {
+            if (tagTypes[index].selected) {
+                deleteTagAt(index);
+            }
+        }
         deselect();
         saveTags();
     }
@@ -486,9 +476,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         on:tagmovenext={() => moveToNextTag(index)}
                         on:tagaccept={() => {
                             deleteTagIfNotUnique(tag, index);
-                            if (tag) {
-                                updateTagName(tag);
-                            }
+                            updateTagName(tag);
                             saveTags();
                             decideNextActive();
                         }}

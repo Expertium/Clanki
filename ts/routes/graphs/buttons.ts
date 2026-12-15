@@ -21,8 +21,7 @@ import {
 } from "d3";
 
 import type { GraphBounds } from "./graph-helpers";
-import { GraphRange } from "./graph-helpers";
-import { setDataAvailable } from "./graph-helpers";
+import { GraphRange, setDataAvailable } from "./graph-helpers";
 import { hideTooltip, showTooltip } from "./tooltip-utils.svelte";
 
 /** 4 element array */
@@ -69,29 +68,14 @@ export function renderButtons(
     range: GraphRange,
 ): void {
     const sourceData = gatherData(origData, range);
-    const data = [
-        ...sourceData.learning.map((count: number, idx: number) => {
-            return {
-                buttonNum: idx + 1,
-                group: "learning",
-                count,
-            } satisfies Datum;
-        }),
-        ...sourceData.young.map((count: number, idx: number) => {
-            return {
-                buttonNum: idx + 1,
-                group: "young",
-                count,
-            } satisfies Datum;
-        }),
-        ...sourceData.mature.map((count: number, idx: number) => {
-            return {
-                buttonNum: idx + 1,
-                group: "mature",
-                count,
-            } satisfies Datum;
-        }),
-    ];
+    const kinds: GroupKind[] = ["learning", "young", "mature"];
+    const data: Datum[] = kinds.flatMap((group) =>
+        sourceData[group].map((count, idx) => ({
+            buttonNum: idx + 1,
+            group,
+            count,
+        }))
+    );
 
     const totalCorrect = (kind: GroupKind): TotalCorrect => {
         const groupData = data.filter((d) => d.group == kind);
@@ -119,38 +103,29 @@ export function renderButtons(
     const svg = select(svgElem);
     const trans = svg.transition().duration(600) as any;
 
+    setDataAvailable(svg, Boolean(yMax));
     if (!yMax) {
-        setDataAvailable(svg, false);
         return;
-    } else {
-        setDataAvailable(svg, true);
     }
 
     const xGroup = scaleBand()
         .domain(["learning", "young", "mature"])
         .range([bounds.marginLeft, bounds.width - bounds.marginRight]);
+    const tickFormat = (d: GroupKind): string => {
+        switch (d) {
+            case "learning":
+                return tr.statisticsCountsLearningCards();
+            case "young":
+                return tr.statisticsCountsYoungCards();
+            default:
+                return tr.statisticsCountsMatureCards();
+        }
+    };
     svg.select<SVGGElement>(".x-ticks")
         .call((selection) =>
             selection.transition(trans).call(
                 axisBottom(xGroup)
-                    .tickFormat(
-                        ((d: GroupKind) => {
-                            let kind: string;
-                            switch (d) {
-                                case "learning":
-                                    kind = tr.statisticsCountsLearningCards();
-                                    break;
-                                case "young":
-                                    kind = tr.statisticsCountsYoungCards();
-                                    break;
-                                case "mature":
-                                default:
-                                    kind = tr.statisticsCountsMatureCards();
-                                    break;
-                            }
-                            return `${kind}`;
-                        }) as any,
-                    )
+                    .tickFormat(tickFormat as any)
                     .tickSizeOuter(0),
             )
         )
@@ -183,8 +158,8 @@ export function renderButtons(
 
     // x bars
 
-    const updateBar = (sel: any): any => {
-        return sel
+    const updateBar = (sel: any): any =>
+        sel
             .attr("width", xButton.bandwidth())
             .attr("opacity", 0.8)
             .transition(trans)
@@ -195,7 +170,6 @@ export function renderButtons(
             .attr("y", (d: Datum) => y(d.count)!)
             .attr("height", (d: Datum) => y(0)! - y(d.count)!)
             .attr("fill", (d: Datum) => colour(d.buttonNum));
-    };
 
     svg.select("g.bars")
         .selectAll("rect")
@@ -246,9 +220,9 @@ export function renderButtons(
         .data(data)
         .join("rect")
         .attr("x", (d: Datum) => xGroup(d.group)! + xButton(d.buttonNum.toString())!)
-        .attr("y", () => y(yMax!)!)
+        .attr("y", () => y(yMax)!)
         .attr("width", xButton.bandwidth())
-        .attr("height", () => y(0)! - y(yMax!)!)
+        .attr("height", () => y(0)! - y(yMax)!)
         .on("mousemove", (event: MouseEvent, d: Datum) => {
             const [x, y] = pointer(event, document.body);
             showTooltip(tooltipText(d), x, y);
