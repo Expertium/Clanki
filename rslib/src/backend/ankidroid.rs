@@ -16,16 +16,14 @@ impl BackendAnkidroidService for Backend {
         &self,
         input: anki_proto::ankidroid::SchedTimingTodayLegacyRequest,
     ) -> Result<anki_proto::scheduler::SchedTimingTodayResponse> {
-        let result = timing::sched_timing_today(
+        timing::sched_timing_today(
             TimestampSecs::from(input.created_secs),
             TimestampSecs::from(input.now_secs),
             input.created_mins_west.map(fixed_offset_from_minutes),
             fixed_offset_from_minutes(input.now_mins_west),
             Some(input.rollover_hour as u8),
-        )?;
-        Ok(anki_proto::scheduler::SchedTimingTodayResponse::from(
-            result,
-        ))
+        )
+        .map(Into::into)
     }
 
     fn local_minutes_west_legacy(&self, input: generic::Int64) -> Result<generic::Int32> {

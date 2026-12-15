@@ -53,8 +53,7 @@ impl From<ParseError<'_>> for AnkiError {
 impl From<nom::Err<ParseError<'_>>> for AnkiError {
     fn from(err: nom::Err<ParseError<'_>>) -> Self {
         match err {
-            nom::Err::Error(e) => e.into(),
-            nom::Err::Failure(e) => e.into(),
+            nom::Err::Error(e) | nom::Err::Failure(e) => e.into(),
             nom::Err::Incomplete(_) => AnkiError::SearchError {
                 source: SearchErrorKind::Other { info: None },
             },

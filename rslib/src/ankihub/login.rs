@@ -5,7 +5,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use reqwest::Client;
-use serde;
 use serde::Deserialize;
 use serde::Serialize;
 

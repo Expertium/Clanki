@@ -20,15 +20,12 @@ impl crate::services::BackendAnkiHubService for Backend {
         &self,
         input: anki_proto::ankihub::LoginRequest,
     ) -> Result<anki_proto::ankihub::LoginResponse> {
-        let rt = self.runtime_handle();
         let fut = ankihub_login(input.id, input.password, self.web_client());
-
-        rt.block_on(fut).map(|a| a.into())
+        self.runtime_handle().block_on(fut).map(Into::into)
     }
 
     fn ankihub_logout(&self, input: anki_proto::ankihub::LogoutRequest) -> Result<()> {
-        let rt = self.runtime_handle();
         let fut = ankihub_logout(input.token, self.web_client());
-        rt.block_on(fut)
+        self.runtime_handle().block_on(fut)
     }
 }
