@@ -1433,6 +1433,7 @@ impl Collection {
             .interval_at_retrievability(single_trace_state(stability), target_retrievability))
     }
 
+    #[cfg(test)]
     pub(crate) fn fsrs_current_retrievability_for_card_state(
         &mut self,
         card_id: CardId,
