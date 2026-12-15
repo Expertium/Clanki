@@ -10,29 +10,14 @@ export function waitForNextPaint(
     onRetry: () => void,
 ): Promise<void> {
     return new Promise((resolve) => {
-        let finished = false;
+        const stallTimer = window.setTimeout(onStalled, PAINT_STALL_MS);
+        const retryTimer = window.setInterval(onRetry, PAINT_RETRY_MS);
         const finish = (): void => {
-            if (finished) {
-                return;
-            }
-            finished = true;
             window.clearTimeout(stallTimer);
             window.clearInterval(retryTimer);
             resolve();
         };
-        const stallTimer = window.setTimeout(() => {
-            if (!finished) {
-                onStalled();
-            }
-        }, PAINT_STALL_MS);
-        const retryTimer = window.setInterval(() => {
-            if (!finished) {
-                onRetry();
-            }
-        }, PAINT_RETRY_MS);
 
-        window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(finish);
-        });
+        window.requestAnimationFrame(() => window.requestAnimationFrame(finish));
     });
 }

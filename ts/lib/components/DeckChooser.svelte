@@ -32,19 +32,19 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         await fetchDecks(false);
         try {
             await getDeck({ did: selectedDeck!.id }, { alertOnError: false });
-        } catch (error) {
+        } catch {
             select(1n);
         }
         return selectedDeck!;
     }
 
-    onMount(() => {
+    onMount(() =>
         registerOperationHandler((changes) => {
             if (changes.deck) {
                 getSelected();
             }
-        });
-    });
+        }),
+    );
 
     $effect(() => {
         fetchDecks();

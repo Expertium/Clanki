@@ -20,10 +20,9 @@ function imageLoaded(img: HTMLImageElement): Promise<void> {
 }
 
 function extractImageSrcs(fragment: DocumentFragment): string[] {
-    const srcs = [...fragment.querySelectorAll<HTMLImageElement>("img[src]")].map(
+    return [...fragment.querySelectorAll<HTMLImageElement>("img[src]")].map(
         (img) => img.src,
     );
-    return srcs;
 }
 
 function createImage(src: string): HTMLImageElement {

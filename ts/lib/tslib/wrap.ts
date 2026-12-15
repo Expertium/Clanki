@@ -41,13 +41,12 @@ export function wrapInternal(
     const span = document.createElement("span");
     span.appendChild(content);
 
-    if (plainText) {
-        const new_ = wrappedExceptForWhitespace(span.innerText, front, back);
-        document.execCommand("inserttext", false, new_);
-    } else {
-        const new_ = wrappedExceptForWhitespace(span.innerHTML, front, back);
-        document.execCommand("inserthtml", false, new_);
-    }
+    const new_ = wrappedExceptForWhitespace(
+        plainText ? span.innerText : span.innerHTML,
+        front,
+        back,
+    );
+    document.execCommand(plainText ? "inserttext" : "inserthtml", false, new_);
 
     if (
         wasCollapsed

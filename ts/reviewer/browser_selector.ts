@@ -4,13 +4,8 @@
 export function addBrowserClasses() {
     const ua = navigator.userAgent.toLowerCase();
 
-    function addClass(className: string) {
-        document.documentElement.classList.add(className);
-    }
-
-    function test(regex: RegExp): boolean {
-        return regex.test(ua);
-    }
+    const addClass = (className: string): void => document.documentElement.classList.add(className);
+    const test = (regex: RegExp): boolean => regex.test(ua);
 
     if (test(/ipad/)) {
         addClass("ipad");

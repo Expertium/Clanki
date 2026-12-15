@@ -5,10 +5,6 @@
 
 const packages = ["noerrors", "mathtools"];
 
-function packagesForLoading(packages: string[]): string[] {
-    return packages.map((value: string): string => `[tex]/${value}`);
-}
-
 window.MathJax = {
     tex: {
         displayMath: [["\\[", "\\]"]],
@@ -21,7 +17,7 @@ window.MathJax = {
         },
     },
     loader: {
-        load: packagesForLoading(packages),
+        load: packages.map((value) => `[tex]/${value}`),
         paths: {
             mathjax: "/_anki/js/vendor/mathjax",
         },

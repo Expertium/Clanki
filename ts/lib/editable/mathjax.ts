@@ -11,13 +11,10 @@ import mathIcon from "@mdi/svg/svg/math-integral-box.svg?src";
 
 const parser = new DOMParser();
 
-function getCSS(nightMode: boolean, fontSize: number): string {
+function getStyle(nightMode: boolean, fontSize: number): HTMLStyleElement {
     const color = nightMode ? "white" : "black";
     /* color is set for Maths, fill for the empty icon */
-    return `svg { color: ${color}; fill: ${color}; font-size: ${fontSize}px; };`;
-}
-
-function getStyle(css: string): HTMLStyleElement {
+    const css = `svg { color: ${color}; fill: ${color}; font-size: ${fontSize}px; };`;
     const style = document.createElement("style");
     style.appendChild(document.createTextNode(css));
     return style;
@@ -37,9 +34,9 @@ export function convertMathjax(
     fontSize: number,
 ): [string, string] {
     input = revealClozeAnswers(input);
-    const style = getStyle(getCSS(nightMode, fontSize));
+    const style = getStyle(nightMode, fontSize);
 
-    if (input.trim().length === 0) {
+    if (!input.trim()) {
         return getEmptyIcon(style);
     }
 
