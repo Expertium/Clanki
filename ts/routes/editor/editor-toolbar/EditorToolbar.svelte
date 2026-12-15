@@ -5,16 +5,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <script context="module" lang="ts">
     import type { Writable } from "svelte/store";
 
-    import { resetAllState, updateAllState } from "$lib/components/WithState.svelte";
     import type { DefaultSlotInterface } from "$lib/sveltelib/dynamic-slotting";
-
-    export function updateActiveButtons(event: Event) {
-        updateAllState(event);
-    }
-
-    export function clearActiveButtons() {
-        resetAllState(false);
-    }
 
     export interface RemoveFormat {
         name: string;

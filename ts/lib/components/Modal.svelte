@@ -15,7 +15,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let onOkClicked: (() => void) | undefined = undefined;
     export let onCancelClicked: (() => void) | undefined = undefined;
     export let onShown: (() => void) | undefined = undefined;
-    export let onHidden: (() => void) | undefined = undefined;
 
     const modals = getContext<Map<string, Modal>>(modalsKey);
 
@@ -56,7 +55,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     function onHidden_() {
         setModalOpen(false);
-        onHidden?.();
     }
 
     onMount(() => {

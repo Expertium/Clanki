@@ -8,7 +8,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import * as tr from "@generated/ftl";
 
     export let state: ImportCsvState;
-    export let maxColumns = 1000;
+    const maxColumns = 1000;
 
     const metadata = state.metadata;
     const columnOptions = state.columnOptions;
