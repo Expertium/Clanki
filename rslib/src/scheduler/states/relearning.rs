@@ -12,6 +12,7 @@ use super::LearnState;
 use super::ReviewState;
 use super::SchedulingStates;
 use super::StateContext;
+use crate::card::FsrsMemoryState;
 use crate::revlog::RevlogReviewKind;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,11 +111,10 @@ impl RelearnState {
     fn answer_again(self, ctx: &StateContext, interval: Option<ButtonInterval>) -> CardState {
         let (scheduled_days, fuzz_delta_days, memory_state) =
             self.review.failing_review_interval(ctx);
-        let again_delay = if ctx.fsrs_uses_learning_queues() {
-            ctx.relearn_steps.again_delay_secs_learn()
-        } else {
-            None
-        };
+        let again_delay = ctx
+            .relearn_steps
+            .again_delay_secs_learn()
+            .filter(|_| ctx.fsrs_uses_learning_queues());
         if let Some(again_delay) = again_delay {
             RelearnState {
                 learning: LearnState {
@@ -149,58 +149,46 @@ impl RelearnState {
 
     fn answer_hard(self, ctx: &StateContext, interval: Option<ButtonInterval>) -> CardState {
         let memory_state = ctx.fsrs_next_memory_state(FsrsGrade::Hard);
-        let hard_delay = if ctx.fsrs_uses_learning_queues() {
-            ctx.relearn_steps
-                .hard_delay_secs(self.learning.remaining_steps)
-        } else {
-            None
+        let delay = ctx
+            .relearn_steps
+            .hard_delay_secs(self.learning.remaining_steps)
+            .filter(|_| ctx.fsrs_uses_learning_queues());
+        let learning = LearnState {
+            memory_state,
+            ..self.learning
         };
-        if let Some(hard_delay) = hard_delay {
-            RelearnState {
-                learning: LearnState {
-                    scheduled_secs: hard_delay,
-                    memory_state,
-                    ..self.learning
-                },
-                review: ReviewState {
-                    elapsed_days: 0,
-                    memory_state,
-                    ..self.review
-                },
-            }
-            .into()
-        } else if let Some(interval) = interval {
-            self.graduate(
-                0,
-                self.learning.elapsed_secs,
-                interval,
-                ReviewState {
-                    memory_state,
-                    ..self.review
-                },
-            )
-        } else {
-            self.review.into()
-        }
+        self.answer_with_delay(interval, memory_state, delay, learning)
     }
 
     fn answer_good(self, ctx: &StateContext, interval: Option<ButtonInterval>) -> CardState {
         let memory_state = ctx.fsrs_next_memory_state(FsrsGrade::Good);
-        let good_delay = if ctx.fsrs_uses_learning_queues() {
-            ctx.relearn_steps
-                .good_delay_secs(self.learning.remaining_steps)
-        } else {
-            None
+        let delay = ctx
+            .relearn_steps
+            .good_delay_secs(self.learning.remaining_steps)
+            .filter(|_| ctx.fsrs_uses_learning_queues());
+        let learning = LearnState {
+            remaining_steps: ctx
+                .relearn_steps
+                .remaining_for_good(self.learning.remaining_steps),
+            elapsed_secs: 0,
+            memory_state,
+            ..self.learning
         };
-        if let Some(good_delay) = good_delay {
-            RelearnState {
+        self.answer_with_delay(interval, memory_state, delay, learning)
+    }
+
+    fn answer_with_delay(
+        self,
+        interval: Option<ButtonInterval>,
+        memory_state: Option<FsrsMemoryState>,
+        delay: Option<u32>,
+        learning: LearnState,
+    ) -> CardState {
+        if let Some(delay) = delay {
+            return RelearnState {
                 learning: LearnState {
-                    scheduled_secs: good_delay,
-                    remaining_steps: ctx
-                        .relearn_steps
-                        .remaining_for_good(self.learning.remaining_steps),
-                    elapsed_secs: 0,
-                    memory_state,
+                    scheduled_secs: delay,
+                    ..learning
                 },
                 review: ReviewState {
                     elapsed_days: 0,
@@ -208,8 +196,9 @@ impl RelearnState {
                     ..self.review
                 },
             }
-            .into()
-        } else if let Some(interval) = interval {
+            .into();
+        }
+        if let Some(interval) = interval {
             self.graduate(
                 0,
                 self.learning.elapsed_secs,
@@ -257,6 +246,7 @@ mod test {
 
     use super::*;
     use crate::scheduler::states::steps::LearningSteps;
+    use crate::scheduler::states::NormalState;
 
     fn fsrs_item_state(interval: f32) -> ItemState {
         ItemState {
@@ -265,6 +255,76 @@ mod test {
                 stability: 0.1,
                 difficulty: 5.0,
                 stability_fast: 0.1,
+            },
+        }
+    }
+
+    // defaults_for_testing: relearn_steps=[10.0min=600s], lapse_multiplier=0.0,
+    // minimum_lapse_interval=1, fuzz_factor=None (deterministic)
+    //   remaining_steps=1 → only relearn step (10min = 600s)
+    //   hard delay for single step = 150% of 600 = 900s
+    //   good_delay_secs(1) = None → only 1 step, no next step
+
+    fn fsrs_states(again: f32, hard: f32, good: f32, easy: f32) -> NextStates {
+        let mem = MemoryState {
+            stability: 4.0,
+            stability_fast: 0.0,
+            difficulty: 5.0,
+        };
+        let item = |interval| ItemState {
+            memory: mem,
+            interval,
+        };
+        NextStates {
+            again: item(again),
+            hard: item(hard),
+            good: item(good),
+            easy: item(easy),
+        }
+    }
+
+    fn no_steps_ctx() -> StateContext<'static> {
+        StateContext {
+            relearn_steps: LearningSteps::new(&[]),
+            ..StateContext::defaults_for_testing()
+        }
+    }
+
+    fn fsrs_ctx(states: NextStates) -> StateContext<'static> {
+        StateContext {
+            fsrs_next_states: Some(states),
+            ..no_steps_ctx()
+        }
+    }
+
+    fn short_term_ctx(states: NextStates) -> StateContext<'static> {
+        StateContext {
+            fsrs_allow_short_term: true,
+            fsrs_short_term_with_steps_enabled: true,
+            ..fsrs_ctx(states)
+        }
+    }
+
+    fn two_step_ctx() -> StateContext<'static> {
+        StateContext {
+            relearn_steps: LearningSteps::new(&[5.0, 10.0]),
+            ..StateContext::defaults_for_testing()
+        }
+    }
+
+    fn relearn_state() -> RelearnState {
+        RelearnState {
+            learning: LearnState {
+                remaining_steps: 1,
+                scheduled_secs: 600,
+                elapsed_secs: 0,
+                memory_state: None,
+            },
+            review: ReviewState {
+                scheduled_days: 3,
+                elapsed_days: 3,
+                lapses: 1,
+                ..Default::default()
             },
         }
     }
@@ -298,88 +358,25 @@ mod test {
         };
         let next = state.next_states(&ctx);
 
-        let CardState::Normal(super::super::NormalState::Relearning(good)) = next.good else {
+        let CardState::Normal(NormalState::Relearning(good)) = next.good else {
             panic!("Good should stay in short-term relearning after final configured step");
         };
         assert_eq!(good.learning.remaining_steps, 0);
         // FSRS's 5 s is raised to Hard's 900 s step before it (spec
         // sched.sub-day-intervals)
-        let CardState::Normal(super::super::NormalState::Relearning(hard)) = next.hard else {
+        let CardState::Normal(NormalState::Relearning(hard)) = next.hard else {
             panic!("Hard should repeat the step");
         };
         assert_eq!(hard.learning.scheduled_secs, 900);
         assert_eq!(good.learning.scheduled_secs, 900);
 
         let followup = good.next_states(&ctx);
-        let CardState::Normal(super::super::NormalState::Relearning(hard)) = followup.hard else {
+        let CardState::Normal(NormalState::Relearning(hard)) = followup.hard else {
             panic!("Hard should stay in FSRS short-term relearning");
         };
         assert_eq!(hard.learning.remaining_steps, 0);
         // FSRS's 5 s is raised to Again's 600 s step (the first step)
         assert_eq!(hard.learning.scheduled_secs, 600);
-    }
-}
-
-#[cfg(test)]
-mod upstream_tests {
-    use fsrs::ItemState;
-    use fsrs::MemoryState;
-    use fsrs::NextStates as FsrsNextStates;
-
-    use super::super::steps::LearningSteps;
-    use super::*;
-    use crate::scheduler::states::NormalState;
-
-    // defaults_for_testing: relearn_steps=[10.0min=600s], lapse_multiplier=0.0,
-    // minimum_lapse_interval=1, fuzz_factor=None (deterministic)
-    //   remaining_steps=1 → only relearn step (10min = 600s)
-    //   hard delay for single step = 150% of 600 = 900s
-    //   good_delay_secs(1) = None → only 1 step, no next step
-
-    fn fsrs_states(again: f32, hard: f32, good: f32, easy: f32) -> FsrsNextStates {
-        let mem = MemoryState {
-            stability: 4.0,
-            stability_fast: 0.0,
-            difficulty: 5.0,
-        };
-        FsrsNextStates {
-            again: ItemState {
-                memory: mem,
-                interval: again,
-            },
-            hard: ItemState {
-                memory: mem,
-                interval: hard,
-            },
-            good: ItemState {
-                memory: mem,
-                interval: good,
-            },
-            easy: ItemState {
-                memory: mem,
-                interval: easy,
-            },
-        }
-    }
-
-    fn relearn_state() -> RelearnState {
-        RelearnState {
-            learning: LearnState {
-                remaining_steps: 1,
-                scheduled_secs: 600,
-                elapsed_secs: 0,
-                memory_state: None,
-            },
-            review: ReviewState {
-                scheduled_days: 3,
-                fuzz_delta_days: 0,
-                elapsed_days: 3,
-                ease_factor: 2.5,
-                lapses: 1,
-                leeched: false,
-                memory_state: None,
-            },
-        }
     }
 
     #[test]
@@ -419,10 +416,7 @@ mod upstream_tests {
 
     #[test]
     fn again_with_no_steps_exits_to_review() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = no_steps_ctx();
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // No relearn steps + no FSRS → exit relearning (self.review.into())
@@ -448,10 +442,7 @@ mod upstream_tests {
 
     #[test]
     fn hard_with_no_steps_exits_to_review() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = no_steps_ctx();
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // No relearn steps + no FSRS → exit relearning
@@ -505,11 +496,7 @@ mod upstream_tests {
 
     #[test]
     fn again_fsrs_exits_to_review_with_algorithm_interval() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            fsrs_next_states: Some(fsrs_states(2.0, 3.0, 5.0, 7.0)),
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = fsrs_ctx(fsrs_states(2.0, 3.0, 5.0, 7.0));
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // SM-2 without steps gives self.review (scheduled_days=3); FSRS gives
@@ -525,13 +512,7 @@ mod upstream_tests {
 
     #[test]
     fn again_fsrs_short_term_stays_in_relearning() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            fsrs_next_states: Some(fsrs_states(0.2, 0.3, 0.4, 7.0)),
-            fsrs_allow_short_term: true,
-            fsrs_short_term_with_steps_enabled: true,
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = short_term_ctx(fsrs_states(0.2, 0.3, 0.4, 7.0));
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // interval=0.2 < 0.5, fsrs_allow_short_term=true, relearn_steps empty
@@ -544,11 +525,7 @@ mod upstream_tests {
 
     #[test]
     fn hard_fsrs_exits_to_review_with_algorithm_interval() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            fsrs_next_states: Some(fsrs_states(2.0, 3.0, 5.0, 7.0)),
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = fsrs_ctx(fsrs_states(2.0, 3.0, 5.0, 7.0));
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // SM-2 without steps gives self.review (scheduled_days=3); FSRS gives
@@ -564,13 +541,7 @@ mod upstream_tests {
 
     #[test]
     fn hard_fsrs_short_term_stays_in_relearning() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            fsrs_next_states: Some(fsrs_states(0.2, 0.3, 0.4, 7.0)),
-            fsrs_allow_short_term: true,
-            fsrs_short_term_with_steps_enabled: true,
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = short_term_ctx(fsrs_states(0.2, 0.3, 0.4, 7.0));
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // interval=0.3 < 0.5, fsrs_allow_short_term=true, relearn_steps empty
@@ -583,11 +554,7 @@ mod upstream_tests {
 
     #[test]
     fn good_fsrs_exits_to_review_with_algorithm_interval() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            fsrs_next_states: Some(fsrs_states(2.0, 3.0, 5.0, 7.0)),
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = fsrs_ctx(fsrs_states(2.0, 3.0, 5.0, 7.0));
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // SM-2 without steps gives self.review (scheduled_days=3); FSRS gives
@@ -603,13 +570,7 @@ mod upstream_tests {
 
     #[test]
     fn good_fsrs_short_term_stays_in_relearning() {
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[]),
-            fsrs_next_states: Some(fsrs_states(0.2, 0.3, 0.4, 7.0)),
-            fsrs_allow_short_term: true,
-            fsrs_short_term_with_steps_enabled: true,
-            ..StateContext::defaults_for_testing()
-        };
+        let ctx = short_term_ctx(fsrs_states(0.2, 0.3, 0.4, 7.0));
         let state = relearn_state();
         let states = state.next_states(&ctx);
         // interval=0.4 < 0.5, fsrs_allow_short_term=true, relearn_steps empty
@@ -643,35 +604,12 @@ mod upstream_tests {
     // Two relearn steps [5.0, 10.0]min: remaining=2 → first step, remaining=1 →
     // last step.
 
-    fn relearn_state_at_last_of_two_steps() -> RelearnState {
-        RelearnState {
-            learning: LearnState {
-                remaining_steps: 1, // at the last step of two
-                scheduled_secs: 600,
-                elapsed_secs: 0,
-                memory_state: None,
-            },
-            review: ReviewState {
-                scheduled_days: 3,
-                fuzz_delta_days: 0,
-                elapsed_days: 3,
-                ease_factor: 2.5,
-                lapses: 1,
-                leeched: false,
-                memory_state: None,
-            },
-        }
-    }
-
     #[test]
     fn again_with_two_steps_resets_to_first_step() {
         // Card is at the last step (remaining=1). Again should jump back to the
         // first step (remaining=2), not stay at remaining=1.
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[5.0, 10.0]),
-            ..StateContext::defaults_for_testing()
-        };
-        let state = relearn_state_at_last_of_two_steps();
+        let ctx = two_step_ctx();
+        let state = relearn_state();
         let states = state.next_states(&ctx);
         let CardState::Normal(NormalState::Relearning(r)) = states.again else {
             panic!(
@@ -688,11 +626,8 @@ mod upstream_tests {
     #[test]
     fn hard_with_two_steps_keeps_same_remaining_steps() {
         // Hard should keep the card on the current step without advancing or resetting.
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[5.0, 10.0]),
-            ..StateContext::defaults_for_testing()
-        };
-        let state = relearn_state_at_last_of_two_steps(); // remaining=1
+        let ctx = two_step_ctx();
+        let state = relearn_state(); // remaining=1
         let states = state.next_states(&ctx);
         let CardState::Normal(NormalState::Relearning(r)) = states.hard else {
             panic!("hard should produce a RelearnState, got: {:?}", states.hard);
@@ -707,17 +642,9 @@ mod upstream_tests {
     fn good_from_non_last_step_stays_in_relearning() {
         // Card is at remaining=2 (first of two steps). Good advances to next step
         // but should NOT graduate to Review yet.
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[5.0, 10.0]),
-            ..StateContext::defaults_for_testing()
-        };
-        let state = RelearnState {
-            learning: LearnState {
-                remaining_steps: 2,
-                ..relearn_state_at_last_of_two_steps().learning
-            },
-            ..relearn_state_at_last_of_two_steps()
-        };
+        let ctx = two_step_ctx();
+        let mut state = relearn_state();
+        state.learning.remaining_steps = 2;
         let states = state.next_states(&ctx);
         assert!(
             matches!(states.good, CardState::Normal(NormalState::Relearning(_))),
@@ -729,17 +656,9 @@ mod upstream_tests {
     #[test]
     fn good_from_non_last_step_advances_remaining_steps() {
         // Good must decrease remaining_steps by 1, not reset it.
-        let ctx = StateContext {
-            relearn_steps: LearningSteps::new(&[5.0, 10.0]),
-            ..StateContext::defaults_for_testing()
-        };
-        let state = RelearnState {
-            learning: LearnState {
-                remaining_steps: 2,
-                ..relearn_state_at_last_of_two_steps().learning
-            },
-            ..relearn_state_at_last_of_two_steps()
-        };
+        let ctx = two_step_ctx();
+        let mut state = relearn_state();
+        state.learning.remaining_steps = 2;
         let states = state.next_states(&ctx);
         let CardState::Normal(NormalState::Relearning(r)) = states.good else {
             panic!("good should produce a RelearnState, got: {:?}", states.good);

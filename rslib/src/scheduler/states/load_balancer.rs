@@ -26,7 +26,6 @@ const MAX_LOAD_BALANCE_INTERVAL: usize = 90;
 // (non-zero to make algorithms simpler) weight. to further disperse siblings,
 // closer days are given lower weights. days right before/after have a 0.2
 // weight modifier, 2 days before/after have a 0.4 weight modifier, etc
-const SIBLING_MODIFIER_STEPS: [i32; 11] = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5];
 const SIBLING_MODIFIER_RANGE: [f32; 11] =
     [1.0, 0.8, 0.6, 0.4, 0.2, 0.000001, 0.2, 0.4, 0.6, 0.8, 1.0];
 
@@ -59,7 +58,7 @@ impl EasyDay {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct LoadBalancerDay {
     cards: Vec<(CardId, NoteId)>,
     notes: HashSet<NoteId>,
@@ -72,18 +71,15 @@ impl LoadBalancerDay {
     }
 
     fn remove(&mut self, cid: CardId) {
-        if let Some(index) = self.cards.iter().position(|c| c.0 == cid) {
-            let (_, rnid) = self.cards.swap_remove(index);
+        let Some(index) = self.cards.iter().position(|(id, _)| *id == cid) else {
+            return;
+        };
+        let (_, nid) = self.cards.swap_remove(index);
 
-            // if all cards of a note are removed, remove note
-            if !self.cards.iter().any(|(_cid, nid)| *nid == rnid) {
-                self.notes.remove(&rnid);
-            }
+        // if all cards of a note are removed, remove note
+        if !self.cards.iter().any(|(_, other)| *other == nid) {
+            self.notes.remove(&nid);
         }
-    }
-
-    fn has_sibling(&self, nid: &NoteId) -> bool {
-        self.notes.contains(nid)
     }
 }
 
@@ -134,41 +130,18 @@ impl LoadBalancer {
         let cache_days = required_load_balance_days(configs, review_fuzz_config);
         let cards_on_each_day =
             storage.get_all_cards_due_in_range(today, today + cache_days as u32)?;
-        let days_by_preset = cards_on_each_day
-            .into_iter()
-            // for each day, group all cards on each day by their deck config id
-            .map(|cards_on_day| {
-                cards_on_day
-                    .into_iter()
-                    .filter_map(|(cid, nid, did)| Some((cid, nid, did_to_dcid.get(&did)?)))
-                    .fold(
-                        HashMap::<_, Vec<_>>::new(),
-                        |mut day_group_by_dcid, (cid, nid, dcid)| {
-                            day_group_by_dcid.entry(dcid).or_default().push((cid, nid));
-                            day_group_by_dcid
-                        },
-                    )
-            })
-            .enumerate()
-            // consolidate card by day groups into per-preset day caches
-            .fold(
-                HashMap::<DeckConfigId, Vec<LoadBalancerDay>>::new(),
-                |mut deckconfig_group, (day_index, days_grouped_by_dcid)| {
-                    for (group, cards) in days_grouped_by_dcid.into_iter() {
-                        let day = deckconfig_group.entry(*group).or_insert_with(|| {
-                            std::iter::repeat_with(LoadBalancerDay::default)
-                                .take(cache_days)
-                                .collect()
-                        });
-
-                        for (cid, nid) in cards {
-                            day[day_index].add(cid, nid);
-                        }
-                    }
-
-                    deckconfig_group
-                },
-            );
+        let mut days_by_preset: HashMap<DeckConfigId, Vec<LoadBalancerDay>> = HashMap::new();
+        for (day_index, cards_on_day) in cards_on_each_day.into_iter().enumerate() {
+            for (cid, nid, did) in cards_on_day {
+                let Some(dcid) = did_to_dcid.get(&did) else {
+                    continue;
+                };
+                let days = days_by_preset
+                    .entry(*dcid)
+                    .or_insert_with(|| vec![LoadBalancerDay::default(); cache_days]);
+                days[day_index].add(cid, nid);
+            }
+        }
         let easy_days_percentages_by_preset = build_easy_days_percentages(configs)?;
 
         Ok(LoadBalancer {
@@ -249,15 +222,14 @@ impl LoadBalancer {
             calculate_easy_days_modifiers(easy_days_load, &weekdays, &review_counts);
         let sibling_modifier =
             calculate_sibling_modifiers(&self.days_by_preset, before_days, after_days, note_id);
-        let intervals = review_counts
-            .into_iter()
-            .zip(easy_days_modifier)
+        let intervals = (before_days..)
+            .zip(review_counts)
             .zip(sibling_modifier)
-            .enumerate()
+            .zip(easy_days_modifier)
             .map(
-                |(interval_index, ((review_count, easy_days_modifier), sibling_modifier))| {
+                |(((target_interval, review_count), sibling_modifier), easy_days_modifier)| {
                     LoadBalancerInterval {
-                        target_interval: interval_index as u32 + before_days,
+                        target_interval,
                         review_count,
                         sibling_modifier,
                         easy_days_modifier,
@@ -314,15 +286,12 @@ pub(crate) fn parse_easy_days_percentages(percentages: &[f32]) -> Result<[EasyDa
         return Ok([EasyDay::Normal; 7]);
     }
 
-    Ok(TryInto::<[_; 7]>::try_into(percentages)
-        .map_err(|_| {
-            AnkiError::from(InvalidInputError {
-                message: "expected 7 days".into(),
-                source: None,
-                backtrace: None,
-            })
-        })?
-        .map(EasyDay::from))
+    let days: [f32; 7] = percentages.try_into().map_err(|_| InvalidInputError {
+        message: "expected 7 days".into(),
+        source: None,
+        backtrace: None,
+    })?;
+    Ok(days.map(EasyDay::from))
 }
 
 pub(crate) fn build_easy_days_percentages(
@@ -330,10 +299,11 @@ pub(crate) fn build_easy_days_percentages(
 ) -> Result<HashMap<DeckConfigId, [EasyDay; 7]>> {
     configs
         .iter()
-        .map(|(dcid, conf)| {
-            let easy_days_percentages =
-                parse_easy_days_percentages(&conf.inner.easy_days_percentages)?;
-            Ok((*dcid, easy_days_percentages))
+        .map(|(&dcid, conf)| {
+            Ok((
+                dcid,
+                parse_easy_days_percentages(&conf.inner.easy_days_percentages)?,
+            ))
         })
         .collect()
 }
@@ -403,33 +373,24 @@ fn calculate_sibling_modifiers(
 ) -> Vec<f32> {
     let mut modifiers = vec![1.0; after_days as usize - before_days as usize + 1];
 
-    if let Some(nid) = nid {
-        let sibling_days = days_by_preset
-            .values()
-            .flat_map(|days| {
-                days.iter()
-                    .enumerate()
-                    .fold(HashSet::new(), |mut sibling_days, (i, day)| {
-                        if day.has_sibling(&nid) {
-                            sibling_days.insert(i);
-                        }
-                        sibling_days
-                    })
-            })
-            .collect::<HashSet<_>>();
+    let Some(nid) = nid else {
+        return modifiers;
+    };
+    let sibling_days = days_by_preset
+        .values()
+        .flat_map(|days| days.iter().enumerate())
+        .filter_map(|(day_index, day)| day.notes.contains(&nid).then_some(day_index))
+        .collect::<HashSet<_>>();
 
-        for sibling_day in sibling_days {
-            let sibling_iter = SIBLING_MODIFIER_STEPS
-                .iter()
-                .zip(SIBLING_MODIFIER_RANGE.iter());
-            for (step, sibling_modifier_value) in sibling_iter {
-                // converts true interval to modifier-space
-                let target_day = sibling_day as i32 + step - before_days as i32;
-                if let Ok(target_day) = TryInto::<usize>::try_into(target_day) {
-                    if let Some(day_modifier) = modifiers.get_mut(target_day) {
-                        *day_modifier *= sibling_modifier_value;
-                    }
-                }
+    for sibling_day in sibling_days {
+        for (step, modifier) in (-5..=5).zip(SIBLING_MODIFIER_RANGE) {
+            // converts true interval to modifier-space
+            let target_day = sibling_day as i32 + step - before_days as i32;
+            if let Some(day_modifier) = usize::try_from(target_day)
+                .ok()
+                .and_then(|day| modifiers.get_mut(day))
+            {
+                *day_modifier *= modifier;
             }
         }
     }
@@ -488,6 +449,19 @@ mod test {
     use super::*;
     use crate::scheduler::states::StateContext;
 
+    fn test_load_balancer(
+        dcid: DeckConfigId,
+        days: Vec<LoadBalancerDay>,
+        review_fuzz_config: ReviewFuzzConfig,
+    ) -> LoadBalancer {
+        LoadBalancer {
+            days_by_preset: HashMap::from([(dcid, days)]),
+            easy_days_percentages_by_preset: HashMap::from([(dcid, [EasyDay::Normal; 7])]),
+            review_fuzz_config,
+            next_day_at: TimestampSecs(0),
+        }
+    }
+
     #[test]
     fn cache_days_expand_to_cover_configured_fuzz() {
         let config = DeckConfig::default();
@@ -497,19 +471,16 @@ mod test {
             factor_mid: 0.2,
             factor_long: 0.1,
         };
-
         let (_, after_days) = constrained_fuzz_bounds(
             MAX_LOAD_BALANCE_INTERVAL as f32,
             1,
             config.inner.maximum_review_interval,
             review_fuzz_config,
         );
+        let days = load_balance_days_for_config(&config, review_fuzz_config);
 
-        assert_eq!(
-            load_balance_days_for_config(&config, review_fuzz_config),
-            after_days as usize + 1
-        );
-        assert!(load_balance_days_for_config(&config, review_fuzz_config) > 99);
+        assert_eq!(days, after_days as usize + 1);
+        assert!(days > 99);
     }
 
     #[test]
@@ -529,18 +500,11 @@ mod test {
             config.inner.maximum_review_interval,
             review_fuzz_config,
         );
-
-        let load_balancer = LoadBalancer {
-            days_by_preset: HashMap::from([(
-                dcid,
-                std::iter::repeat_with(LoadBalancerDay::default)
-                    .take(cache_days)
-                    .collect(),
-            )]),
-            easy_days_percentages_by_preset: HashMap::from([(dcid, [EasyDay::Normal; 7])]),
+        let load_balancer = test_load_balancer(
+            dcid,
+            vec![LoadBalancerDay::default(); cache_days],
             review_fuzz_config,
-            next_day_at: TimestampSecs(0),
-        };
+        );
 
         let selected = load_balancer.find_interval(90.0, 1, 36_500, dcid, Some(1), None);
 
@@ -555,18 +519,11 @@ mod test {
         let config = DeckConfig::default();
         let review_fuzz_config = ReviewFuzzConfig::default();
         let cache_days = load_balance_days_for_config(&config, review_fuzz_config);
-
-        let load_balancer = LoadBalancer {
-            days_by_preset: HashMap::from([(
-                dcid,
-                std::iter::repeat_with(LoadBalancerDay::default)
-                    .take(cache_days)
-                    .collect(),
-            )]),
-            easy_days_percentages_by_preset: HashMap::from([(dcid, [EasyDay::Normal; 7])]),
+        let load_balancer = test_load_balancer(
+            dcid,
+            vec![LoadBalancerDay::default(); cache_days],
             review_fuzz_config,
-            next_day_at: TimestampSecs(0),
-        };
+        );
 
         assert_eq!(
             load_balancer.find_interval(90.1, 1, 36_500, dcid, Some(1), None),
@@ -588,9 +545,7 @@ mod test {
         let dcid = DeckConfigId(1);
         let nid = NoteId(1);
         let sibling_day = 7_u32;
-        let mut days: Vec<LoadBalancerDay> = std::iter::repeat_with(LoadBalancerDay::default)
-            .take(20)
-            .collect();
+        let mut days: Vec<LoadBalancerDay> = vec![LoadBalancerDay::default(); 20];
         // the sibling sits on day 7; its neighbours carry a moderate load so
         // that, without dispersal, day 7 is the most attractive day
         days[sibling_day as usize].add(CardId(999), nid);
@@ -600,12 +555,7 @@ mod test {
                 days[day].add(CardId(other.0), other);
             }
         }
-        let load_balancer = LoadBalancer {
-            days_by_preset: HashMap::from([(dcid, days)]),
-            easy_days_percentages_by_preset: HashMap::from([(dcid, [EasyDay::Normal; 7])]),
-            review_fuzz_config: ReviewFuzzConfig::default(),
-            next_day_at: TimestampSecs(0),
-        };
+        let load_balancer = test_load_balancer(dcid, days, ReviewFuzzConfig::default());
         // zero-second steps take no part, so only Good is scheduled
         let skip = ButtonInput::Step { secs: 0 };
         let good_only = [
@@ -667,17 +617,11 @@ mod test {
     #[test]
     fn state_context_reports_load_balanced_fuzz_delta() {
         let dcid = DeckConfigId(1);
-        let load_balancer = LoadBalancer {
-            days_by_preset: HashMap::from([(
-                dcid,
-                std::iter::repeat_with(LoadBalancerDay::default)
-                    .take(10)
-                    .collect(),
-            )]),
-            easy_days_percentages_by_preset: HashMap::from([(dcid, [EasyDay::Normal; 7])]),
-            review_fuzz_config: ReviewFuzzConfig::default(),
-            next_day_at: TimestampSecs(0),
-        };
+        let load_balancer = test_load_balancer(
+            dcid,
+            vec![LoadBalancerDay::default(); 10],
+            ReviewFuzzConfig::default(),
+        );
         let interval: f32 = 7.0;
         let minimum = 1;
         let maximum = 36_500;

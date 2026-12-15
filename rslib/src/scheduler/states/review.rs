@@ -84,19 +84,17 @@ impl ReviewState {
                     previous_interval: self.scheduled_days,
                 },
             );
-            let passing = |interval: Option<ButtonInterval>,
-                           answer: fn(Self, u32, i32, &StateContext) -> ReviewState|
-             -> CardState {
+            let passing = |interval: Option<ButtonInterval>, grade: FsrsGrade| -> CardState {
                 match interval {
                     Some(ButtonInterval::Days {
                         days,
                         fuzz_delta_days,
-                    }) => answer(self, days, fuzz_delta_days, ctx).into(),
+                    }) => self.passed(days, fuzz_delta_days, grade, ctx).into(),
                     // a sub-day passing answer: the intraday queue, with a
                     // one-day review interval kept on the card (spec
                     // sched.sub-day-intervals)
                     Some(ButtonInterval::Secs(scheduled_secs)) => {
-                        let review = answer(self, 1, 0, ctx);
+                        let review = self.passed(1, 0, grade, ctx);
                         RelearnState {
                             learning: LearnState {
                                 remaining_steps: 0,
@@ -114,9 +112,9 @@ impl ReviewState {
             return SchedulingStates {
                 current: self.into(),
                 again: self.answer_again(ctx, intervals[0]),
-                hard: passing(intervals[1], Self::answer_hard),
-                good: passing(intervals[2], Self::answer_good),
-                easy: passing(intervals[3], Self::answer_easy),
+                hard: passing(intervals[1], FsrsGrade::Hard),
+                good: passing(intervals[2], FsrsGrade::Good),
+                easy: passing(intervals[3], FsrsGrade::Easy),
             };
         }
 
@@ -125,13 +123,13 @@ impl ReviewState {
             current: self.into(),
             again: self.answer_again(ctx, None),
             hard: self
-                .answer_hard(hard_interval.0, hard_interval.1, ctx)
+                .passed(hard_interval.0, hard_interval.1, FsrsGrade::Hard, ctx)
                 .into(),
             good: self
-                .answer_good(good_interval.0, good_interval.1, ctx)
+                .passed(good_interval.0, good_interval.1, FsrsGrade::Good, ctx)
                 .into(),
             easy: self
-                .answer_easy(easy_interval.0, easy_interval.1, ctx)
+                .passed(easy_interval.0, easy_interval.1, FsrsGrade::Easy, ctx)
                 .into(),
         }
     }
@@ -140,17 +138,16 @@ impl ReviewState {
         self,
         ctx: &StateContext,
     ) -> (f32, i32, Option<FsrsMemoryState>) {
+        let (minimum, maximum) = ctx.min_and_max_review_intervals(ctx.minimum_lapse_interval);
         if let Some(states) = &ctx.fsrs_next_states {
             // In FSRS, fuzz is applied when the card leaves the relearning
             // stage
-            let (minimum, maximum) = ctx.min_and_max_review_intervals(ctx.minimum_lapse_interval);
             (
                 states.again.interval.clamp(minimum as f32, maximum as f32),
                 0,
                 ctx.fsrs_next_memory_state(FsrsGrade::Again),
             )
         } else {
-            let (minimum, maximum) = ctx.min_and_max_review_intervals(ctx.minimum_lapse_interval);
             let (interval, fuzz_delta_days) = ctx.with_review_fuzz_and_delta(
                 (self.scheduled_days as f32).max(1.0) * ctx.lapse_multiplier,
                 minimum,
@@ -176,24 +173,16 @@ impl ReviewState {
             memory_state,
         };
 
-        let again_delay = if ctx.fsrs_uses_learning_queues() {
-            ctx.relearn_steps.again_delay_secs_learn()
-        } else {
-            None
-        };
-        if let Some(again_delay) = again_delay {
-            RelearnState {
-                learning: LearnState {
-                    remaining_steps: ctx.relearn_steps.remaining_for_failed(),
-                    scheduled_secs: again_delay,
-                    elapsed_secs: 0,
-                    memory_state,
-                },
-                review: again_review,
-            }
-            .into()
-        } else if let Some(ButtonInterval::Secs(scheduled_secs)) = interval {
-            // a sub-day Again (spec sched.sub-day-intervals)
+        let again_delay = ctx
+            .relearn_steps
+            .again_delay_secs_learn()
+            .filter(|_| ctx.fsrs_uses_learning_queues());
+        // a sub-day Again (spec sched.sub-day-intervals)
+        let scheduled_secs = again_delay.or(match interval {
+            Some(ButtonInterval::Secs(secs)) => Some(secs),
+            _ => None,
+        });
+        if let Some(scheduled_secs) = scheduled_secs {
             RelearnState {
                 learning: LearnState {
                     remaining_steps: ctx.relearn_steps.remaining_for_failed(),
@@ -209,49 +198,26 @@ impl ReviewState {
         }
     }
 
-    fn answer_hard(
+    /// Apply a passing answer to the review state: hard lowers the ease
+    /// factor, easy raises it, and good keeps it.
+    fn passed(
         self,
         scheduled_days: u32,
         fuzz_delta_days: i32,
+        grade: FsrsGrade,
         ctx: &StateContext,
     ) -> ReviewState {
+        let ease_factor = match grade {
+            FsrsGrade::Hard => (self.ease_factor + EASE_FACTOR_HARD_DELTA).max(MINIMUM_EASE_FACTOR),
+            FsrsGrade::Easy => self.ease_factor + EASE_FACTOR_EASY_DELTA,
+            FsrsGrade::Good | FsrsGrade::Again => self.ease_factor,
+        };
         ReviewState {
             scheduled_days,
             fuzz_delta_days,
             elapsed_days: 0,
-            ease_factor: (self.ease_factor + EASE_FACTOR_HARD_DELTA).max(MINIMUM_EASE_FACTOR),
-            memory_state: ctx.fsrs_next_memory_state(FsrsGrade::Hard),
-            ..self
-        }
-    }
-
-    fn answer_good(
-        self,
-        scheduled_days: u32,
-        fuzz_delta_days: i32,
-        ctx: &StateContext,
-    ) -> ReviewState {
-        ReviewState {
-            scheduled_days,
-            fuzz_delta_days,
-            elapsed_days: 0,
-            memory_state: ctx.fsrs_next_memory_state(FsrsGrade::Good),
-            ..self
-        }
-    }
-
-    fn answer_easy(
-        self,
-        scheduled_days: u32,
-        fuzz_delta_days: i32,
-        ctx: &StateContext,
-    ) -> ReviewState {
-        ReviewState {
-            scheduled_days,
-            fuzz_delta_days,
-            elapsed_days: 0,
-            ease_factor: self.ease_factor + EASE_FACTOR_EASY_DELTA,
-            memory_state: ctx.fsrs_next_memory_state(FsrsGrade::Easy),
+            ease_factor,
+            memory_state: ctx.fsrs_next_memory_state(grade),
             ..self
         }
     }
@@ -327,17 +293,12 @@ impl ReviewState {
             )
         };
 
-        let good_interval =
-            constrain_passing_interval(ctx, (elapsed * self.ease_factor).max(scheduled), 0, false);
+        let base_interval = (elapsed * self.ease_factor).max(scheduled);
+        let good_interval = constrain_passing_interval(ctx, base_interval, 0, false);
 
         let easy_interval = {
             let reduced_bonus = ctx.easy_multiplier - (ctx.easy_multiplier - 1.0) / 2.0;
-            constrain_passing_interval(
-                ctx,
-                (elapsed * self.ease_factor).max(scheduled) * reduced_bonus,
-                0,
-                false,
-            )
+            constrain_passing_interval(ctx, base_interval * reduced_bonus, 0, false)
         };
 
         (hard_interval, good_interval, easy_interval)
@@ -347,13 +308,12 @@ impl ReviewState {
 /// True when lapses is at threshold, or every half threshold after that.
 /// Non-even thresholds round up the half threshold.
 fn leech_threshold_met(lapses: u32, threshold: u32) -> bool {
-    if threshold > 0 {
-        let half_threshold = (threshold as f32 / 2.0).ceil().max(1.0) as u32;
-        // at threshold, and every half threshold after that, rounding up
-        lapses >= threshold && (lapses - threshold) % half_threshold == 0
-    } else {
-        false
+    if threshold == 0 {
+        return false;
     }
+    let half_threshold = (threshold as f32 / 2.0).ceil().max(1.0) as u32;
+    // at threshold, and every half threshold after that, rounding up
+    lapses >= threshold && (lapses - threshold) % half_threshold == 0
 }
 
 fn leech_young_enough(scheduled_days: u32, ctx: &StateContext) -> bool {
@@ -454,12 +414,7 @@ mod test {
         let mut ctx = StateContext::defaults_for_testing();
         ctx.leech_threshold = 2;
         ctx.leech_only_if_young = true;
-        ctx.fsrs_next_states = Some(NextStates {
-            again: fsrs_item_state(10.0),
-            hard: fsrs_item_state(11.0),
-            good: fsrs_item_state(12.0),
-            easy: fsrs_item_state(13.0),
-        });
+        ctx.fsrs_next_states = Some(fsrs_states(10.0, 11.0, 12.0, 13.0));
         let state = ReviewState {
             scheduled_days: 100,
             elapsed_days: 100,
@@ -485,17 +440,21 @@ mod test {
         }
     }
 
+    fn fsrs_states(again: f32, hard: f32, good: f32, easy: f32) -> NextStates {
+        NextStates {
+            again: fsrs_item_state(again),
+            hard: fsrs_item_state(hard),
+            good: fsrs_item_state(good),
+            easy: fsrs_item_state(easy),
+        }
+    }
+
     #[test]
     fn fsrs_again_respects_maximum_interval() {
         let mut ctx = StateContext::defaults_for_testing();
         ctx.maximum_review_interval = 5;
         ctx.minimum_lapse_interval = 1;
-        ctx.fsrs_next_states = Some(NextStates {
-            again: fsrs_item_state(10.0),
-            hard: fsrs_item_state(11.0),
-            good: fsrs_item_state(12.0),
-            easy: fsrs_item_state(13.0),
-        });
+        ctx.fsrs_next_states = Some(fsrs_states(10.0, 11.0, 12.0, 13.0));
 
         let state = ReviewState {
             scheduled_days: 30,
@@ -530,12 +489,9 @@ mod test {
         // multiplier
         let state = ReviewState {
             scheduled_days: 1,
-            fuzz_delta_days: 0,
             elapsed_days: 1,
             ease_factor: 1.3,
-            lapses: 0,
-            leeched: false,
-            memory_state: None,
+            ..Default::default()
         };
         ctx.fuzz_factor = Some(0.0);
         assert_eq!(
@@ -572,12 +528,9 @@ mod test {
         ctx.hard_multiplier = 0.1;
         let state = ReviewState {
             scheduled_days: 2,
-            fuzz_delta_days: 0,
             elapsed_days: 2,
             ease_factor: 1.3,
-            lapses: 0,
-            leeched: false,
-            memory_state: None,
+            ..Default::default()
         };
         ctx.fuzz_factor = Some(0.0);
         assert_eq!(
@@ -610,12 +563,7 @@ mod test {
         for (good, easy, expected_good, expected_easy) in
             [(2.7269483, 4.591988, 4, 5), (1.1, 2.7269483, 2, 4)]
         {
-            ctx.fsrs_next_states = Some(NextStates {
-                again: fsrs_item_state(1.0),
-                hard: fsrs_item_state(1.0),
-                good: fsrs_item_state(good),
-                easy: fsrs_item_state(easy),
-            });
+            ctx.fsrs_next_states = Some(fsrs_states(1.0, 1.0, good, easy));
             let (_, good, easy) = fsrs_passing_days(state, &ctx);
             assert_eq!(good, expected_good);
             assert_eq!(easy, expected_easy);
@@ -628,12 +576,7 @@ mod test {
 
         let mut ctx = StateContext::defaults_for_testing();
         ctx.fuzz_factor = Some(0.0);
-        ctx.fsrs_next_states = Some(NextStates {
-            again: fsrs_item_state(1.0),
-            hard: fsrs_item_state(1.0),
-            good: fsrs_item_state(3.0),
-            easy: fsrs_item_state(3.0),
-        });
+        ctx.fsrs_next_states = Some(fsrs_states(1.0, 1.0, 3.0, 3.0));
         let state = ReviewState {
             scheduled_days: 6,
             elapsed_days: 6,
