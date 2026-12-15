@@ -136,6 +136,13 @@ where
     op(client).await
 }
 
+/// Sync `col` and assert the server had nothing new to send back.
+async fn sync_no_changes(ctx: &SyncTestContext, col: &mut Collection) -> SyncOutput {
+    let out = ctx.normal_sync(col).await;
+    assert_eq!(out.required, SyncActionRequired::NoChanges);
+    out
+}
+
 fn unwrap_sync_err_kind(err: AnkiError) -> SyncErrorKind {
     let AnkiError::SyncError {
         source: SyncError { kind, .. },
@@ -369,8 +376,7 @@ async fn new_empty_collection_should_not_require_full_sync() -> Result<()> {
 
         // syncing is a no-op that doesn't stamp last_sync, and the status
         // must remain NoChanges afterwards
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
         assert_eq!(
             col1.sync_status_offline()?,
             sync_status_response::Required::NoChanges
@@ -435,8 +441,8 @@ async fn check_database_legacy_retrievability_cache_cleanup_reaches_server() -> 
 // FSRS reconciliation after a normal sync (spec/sync.md)
 /////////////////////
 
-/// Full-sync `col1` up and `col2` down so both start from the same state.
-async fn sync_fsrs_collections(ctx: &SyncTestContext, mut col1: Collection) -> Result<()> {
+/// Full-sync `col1` up and download it into `col2`, so both start equal.
+async fn full_sync(ctx: &SyncTestContext, mut col1: Collection) {
     let out = ctx.normal_sync(&mut col1).await;
     assert!(matches!(
         out.required,
@@ -454,17 +460,34 @@ async fn sync_fsrs_collections(ctx: &SyncTestContext, mut col1: Collection) -> R
         }
     );
     ctx.full_download(col2).await;
+}
 
-    Ok(())
+/// A fresh `col1` with FSRS on and rescheduling on change off.
+fn fsrs_col1(ctx: &SyncTestContext) -> Result<Collection> {
+    let mut col = ctx.col1();
+    col.set_config_bool(BoolKey::Fsrs, true, false)?;
+    Ok(col)
+}
+
+/// A fresh `col1` with FSRS on and rescheduling on change on.
+fn fsrs_col1_rescheduling(ctx: &SyncTestContext) -> Result<Collection> {
+    let mut col = fsrs_col1(ctx)?;
+    col.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+    Ok(col)
+}
+
+fn add_basic_note(col: &mut Collection, field: &str, deck: DeckId) -> Result<Note> {
+    let nt = col.get_notetype_by_name("Basic")?.unwrap();
+    let mut note = nt.new_note();
+    note.set_field(0, field)?;
+    col.add_note(&mut note, deck)?;
+    Ok(note)
 }
 
 /// A new note in `deck` whose card was answered Easy once, so it is a review
 /// card with FSRS memory state. Returns the card id.
 fn add_reviewed_card(col: &mut Collection, field: &str, deck: DeckId) -> Result<CardId> {
-    let nt = col.get_notetype_by_name("Basic")?.unwrap();
-    let mut note = nt.new_note();
-    note.set_field(0, field)?;
-    col.add_note(&mut note, deck)?;
+    add_basic_note(col, field, deck)?;
     col.set_current_deck(deck)?;
     Ok(col.answer_easy().card_id)
 }
@@ -513,6 +536,16 @@ fn assert_memory_state_close(a: Option<FsrsMemoryState>, b: Option<FsrsMemorySta
     }
 }
 
+fn assert_same_schedule(a: &Card, b: &Card) {
+    assert_eq!(a.last_review_time, b.last_review_time);
+    assert_eq!(a.interval, b.interval);
+    assert_eq!(a.due, b.due);
+}
+
+fn assert_decay_matches_config(card: &Card, config: &DeckConfig) {
+    assert!((card.decay.unwrap() - get_decay_from_params(config.fsrs_params())).abs() < 0.001);
+}
+
 /// Recompute the FSRS data of `cards` from `config` without rescheduling, the
 /// way a deck-options save with "Reschedule cards on change" off does.
 fn recompute_memory_state(
@@ -554,6 +587,24 @@ fn recompute_memory_state(
     Ok(())
 }
 
+fn mark_fsrs_state_stale(
+    col: &mut Collection,
+    card_id: CardId,
+    stability_increase: f32,
+    desired_retention: f32,
+    decay: f32,
+) -> Result<Card> {
+    col.get_and_update_card(card_id, |card| {
+        card.memory_state = Some(FsrsMemoryState {
+            stability: card.memory_state.unwrap().stability + stability_increase,
+            ..card.memory_state.unwrap()
+        });
+        card.desired_retention = Some(desired_retention);
+        card.decay = Some(decay);
+        Ok(())
+    })
+}
+
 fn revlog_kinds(col: &Collection, card_id: CardId) -> Result<Vec<RevlogReviewKind>> {
     Ok(col
         .storage
@@ -577,14 +628,11 @@ async fn fsrs_stale_card_state_is_reconciled_during_sync() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        col1.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let mut col1 = fsrs_col1_rescheduling(&ctx)?;
         let card_id = add_reviewed_card(&mut col1, "fsrs", DeckId(1))?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // col1 reviews the card; col2 then recomputes stale FSRS data with a
         // newer mtime, so col2's row wins the merge.
@@ -603,25 +651,18 @@ async fn fsrs_stale_card_state_is_reconciled_during_sync() -> Result<()> {
                 || stale_card.due != reviewed_card.due
         );
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
         // the repaired row must be newer than col1's review (mtime has
         // one-second resolution) to win on the server and reach col1
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
         // col2 now holds the schedule the reviewing device produced, and the
         // memory state rebuilt from the merged review log.
         let reconciled_card = col2.storage.get_card(card_id)?.unwrap();
         let reviewed_card = col1.storage.get_card(card_id)?.unwrap();
         assert_memory_state_close(reconciled_card.memory_state, reviewed_card.memory_state);
-        assert_eq!(
-            reconciled_card.last_review_time,
-            reviewed_card.last_review_time
-        );
-        assert_eq!(reconciled_card.interval, reviewed_card.interval);
-        assert_eq!(reconciled_card.due, reviewed_card.due);
+        assert_same_schedule(&reconciled_card, &reviewed_card);
 
         // The reschedule wrote no review log row: col2 has exactly the two
         // real reviews that col1 has.
@@ -629,16 +670,10 @@ async fn fsrs_stale_card_state_is_reconciled_during_sync() -> Result<()> {
         assert_eq!(revlog_kinds(&col2, card_id)?.len(), 2);
         assert_no_reschedule_rows(&col2, card_id)?;
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
         let synced_card = col1.storage.get_card(card_id)?.unwrap();
         assert_eq!(synced_card.memory_state, reconciled_card.memory_state);
-        assert_eq!(
-            synced_card.last_review_time,
-            reconciled_card.last_review_time
-        );
-        assert_eq!(synced_card.interval, reconciled_card.interval);
-        assert_eq!(synced_card.due, reconciled_card.due);
+        assert_same_schedule(&synced_card, &reconciled_card);
         assert_eq!(revlog_kinds(&col1, card_id)?.len(), 2);
 
         Ok(())
@@ -683,6 +718,17 @@ fn turn_fsrs_off_on_this_device_only(col: &Collection) -> Result<()> {
     Ok(())
 }
 
+fn create_filtered_deck(col: &mut Collection, name: &str, card_id: CardId) -> Result<Deck> {
+    let mut deck = Deck::new_filtered();
+    deck.name = NativeDeckName::from_native_str(name);
+    let filtered = deck.filtered_mut()?;
+    filtered.reschedule = false;
+    filtered.search_terms[0].search = format!("cid:{}", card_id.0);
+    col.add_or_update_deck(&mut deck)?;
+    assert_eq!(col.rebuild_filtered_deck(deck.id)?.output, 1);
+    Ok(deck)
+}
+
 // Pins spec/sync.md#sync.fsrs7-state-of-foreign-cards: a card another client
 // wrote reaches this device without FSRS-7's internal stability; the same
 // sync gives it its FSRS-7 memory state from the review log again and
@@ -692,24 +738,20 @@ async fn fsrs7_state_of_a_foreign_card_is_rebuilt_during_sync() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let mut col1 = fsrs_col1(&ctx)?;
         let card_id = add_reviewed_card(&mut col1, "foreign", DeckId(1))?;
         let fsrs7_state = col1.storage.get_card(card_id)?.unwrap().memory_state;
         assert!(card_data(&col1, card_id)?.contains("\"s_int\""));
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
         turn_fsrs_off_on_this_device_only(&col2)?;
         std::thread::sleep(std::time::Duration::from_millis(1100));
         write_foreign_fsrs_state(&mut col2, card_id, 3.0, 7.5)?;
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
         assert!(!card_data(&col2, card_id)?.contains("\"s_int\""));
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
         let repaired = col1.storage.get_card(card_id)?.unwrap();
         assert!(card_data(&col1, card_id)?.contains("\"s_int\""));
         assert_memory_state_close(repaired.memory_state, fsrs7_state);
@@ -717,8 +759,7 @@ async fn fsrs7_state_of_a_foreign_card_is_rebuilt_during_sync() -> Result<()> {
         assert_eq!(revlog_kinds(&col1, card_id)?.len(), 1);
 
         // the same sync uploaded it
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
         assert!(card_data(&col2, card_id)?.contains("\"s_int\""));
         assert_eq!(
             col2.storage.get_card(card_id)?.unwrap().memory_state,
@@ -738,8 +779,7 @@ async fn fsrs7_state_of_a_foreign_card_is_rebuilt_on_open() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let mut col1 = fsrs_col1(&ctx)?;
         let card_id = add_reviewed_card(&mut col1, "foreign-open", DeckId(1))?;
         let fsrs7_state = col1.storage.get_card(card_id)?.unwrap().memory_state;
         write_foreign_fsrs_state(&mut col1, card_id, 3.0, 7.5)?;
@@ -764,8 +804,7 @@ async fn fsrs7_state_of_a_foreign_card_is_rebuilt_on_open() -> Result<()> {
 async fn the_open_scan_for_foreign_cards_waits_for_a_change() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let mut col1 = fsrs_col1(&ctx)?;
         let card_id = add_reviewed_card(&mut col1, "foreign-scan", DeckId(1))?;
         col1.close(None)?;
         // this open scans and saves the change time
@@ -811,21 +850,18 @@ async fn sync_repairs_a_bad_ignore_before_date_from_another_client() -> Result<(
 
         let mut col1 = ctx.col1();
         add_reviewed_card(&mut col1, "date", DeckId(1))?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
         std::thread::sleep(std::time::Duration::from_millis(1100));
         let mut config = col2.get_deck_config(DeckConfigId(1), false)?.unwrap();
         config.inner.ignore_revlogs_before_date = "2024/13/45".into();
         config.set_modified(Usn(-1));
         // past the write paths that repair it, as another client writes it
         col2.transact_no_undo(|col| col.storage.update_deck_conf(&config))?;
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
         let config = col1.get_deck_config(DeckConfigId(1), false)?.unwrap();
         assert_eq!(config.inner.ignore_revlogs_before_date, "1970-01-01");
         assert_eq!(config.usn, Usn(-1));
@@ -849,10 +885,9 @@ async fn sync_reverts_a_preset_another_client_gave_another_algorithm() -> Result
         col1.transact_no_undo(|col| {
             col.change_scheduling_algorithm(SchedulingAlgorithm::RwkvCurve)
         })?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
         std::thread::sleep(std::time::Duration::from_millis(1100));
         let mut config = col2.get_deck_config(DeckConfigId(1), false)?.unwrap();
         SchedulingAlgorithm::Fsrs7.apply_to(&mut config.inner);
@@ -861,8 +896,7 @@ async fn sync_reverts_a_preset_another_client_gave_another_algorithm() -> Result
         // sync really sends the preset (a client that knows only the preset
         // flags, writing it)
         col2.transact_no_undo(|col| col.storage.update_deck_conf(&config))?;
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
         let preset_algorithm = |col: &Collection| {
             SchedulingAlgorithm::of_preset(
@@ -872,8 +906,7 @@ async fn sync_reverts_a_preset_another_client_gave_another_algorithm() -> Result
                     .inner,
             )
         };
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        let out = sync_no_changes(&ctx, &mut col1).await;
         // the preset really arrived, and the mirror wrote it back
         assert!(out.remote_collection_changed);
         assert!(out.remote_non_review_collection_changed);
@@ -884,10 +917,8 @@ async fn sync_reverts_a_preset_another_client_gave_another_algorithm() -> Result
         );
 
         // the next syncs upload it and bring it to the other device
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
         assert_eq!(preset_algorithm(&col2), SchedulingAlgorithm::RwkvCurve);
 
         Ok(())
@@ -902,7 +933,7 @@ async fn two_devices_on_fsrs7(ctx: &SyncTestContext) -> Result<(Collection, Coll
     let mut col1 = ctx.col1();
     add_reviewed_card(&mut col1, "algorithm", DeckId(1))?;
     col1.transact_no_undo(|col| col.change_scheduling_algorithm(SchedulingAlgorithm::Fsrs7))?;
-    sync_fsrs_collections(ctx, col1).await?;
+    full_sync(ctx, col1).await;
     std::thread::sleep(std::time::Duration::from_millis(1100));
     Ok((ctx.col1(), ctx.col2()))
 }
@@ -910,8 +941,7 @@ async fn two_devices_on_fsrs7(ctx: &SyncTestContext) -> Result<(Collection, Coll
 /// The other device turns FSRS off (as Anki or AnkiDroid would) and syncs.
 async fn turn_fsrs_off_and_sync(ctx: &SyncTestContext, col: &mut Collection) -> Result<()> {
     col.set_config_bool(BoolKey::Fsrs, false, false)?;
-    let out = ctx.normal_sync(col).await;
-    assert_eq!(out.required, SyncActionRequired::NoChanges);
+    sync_no_changes(ctx, col).await;
     Ok(())
 }
 
@@ -926,9 +956,7 @@ async fn a_sync_bringing_fsrs_off_newer_than_the_users_choice_moves_to_rwkv_curv
         let (mut col1, mut col2) = two_devices_on_fsrs7(&ctx).await?;
         turn_fsrs_off_and_sync(&ctx, &mut col2).await?;
 
-        let out = ctx.normal_sync(&mut col1).await;
-
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        let out = sync_no_changes(&ctx, &mut col1).await;
         assert!(col1.get_config_bool(BoolKey::Fsrs));
         assert_eq!(
             col1.scheduling_algorithm(),
@@ -971,12 +999,9 @@ async fn a_users_choice_newer_than_another_devices_fsrs_off_stays_after_sync() -
             std::thread::sleep(std::time::Duration::from_millis(1100));
             col1.transact_no_undo(|col| col.change_scheduling_algorithm(choice))?;
             std::thread::sleep(std::time::Duration::from_millis(1100));
-            let out = ctx.normal_sync(&mut col2).await;
-            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            sync_no_changes(&ctx, &mut col2).await;
 
-            let out = ctx.normal_sync(&mut col1).await;
-
-            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            let out = sync_no_changes(&ctx, &mut col1).await;
             assert!(col1.get_config_bool(BoolKey::Fsrs));
             assert_eq!(col1.scheduling_algorithm(), Some(choice));
             assert!(col1
@@ -1029,12 +1054,9 @@ async fn a_stale_config_block_does_not_undo_the_newest_algorithm_choice() -> Res
             // the other device reviews, then syncs with the key it downloaded
             // before the choice
             review_card_again(&mut col2, card.id, DeckId(1))?;
-            let out = ctx.normal_sync(&mut col2).await;
-            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            sync_no_changes(&ctx, &mut col2).await;
 
-            let out = ctx.normal_sync(&mut col1).await;
-
-            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            let out = sync_no_changes(&ctx, &mut col1).await;
             assert_eq!(col1.scheduling_algorithm(), Some(choice));
             assert!(col1
                 .storage
@@ -1045,10 +1067,8 @@ async fn a_stale_config_block_does_not_undo_the_newest_algorithm_choice() -> Res
             assert_eq!(out.algorithm_changed, None);
 
             // the next uploads bring the choice to the other device
-            let out = ctx.normal_sync(&mut col1).await;
-            assert_eq!(out.required, SyncActionRequired::NoChanges);
-            let out = ctx.normal_sync(&mut col2).await;
-            assert_eq!(out.required, SyncActionRequired::NoChanges);
+            sync_no_changes(&ctx, &mut col1).await;
+            sync_no_changes(&ctx, &mut col2).await;
             assert_eq!(col2.scheduling_algorithm(), Some(choice));
         }
         Ok(())
@@ -1061,14 +1081,12 @@ async fn post_sync_reconcile_keeps_stale_schedule_when_reschedule_on_change_is_o
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let mut col1 = fsrs_col1(&ctx)?;
         assert!(!col1.get_config_bool(BoolKey::FsrsReschedule));
         let card_id = add_reviewed_card(&mut col1, "fsrs-no-reschedule", DeckId(1))?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // a lapse on col1 always changes the schedule (a Good answer seconds
         // after the first review can keep it, with FSRS-7's exact elapsed time)
@@ -1083,10 +1101,8 @@ async fn post_sync_reconcile_keeps_stale_schedule_when_reschedule_on_change_is_o
             stale_card.interval != reviewed_card.interval || stale_card.due != reviewed_card.due
         );
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         // Memory state converges on the merged history, but the schedule is
         // not touched because the user never opted into rescheduling.
@@ -1107,14 +1123,11 @@ async fn fsrs_metadata_conflict_is_reconciled_without_rescheduling() -> Result<(
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        col1.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let mut col1 = fsrs_col1_rescheduling(&ctx)?;
         let card_id = add_reviewed_card(&mut col1, "fsrs-metadata", DeckId(1))?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // Recompute FSRS metadata on col1 with a different desired retention,
         // but without rescheduling. This gives us a conflict where only
@@ -1132,25 +1145,15 @@ async fn fsrs_metadata_conflict_is_reconciled_without_rescheduling() -> Result<(
 
         // Simulate the other device holding stale FSRS data while the
         // scheduling fields still match the current review history.
-        let stale_card = col2.get_and_update_card(card_id, |card| {
-            card.memory_state = Some(FsrsMemoryState {
-                stability: card.memory_state.unwrap().stability + 1.0,
-                ..card.memory_state.unwrap()
-            });
-            card.desired_retention = Some(0.97);
-            card.decay = Some(0.12);
-            Ok(())
-        })?;
+        let stale_card = mark_fsrs_state_stale(&mut col2, card_id, 1.0, 0.97, 0.12)?;
         let updated_card = col1.storage.get_card(card_id)?.unwrap();
         assert_eq!(stale_card.interval, updated_card.interval);
         assert_eq!(stale_card.due, updated_card.due);
         assert_ne!(stale_card.memory_state, updated_card.memory_state);
         assert_ne!(stale_card.desired_retention, updated_card.desired_retention);
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card = col2.storage.get_card(card_id)?.unwrap();
         let synced_card = col1.storage.get_card(card_id)?.unwrap();
@@ -1180,18 +1183,13 @@ async fn fsrs_itemless_card_state_is_cleared_during_sync() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        let nt = col1.get_notetype_by_name("Basic")?.unwrap();
-        let mut note = nt.new_note();
-        note.set_field(0, "fsrs-itemless")?;
-        col1.add_note(&mut note, DeckId(1))?;
+        let mut col1 = fsrs_col1(&ctx)?;
+        let note = add_basic_note(&mut col1, "fsrs-itemless", DeckId(1))?;
         let card_id = col1.search_cards(note.id, SortMode::NoOrder)?[0];
 
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // A manual-only revlog makes the card show up in the merged history
         // while still producing no FSRS item, which exercises the itemless
@@ -1232,10 +1230,8 @@ async fn fsrs_itemless_card_state_is_cleared_during_sync() -> Result<()> {
         assert!(stale_card.memory_state.is_some());
         assert!(stale_card.last_review_time.is_some());
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card = col2.storage.get_card(card_id)?.unwrap();
         let config = col2.get_deck_config(DeckConfigId(1), false)?.unwrap();
@@ -1245,10 +1241,7 @@ async fn fsrs_itemless_card_state_is_cleared_during_sync() -> Result<()> {
             reconciled_card.desired_retention,
             Some(config.inner.desired_retention)
         );
-        assert!(
-            (reconciled_card.decay.unwrap() - get_decay_from_params(config.fsrs_params())).abs()
-                < 0.001
-        );
+        assert_decay_matches_config(&reconciled_card, &config);
         // Itemless reconciliation clears FSRS-derived fields, but it does not
         // reschedule the card.
         assert_eq!(reconciled_card.due, stale_card.due);
@@ -1264,12 +1257,8 @@ async fn post_sync_reconcile_keeps_agreed_memory_state_of_itemless_card() -> Res
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        let nt = col1.get_notetype_by_name("Basic")?.unwrap();
-        let mut note = nt.new_note();
-        note.set_field(0, "fsrs-agreed-itemless")?;
-        col1.add_note(&mut note, DeckId(1))?;
+        let mut col1 = fsrs_col1(&ctx)?;
+        let note = add_basic_note(&mut col1, "fsrs-agreed-itemless", DeckId(1))?;
         let card_id = col1.search_cards(note.id, SortMode::NoOrder)?[0];
         // A review card with memory state but no review log rows, as an
         // import can produce. Both devices agree on it after the full sync.
@@ -1291,10 +1280,9 @@ async fn post_sync_reconcile_keeps_agreed_memory_state_of_itemless_card() -> Res
             card.last_review_time = Some(TimestampSecs(1_000_000));
             Ok(())
         })?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // Only the last review time differs momentarily between the devices.
         col2.get_and_update_card(card_id, |card| {
@@ -1307,10 +1295,8 @@ async fn post_sync_reconcile_keeps_agreed_memory_state_of_itemless_card() -> Res
             Ok(())
         })?;
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         // The conflict was flagged (the row was rebuilt with the preset's
         // desired retention), but the agreed memory state survived.
@@ -1324,8 +1310,7 @@ async fn post_sync_reconcile_keeps_agreed_memory_state_of_itemless_card() -> Res
         assert_eq!(reconciled_card.interval, 10);
         assert_eq!(reconciled_card.due, today + 10);
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
         let synced_card = col1.storage.get_card(card_id)?.unwrap();
         assert_eq!(synced_card.memory_state, Some(agreed_state));
 
@@ -1339,8 +1324,7 @@ async fn fsrs_conflicts_are_reconciled_per_preset() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let mut col1 = fsrs_col1(&ctx)?;
 
         let mut config1 = col1.get_deck_config(DeckConfigId(1), false)?.unwrap();
         config1.inner.desired_retention = 0.81;
@@ -1368,10 +1352,9 @@ async fn fsrs_conflicts_are_reconciled_per_preset() -> Result<()> {
         let card1 = add_reviewed_card(&mut col1, "fsrs-preset-1", DeckId(1))?;
         let card2 = add_reviewed_card(&mut col1, "fsrs-preset-2", deck2.id)?;
 
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // Recompute both cards on the source side using different presets so
         // reconciliation has to group by config instead of treating all cards
@@ -1380,32 +1363,14 @@ async fn fsrs_conflicts_are_reconciled_per_preset() -> Result<()> {
         let config2 = col1.get_deck_config(config2.id, false)?.unwrap();
         recompute_memory_state(&mut col1, &config1, HashMap::new(), &[card1])?;
         recompute_memory_state(&mut col1, &config2, HashMap::new(), &[card2])?;
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
 
         // Make the destination side newer so the stale cards stay local and
         // must be repaired by the post-sync reconciliation pass.
-        col2.get_and_update_card(card1, |card| {
-            card.memory_state = Some(FsrsMemoryState {
-                stability: card.memory_state.unwrap().stability + 1.0,
-                ..card.memory_state.unwrap()
-            });
-            card.desired_retention = Some(0.99);
-            card.decay = Some(0.11);
-            Ok(())
-        })?;
-        col2.get_and_update_card(card2, |card| {
-            card.memory_state = Some(FsrsMemoryState {
-                stability: card.memory_state.unwrap().stability + 2.0,
-                ..card.memory_state.unwrap()
-            });
-            card.desired_retention = Some(0.77);
-            card.decay = Some(0.31);
-            Ok(())
-        })?;
+        mark_fsrs_state_stale(&mut col2, card1, 1.0, 0.99, 0.11)?;
+        mark_fsrs_state_stale(&mut col2, card2, 2.0, 0.77, 0.31)?;
 
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
         let synced_card1 = col1.storage.get_card(card1)?.unwrap();
         let synced_card2 = col1.storage.get_card(card2)?.unwrap();
@@ -1421,14 +1386,8 @@ async fn fsrs_conflicts_are_reconciled_per_preset() -> Result<()> {
             reconciled_card2.desired_retention,
             Some(config2.inner.desired_retention)
         );
-        assert!(
-            (reconciled_card1.decay.unwrap() - get_decay_from_params(config1.fsrs_params())).abs()
-                < 0.001
-        );
-        assert!(
-            (reconciled_card2.decay.unwrap() - get_decay_from_params(config2.fsrs_params())).abs()
-                < 0.001
-        );
+        assert_decay_matches_config(&reconciled_card1, &config1);
+        assert_decay_matches_config(&reconciled_card2, &config2);
         assert_ne!(
             reconciled_card1.desired_retention,
             reconciled_card2.desired_retention
@@ -1445,18 +1404,16 @@ async fn fsrs_reconciliation_uses_original_deck_for_filtered_cards() -> Result<(
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let mut col1 = fsrs_col1(&ctx)?;
 
         let mut home_deck = col1.get_or_create_normal_deck("fsrs home deck")?;
         home_deck.normal_mut().unwrap().desired_retention = Some(0.84);
         col1.add_or_update_deck(&mut home_deck)?;
         let card_id = add_reviewed_card(&mut col1, "fsrs-filtered-home", home_deck.id)?;
 
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // Refresh the source card so the server has a pending card change,
         // then create a newer local filtered-deck variant on the other side.
@@ -1467,32 +1424,14 @@ async fn fsrs_reconciliation_uses_original_deck_for_filtered_cards() -> Result<(
             HashMap::from([(home_deck.id, 0.84)]),
             &[card_id],
         )?;
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
 
-        let mut filtered_deck = Deck::new_filtered();
-        filtered_deck.name = NativeDeckName::from_native_str("fsrs filtered");
-        {
-            let filtered = filtered_deck.filtered_mut()?;
-            filtered.reschedule = false;
-            filtered.search_terms[0].search = format!("cid:{}", card_id.0);
-        }
-        col2.add_or_update_deck(&mut filtered_deck)?;
-        assert_eq!(col2.rebuild_filtered_deck(filtered_deck.id)?.output, 1);
-        let stale_card = col2.get_and_update_card(card_id, |card| {
-            card.memory_state = Some(FsrsMemoryState {
-                stability: card.memory_state.unwrap().stability + 1.5,
-                ..card.memory_state.unwrap()
-            });
-            card.desired_retention = Some(0.99);
-            card.decay = Some(0.12);
-            Ok(())
-        })?;
+        let filtered_deck = create_filtered_deck(&mut col2, "fsrs filtered", card_id)?;
+        let stale_card = mark_fsrs_state_stale(&mut col2, card_id, 1.5, 0.99, 0.12)?;
         assert_eq!(stale_card.deck_id, filtered_deck.id);
         assert_eq!(stale_card.original_deck_id, home_deck.id);
 
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card = col2.storage.get_card(card_id)?.unwrap();
         let synced_card = col1.storage.get_card(card_id)?.unwrap();
@@ -1515,8 +1454,7 @@ async fn fsrs_reconciliation_respects_deck_overrides_within_one_preset() -> Resu
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let mut col1 = fsrs_col1(&ctx)?;
 
         let mut shared_config = col1.get_deck_config(DeckConfigId(1), false)?.unwrap();
         shared_config.inner.desired_retention = 0.89;
@@ -1535,10 +1473,9 @@ async fn fsrs_reconciliation_respects_deck_overrides_within_one_preset() -> Resu
         let card1 = add_reviewed_card(&mut col1, "fsrs-override-1", deck1.id)?;
         let card2 = add_reviewed_card(&mut col1, "fsrs-override-2", deck2.id)?;
 
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         let config = col1.get_deck_config(DeckConfigId(1), false)?.unwrap();
         // Both cards share the same preset, so reconciliation will process
@@ -1550,30 +1487,12 @@ async fn fsrs_reconciliation_respects_deck_overrides_within_one_preset() -> Resu
             HashMap::from([(deck1.id, 0.82), (deck2.id, 0.95)]),
             &[card1, card2],
         )?;
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
 
-        col2.get_and_update_card(card1, |card| {
-            card.memory_state = Some(FsrsMemoryState {
-                stability: card.memory_state.unwrap().stability + 1.0,
-                ..card.memory_state.unwrap()
-            });
-            card.desired_retention = Some(0.99);
-            card.decay = Some(0.11);
-            Ok(())
-        })?;
-        col2.get_and_update_card(card2, |card| {
-            card.memory_state = Some(FsrsMemoryState {
-                stability: card.memory_state.unwrap().stability + 1.5,
-                ..card.memory_state.unwrap()
-            });
-            card.desired_retention = Some(0.77);
-            card.decay = Some(0.31);
-            Ok(())
-        })?;
+        mark_fsrs_state_stale(&mut col2, card1, 1.0, 0.99, 0.11)?;
+        mark_fsrs_state_stale(&mut col2, card2, 1.5, 0.77, 0.31)?;
 
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card1 = col2.storage.get_card(card1)?.unwrap();
         let reconciled_card2 = col2.storage.get_card(card2)?.unwrap();
@@ -1583,14 +1502,8 @@ async fn fsrs_reconciliation_respects_deck_overrides_within_one_preset() -> Resu
         assert_eq!(reconciled_card2.memory_state, synced_card2.memory_state);
         assert_eq!(reconciled_card1.desired_retention, Some(0.82));
         assert_eq!(reconciled_card2.desired_retention, Some(0.95));
-        assert!(
-            (reconciled_card1.decay.unwrap() - get_decay_from_params(config.fsrs_params())).abs()
-                < 0.001
-        );
-        assert!(
-            (reconciled_card2.decay.unwrap() - get_decay_from_params(config.fsrs_params())).abs()
-                < 0.001
-        );
+        assert_decay_matches_config(&reconciled_card1, &config);
+        assert_decay_matches_config(&reconciled_card2, &config);
 
         Ok(())
     })
@@ -1602,9 +1515,7 @@ async fn fsrs_mixed_schedule_and_metadata_conflicts_reconcile_selectively() -> R
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        col1.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let mut col1 = fsrs_col1_rescheduling(&ctx)?;
 
         let mut metadata_deck = col1.get_or_create_normal_deck("fsrs metadata deck")?;
         metadata_deck.normal_mut().unwrap().desired_retention = Some(0.83);
@@ -1613,10 +1524,9 @@ async fn fsrs_mixed_schedule_and_metadata_conflicts_reconcile_selectively() -> R
         let card1 = add_reviewed_card(&mut col1, "fsrs-mixed-schedule", DeckId(1))?;
         let card2 = add_reviewed_card(&mut col1, "fsrs-mixed-metadata", metadata_deck.id)?;
 
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         std::thread::sleep(std::time::Duration::from_millis(1100));
 
@@ -1643,15 +1553,7 @@ async fn fsrs_mixed_schedule_and_metadata_conflicts_reconcile_selectively() -> R
             card.decay = Some(0.11);
             Ok(())
         })?;
-        let stale_card2 = col2.get_and_update_card(card2, |card| {
-            card.memory_state = Some(FsrsMemoryState {
-                stability: card.memory_state.unwrap().stability + 1.5,
-                ..card.memory_state.unwrap()
-            });
-            card.desired_retention = Some(0.97);
-            card.decay = Some(0.12);
-            Ok(())
-        })?;
+        let stale_card2 = mark_fsrs_state_stale(&mut col2, card2, 1.5, 0.97, 0.12)?;
 
         let reviewed_card = col1.storage.get_card(card1)?.unwrap();
         let refreshed_card = col1.storage.get_card(card2)?.unwrap();
@@ -1661,22 +1563,15 @@ async fn fsrs_mixed_schedule_and_metadata_conflicts_reconcile_selectively() -> R
         assert_eq!(stale_card2.interval, refreshed_card.interval);
         assert_eq!(stale_card2.due, refreshed_card.due);
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card1 = col2.storage.get_card(card1)?.unwrap();
         let reconciled_card2 = col2.storage.get_card(card2)?.unwrap();
         let synced_card1 = col1.storage.get_card(card1)?.unwrap();
         let synced_card2 = col1.storage.get_card(card2)?.unwrap();
         assert_memory_state_close(reconciled_card1.memory_state, synced_card1.memory_state);
-        assert_eq!(
-            reconciled_card1.last_review_time,
-            synced_card1.last_review_time
-        );
-        assert_eq!(reconciled_card1.interval, synced_card1.interval);
-        assert_eq!(reconciled_card1.due, synced_card1.due);
+        assert_same_schedule(&reconciled_card1, &synced_card1);
 
         assert_memory_state_close(reconciled_card2.memory_state, synced_card2.memory_state);
         assert_eq!(
@@ -1705,32 +1600,21 @@ async fn fsrs_filtered_card_schedule_conflict_uses_original_deck() -> Result<()>
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        col1.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let mut col1 = fsrs_col1_rescheduling(&ctx)?;
 
         let mut home_deck = col1.get_or_create_normal_deck("fsrs filtered schedule home")?;
         home_deck.normal_mut().unwrap().desired_retention = Some(0.84);
         col1.add_or_update_deck(&mut home_deck)?;
         let card_id = add_reviewed_card(&mut col1, "fsrs-filtered-schedule", home_deck.id)?;
 
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         std::thread::sleep(std::time::Duration::from_millis(1100));
         review_card_again(&mut col1, card_id, home_deck.id)?;
 
-        let mut filtered_deck = Deck::new_filtered();
-        filtered_deck.name = NativeDeckName::from_native_str("fsrs filtered schedule");
-        {
-            let filtered = filtered_deck.filtered_mut()?;
-            filtered.reschedule = false;
-            filtered.search_terms[0].search = format!("cid:{}", card_id.0);
-        }
-        col2.add_or_update_deck(&mut filtered_deck)?;
-        assert_eq!(col2.rebuild_filtered_deck(filtered_deck.id)?.output, 1);
+        let filtered_deck = create_filtered_deck(&mut col2, "fsrs filtered schedule", card_id)?;
         let stale_card = col2.get_and_update_card(card_id, |card| {
             card.memory_state = Some(FsrsMemoryState {
                 stability: card.memory_state.unwrap().stability + 1.5,
@@ -1751,10 +1635,8 @@ async fn fsrs_filtered_card_schedule_conflict_uses_original_deck() -> Result<()>
                 || stale_card.original_due != reviewed_card.due
         );
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card = col2.storage.get_card(card_id)?.unwrap();
         let synced_card = col1.storage.get_card(card_id)?.unwrap();
@@ -1779,15 +1661,12 @@ async fn fsrs_state_is_recomputed_from_reviews_on_both_devices() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        col1.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let mut col1 = fsrs_col1_rescheduling(&ctx)?;
         let card_id = add_reviewed_card(&mut col1, "fsrs-dual-review", DeckId(1))?;
 
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         std::thread::sleep(std::time::Duration::from_millis(1100));
         review_card_again(&mut col1, card_id, DeckId(1))?;
@@ -1810,10 +1689,8 @@ async fn fsrs_state_is_recomputed_from_reviews_on_both_devices() -> Result<()> {
         assert_eq!(col1.storage.get_revlog_entries_for_card(card_id)?.len(), 2);
         assert_eq!(col2.storage.get_revlog_entries_for_card(card_id)?.len(), 2);
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         let merged_card = col2.storage.get_card(card_id)?.unwrap();
         let pre_converged_card = col1.storage.get_card(card_id)?.unwrap();
@@ -1828,17 +1705,14 @@ async fn fsrs_state_is_recomputed_from_reviews_on_both_devices() -> Result<()> {
                 || merged_card.due != pre_converged_card.due
         );
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
 
         let synced_card1 = col1.storage.get_card(card_id)?.unwrap();
         let synced_card2 = col2.storage.get_card(card_id)?.unwrap();
         assert_eq!(col1.storage.get_revlog_entries_for_card(card_id)?.len(), 3);
         assert_eq!(col2.storage.get_revlog_entries_for_card(card_id)?.len(), 3);
         assert_eq!(synced_card1.memory_state, synced_card2.memory_state);
-        assert_eq!(synced_card1.last_review_time, synced_card2.last_review_time);
-        assert_eq!(synced_card1.interval, synced_card2.interval);
-        assert_eq!(synced_card1.due, synced_card2.due);
+        assert_same_schedule(&synced_card1, &synced_card2);
         assert_no_reschedule_rows(&col1, card_id)?;
 
         Ok(())
@@ -1851,15 +1725,12 @@ async fn post_sync_reconcile_leaves_schedule_alone_when_card_only_moved_deck() -
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        col1.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let mut col1 = fsrs_col1_rescheduling(&ctx)?;
         let other_deck = col1.get_or_create_normal_deck("fsrs other deck")?;
         let card_id = add_reviewed_card(&mut col1, "fsrs-deck-move", DeckId(1))?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
         let before = col2.storage.get_card(card_id)?.unwrap();
 
         // col2 changes desired retention locally; col1 then moves the card to
@@ -1875,10 +1746,8 @@ async fn post_sync_reconcile_leaves_schedule_alone_when_card_only_moved_deck() -
         assert_eq!(moved_card.interval, before.interval);
         assert_eq!(moved_card.due, before.due);
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card = col2.storage.get_card(card_id)?.unwrap();
         assert_eq!(reconciled_card.deck_id, other_deck.id);
@@ -1898,14 +1767,11 @@ async fn sync_does_not_unforget_a_card() -> Result<()> {
     with_active_server(|client| async move {
         let ctx = SyncTestContext::new(client);
 
-        let mut col1 = ctx.col1();
-        col1.set_config_bool(BoolKey::Fsrs, true, false)?;
-        col1.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let mut col1 = fsrs_col1_rescheduling(&ctx)?;
         let card_id = add_reviewed_card(&mut col1, "fsrs-forget", DeckId(1))?;
-        sync_fsrs_collections(&ctx, col1).await?;
+        full_sync(&ctx, col1).await;
 
-        let mut col1 = ctx.col1();
-        let mut col2 = ctx.col2();
+        let (mut col1, mut col2) = ctx.both_cols();
 
         // col2 touches the card's FSRS data; col1 then forgets the card with a
         // newer mtime, so the forgotten row wins and the old reviews stay in
@@ -1925,10 +1791,8 @@ async fn sync_does_not_unforget_a_card() -> Result<()> {
             vec![RevlogReviewKind::Learning, RevlogReviewKind::Manual]
         );
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
+        sync_no_changes(&ctx, &mut col2).await;
 
         let reconciled_card = col2.storage.get_card(card_id)?.unwrap();
         assert_eq!(reconciled_card.ctype, CardType::New);
@@ -1941,8 +1805,7 @@ async fn sync_does_not_unforget_a_card() -> Result<()> {
             vec![RevlogReviewKind::Learning, RevlogReviewKind::Manual]
         );
 
-        let out = ctx.normal_sync(&mut col1).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col1).await;
         let synced_card = col1.storage.get_card(card_id)?.unwrap();
         assert_eq!(synced_card.ctype, CardType::New);
         assert_eq!(synced_card.memory_state, None);
@@ -1964,10 +1827,7 @@ async fn a_sync_reports_the_modification_time_it_began_and_ended_with() -> Resul
         let mut col1 = ctx.col1();
 
         // a change the sync uploads, and nothing on the server
-        let nt = col1.get_notetype_by_name("Basic")?.unwrap();
-        let mut note = nt.new_note();
-        note.set_field(0, "uploaded")?;
-        col1.add_note(&mut note, DeckId(1))?;
+        add_basic_note(&mut col1, "uploaded", DeckId(1))?;
         let before = col1.storage.get_collection_timestamps()?.collection_change;
         let out = ctx.normal_sync(&mut col1).await;
         let after = col1.storage.get_collection_timestamps()?.collection_change;
@@ -2024,8 +1884,7 @@ async fn sanity_check_should_roll_back_and_force_full_sync() -> Result<()> {
 
         // the server should have rolled back
         let mut col2 = ctx.col2();
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
         // and the client should have forced a one-way sync
         let out = ctx.normal_sync(&mut col1).await;
@@ -2075,8 +1934,7 @@ async fn sync_errors_should_prompt_db_check() -> Result<()> {
 
         // the server should have rolled back
         let mut col2 = ctx.col2();
-        let out = ctx.normal_sync(&mut col2).await;
-        assert_eq!(out.required, SyncActionRequired::NoChanges);
+        sync_no_changes(&ctx, &mut col2).await;
 
         // and the client should be able to sync again without a forced one-way sync
         let err = NormalSyncer::new(&mut col1, ctx.cloned_client())
@@ -2213,6 +2071,10 @@ impl SyncTestContext {
             .unwrap()
     }
 
+    fn both_cols(&self) -> (Collection, Collection) {
+        (self.col1(), self.col2())
+    }
+
     async fn normal_sync(&self, col: &mut Collection) -> SyncOutput {
         NormalSyncer::new(col, self.cloned_client())
             .sync()
@@ -2241,40 +2103,13 @@ impl SyncTestContext {
 /////////////////////
 
 fn col1_setup(col: &mut Collection) {
-    let nt = col.get_notetype_by_name("Basic").unwrap().unwrap();
-    let mut note = nt.new_note();
-    note.set_field(0, "1").unwrap();
-    col.add_note(&mut note, DeckId(1)).unwrap();
+    add_basic_note(col, "1", DeckId(1)).unwrap();
 }
 
 async fn upload_download(ctx: &SyncTestContext) -> Result<()> {
     let mut col1 = ctx.col1();
     col1_setup(&mut col1);
-
-    let out = ctx.normal_sync(&mut col1).await;
-    assert!(matches!(
-        out.required,
-        SyncActionRequired::FullSyncRequired { .. }
-    ));
-
-    ctx.full_upload(col1).await;
-
-    // another collection
-    let mut col2 = ctx.col2();
-
-    // won't allow ankiweb clobber
-    let out = ctx.normal_sync(&mut col2).await;
-    assert_eq!(
-        out.required,
-        SyncActionRequired::FullSyncRequired {
-            upload_ok: false,
-            download_ok: true,
-        }
-    );
-
-    // fetch so we're in sync
-    ctx.full_download(col2).await;
-
+    full_sync(ctx, col1).await;
     Ok(())
 }
 
@@ -2338,8 +2173,7 @@ async fn the_scheduler_record_copy_stays_in_step_through_syncs() -> Result<()> {
 
 async fn regular_sync(ctx: &SyncTestContext) -> Result<()> {
     // add a deck
-    let mut col1 = ctx.col1();
-    let mut col2 = ctx.col2();
+    let (mut col1, mut col2) = ctx.both_cols();
 
     let mut deck = col1.get_or_create_normal_deck("new deck")?;
 
@@ -2398,15 +2232,13 @@ async fn regular_sync(ctx: &SyncTestContext) -> Result<()> {
     let out = col1.sync_meta()?.compared_to_remote(remote_meta, None);
     assert_eq!(out.required, SyncActionRequired::NormalSyncRequired);
 
-    let out = ctx.normal_sync(&mut col1).await;
-    assert_eq!(out.required, SyncActionRequired::NoChanges);
+    let out = sync_no_changes(ctx, &mut col1).await;
     assert!(!out.remote_collection_changed);
     assert!(out.remote_review_ids.is_empty());
     assert!(!out.remote_non_review_collection_changed);
 
     // sync the other collection
-    let out = ctx.normal_sync(&mut col2).await;
-    assert_eq!(out.required, SyncActionRequired::NoChanges);
+    let out = sync_no_changes(ctx, &mut col2).await;
     assert!(out.remote_collection_changed);
     assert_eq!(out.remote_review_ids, vec![RevlogId(123)]);
     assert!(out.remote_non_review_collection_changed);
@@ -2522,10 +2354,8 @@ async fn regular_sync(ctx: &SyncTestContext) -> Result<()> {
     col2.update_notetype(&mut nt, false)?;
 
     // sync the changes back
-    let out = ctx.normal_sync(&mut col2).await;
-    assert_eq!(out.required, SyncActionRequired::NoChanges);
-    let out = ctx.normal_sync(&mut col1).await;
-    assert_eq!(out.required, SyncActionRequired::NoChanges);
+    sync_no_changes(ctx, &mut col2).await;
+    sync_no_changes(ctx, &mut col1).await;
 
     // should still match
     compare_sides(&mut col1, &mut col2)?;
@@ -2546,10 +2376,8 @@ async fn regular_sync(ctx: &SyncTestContext) -> Result<()> {
     col1.remove_note_only_undoable(noteid, usn)?;
     col1.remove_decks_and_child_decks(&[deckid])?;
 
-    let out = ctx.normal_sync(&mut col1).await;
-    assert_eq!(out.required, SyncActionRequired::NoChanges);
-    let out = ctx.normal_sync(&mut col2).await;
-    assert_eq!(out.required, SyncActionRequired::NoChanges);
+    sync_no_changes(ctx, &mut col1).await;
+    sync_no_changes(ctx, &mut col2).await;
 
     for table in &["cards", "notes", "decks"] {
         assert_eq!(
