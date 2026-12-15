@@ -286,6 +286,13 @@ fn add_fnvhash_function(db: &Connection) -> rusqlite::Result<()> {
 /// Adds sql function regexp(regex, string) -> is_match
 /// Taken from the rusqlite docs
 type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
+
+fn regex_from_ctx(ctx: &rusqlite::functions::Context<'_>) -> rusqlite::Result<Arc<Regex>> {
+    ctx.get_or_create_aux(0, |vr| -> std::result::Result<_, BoxError> {
+        Ok(Regex::new(vr.as_str()?)?)
+    })
+}
+
 fn add_regexp_function(db: &Connection) -> rusqlite::Result<()> {
     db.create_scalar_function(
         "regexp",
@@ -294,21 +301,13 @@ fn add_regexp_function(db: &Connection) -> rusqlite::Result<()> {
         move |ctx| {
             assert_eq!(ctx.len(), 2, "called with unexpected number of arguments");
 
-            let re: Arc<Regex> = ctx
-                .get_or_create_aux(0, |vr| -> std::result::Result<_, BoxError> {
-                    Ok(Regex::new(vr.as_str()?)?)
-                })?;
+            let re = regex_from_ctx(ctx)?;
+            let text = ctx
+                .get_raw(1)
+                .as_str()
+                .map_err(|e| rusqlite::Error::UserFunctionError(e.into()))?;
 
-            let is_match = {
-                let text = ctx
-                    .get_raw(1)
-                    .as_str()
-                    .map_err(|e| rusqlite::Error::UserFunctionError(e.into()))?;
-
-                re.is_match(text)
-            };
-
-            Ok(is_match)
+            Ok(re.is_match(text))
         },
     )
 }
@@ -323,10 +322,7 @@ fn add_regexp_fields_function(db: &Connection) -> rusqlite::Result<()> {
         move |ctx| {
             assert!(ctx.len() > 1, "not enough arguments");
 
-            let re: Arc<Regex> = ctx
-                .get_or_create_aux(0, |vr| -> std::result::Result<_, BoxError> {
-                    Ok(Regex::new(vr.as_str()?)?)
-                })?;
+            let re = regex_from_ctx(ctx)?;
             let fields = ctx.get_raw(1).as_str()?;
             if ctx.len() == 2 {
                 return Ok(fields.split('\x1f').any(|field| re.is_match(field)));
@@ -355,13 +351,12 @@ fn add_regexp_tags_function(db: &Connection) -> rusqlite::Result<()> {
         move |ctx| {
             assert_eq!(ctx.len(), 2, "called with unexpected number of arguments");
 
-            let re: Arc<Regex> = ctx
-                .get_or_create_aux(0, |vr| -> std::result::Result<_, BoxError> {
-                    Ok(Regex::new(vr.as_str()?)?)
-                })?;
-            let mut tags = ctx.get_raw(1).as_str()?.split(' ');
-
-            Ok(tags.any(|tag| re.is_match(tag)))
+            let re = regex_from_ctx(ctx)?;
+            Ok(ctx
+                .get_raw(1)
+                .as_str()?
+                .split(' ')
+                .any(|tag| re.is_match(tag)))
         },
     )
 }
@@ -381,10 +376,9 @@ fn add_extract_original_position_function(db: &Connection) -> rusqlite::Result<(
                 return Ok(None);
             };
 
-            match &CardData::from_str(card_data).original_position {
-                Some(position) => Ok(Some(*position as i64)),
-                None => Ok(None),
-            }
+            Ok(CardData::from_str(card_data)
+                .original_position
+                .map(|position| position as i64))
         },
     )
 }
@@ -411,11 +405,10 @@ fn add_extract_custom_data_function(db: &Connection) -> rusqlite::Result<()> {
             let Ok(value) = serde_json::from_str::<Value>(custom_data) else {
                 return Ok(None);
             };
-            let v = value.get(key).map(|v| match v {
+            Ok(value.get(key).map(|v| match v {
                 Value::String(s) => s.to_owned(),
                 _ => v.to_string(),
-            });
-            Ok(v)
+            }))
         },
     )
 }
@@ -482,29 +475,26 @@ fn add_extract_fsrs_retrievability(db: &Connection) -> rusqlite::Result<()> {
                 // as x and y are i64's and saturating_sub will therfore allow negative numbers
                 // before converting to u32 in the latter example.
                 (now as u32).saturating_sub(last_review_time.0 as u32)
-            } else if due > 365_000 {
-                // (re)learning card in seconds
-                let Ok(ivl) = ctx.get_raw(2).as_i64() else {
-                    return Ok(None);
-                };
-                let last_review_time = (due as u32).saturating_sub(ivl as u32);
-                (now as u32).saturating_sub(last_review_time)
             } else {
                 let Ok(ivl) = ctx.get_raw(2).as_i64() else {
                     return Ok(None);
                 };
-                // timing.days_elapsed
-                let Ok(today) = ctx.get_raw(3).as_i64() else {
-                    return Ok(None);
-                };
                 let review_day = (due as u32).saturating_sub(ivl as u32);
-                (today as u32).saturating_sub(review_day) * 86_400
+                if due > 365_000 {
+                    // (re)learning card in seconds
+                    (now as u32).saturating_sub(review_day)
+                } else {
+                    // timing.days_elapsed
+                    let Ok(today) = ctx.get_raw(3).as_i64() else {
+                        return Ok(None);
+                    };
+                    (today as u32).saturating_sub(review_day) * 86_400
+                }
             };
             let decay = card_data.decay.unwrap_or(FSRS5_DEFAULT_DECAY);
-            let retrievability = card_data.memory_state().map(|state| {
+            Ok(card_data.memory_state().map(|state| {
                 current_retrievability(state.into(), seconds_elapsed as f32 / 86_400.0, decay)
-            });
-            Ok(retrievability)
+            }))
         },
     )
 }
@@ -527,12 +517,6 @@ fn add_extract_fsrs_relative_retrievability(db: &Connection) -> rusqlite::Result
             let Ok(interval) = ctx.get_raw(2).as_i64() else {
                 return Ok(None);
             };
-            /*
-            // Unused
-            let Ok(next_day_at) = ctx.get_raw(4).as_i64() else {
-                return Ok(None);
-            };
-            */
             let Ok(now) = ctx.get_raw(5).as_i64() else {
                 return Ok(None);
             };
@@ -554,11 +538,11 @@ fn add_extract_fsrs_relative_retrievability(db: &Connection) -> rusqlite::Result
             if let Ok(card_data) = ctx.get_raw(0).as_str() {
                 if !card_data.is_empty() {
                     let card_data = &CardData::from_str(card_data);
-                    if let (Some(state), Some(mut desired_retrievability)) =
+                    if let (Some(state), Some(desired_retrievability)) =
                         (card_data.memory_state(), card_data.fsrs_desired_retention)
                     {
                         // avoid div by zero
-                        desired_retrievability = desired_retrievability.max(0.0001);
+                        let desired_retrievability = desired_retrievability.max(0.0001);
                         let decay = card_data.decay.unwrap_or(FSRS5_DEFAULT_DECAY);
 
                         let seconds_elapsed =
@@ -642,18 +626,12 @@ impl SqliteStorage {
         let (db, sidecar_recovery) = open_or_create_collection_db(path, !check_integrity)?;
         let (create, ver) = schema_version(&db)?;
 
-        let err = match ver {
-            v if v < SCHEMA_MIN_VERSION => Some(DbErrorKind::FileTooOld),
-            v if v > SCHEMA_MAX_VERSION => Some(DbErrorKind::FileTooNew),
-            12 | 13 => {
-                // as schema definition changed, user must perform clean
-                // shutdown to return to schema 11 prior to running this version
-                Some(DbErrorKind::FileTooNew)
-            }
-            _ => None,
-        };
-        if let Some(kind) = err {
-            return Err(AnkiError::db_error("", kind));
+        if ver < SCHEMA_MIN_VERSION {
+            return Err(AnkiError::db_error("", DbErrorKind::FileTooOld));
+        }
+        if ver > SCHEMA_MAX_VERSION || matches!(ver, 12 | 13) {
+            // schema 12 and 13 require a clean shutdown to return to schema 11
+            return Err(AnkiError::db_error("", DbErrorKind::FileTooNew));
         }
 
         if check_integrity {
@@ -886,14 +864,10 @@ pub enum SqlSortOrder {
 
 impl Display for SqlSortOrder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                SqlSortOrder::Ascending => "asc",
-                SqlSortOrder::Descending => "desc",
-            }
-        )
+        f.write_str(match self {
+            SqlSortOrder::Ascending => "asc",
+            SqlSortOrder::Descending => "desc",
+        })
     }
 }
 
@@ -965,8 +939,7 @@ mod test {
         let sql = format!("select {sql_func} from cards");
 
         // value from fsrs
-        let mut pos: Option<f64>;
-        pos = col.storage.db_scalar(&sql).unwrap();
+        let pos: Option<f64> = col.storage.db_scalar(&sql).unwrap();
         // The ratio is computed from whole seconds, so a card that is exactly
         // on time reads a fraction of a percent late when the clock crosses a
         // second boundary between the answer and this query. What matters is
@@ -974,7 +947,7 @@ mod test {
         assert!(pos.unwrap().abs() < 1e-4);
         // erasing the memory state should not result in None output
         col.storage.db.execute("update cards set data=''", [])?;
-        pos = col.storage.db_scalar(&sql).unwrap();
+        let pos: Option<f64> = col.storage.db_scalar(&sql).unwrap();
         assert!(pos.is_some());
         // but it won't match the fsrs value
         assert!(pos.unwrap() < -0.0);
@@ -991,13 +964,15 @@ mod sort_field_index_test {
     #[test]
     fn sort_field_index_exists_and_the_browser_sort_uses_it() -> Result<()> {
         let col = Collection::new();
+        let has_sort_index = || -> Result<bool> {
+            Ok(col.storage.db.query_row(
+                "select exists(select 1 from sqlite_master where type = 'index' and name = ?)",
+                ["ix_notes_sfld_nocase"],
+                |row| row.get(0),
+            )?)
+        };
 
-        let exists: bool = col.storage.db.query_row(
-            "select exists(select 1 from sqlite_master where type = 'index' and name = ?)",
-            ["ix_notes_sfld_nocase"],
-            |row| row.get(0),
-        )?;
-        assert!(exists, "the sort-field index is missing");
+        assert!(has_sort_index()?, "the sort-field index is missing");
 
         let plan: String = col.storage.db.query_row(
             "explain query plan select n.id from notes n order by n.sfld collate nocase asc",
@@ -1014,12 +989,7 @@ mod sort_field_index_test {
             .db
             .execute_batch("drop index ix_notes_sfld_nocase;")?;
         col.storage.ensure_sort_field_index()?;
-        let exists: bool = col.storage.db.query_row(
-            "select exists(select 1 from sqlite_master where type = 'index' and name = ?)",
-            ["ix_notes_sfld_nocase"],
-            |row| row.get(0),
-        )?;
-        assert!(exists, "the index was not created again");
+        assert!(has_sort_index()?, "the index was not created again");
 
         Ok(())
     }
@@ -1031,6 +1001,7 @@ mod collection_lock_test {
 
     use crate::collection::CollectionBuilder;
     use crate::error::Result;
+    use crate::prelude::RevlogId;
     use crate::storage::sqlite::retrievability_cache_path;
     use crate::storage::sqlite::RETRIEVABILITY_CACHE_DB_SCHEMA;
 
@@ -1042,11 +1013,8 @@ mod collection_lock_test {
         let col = CollectionBuilder::new(&col_path).build()?;
         // a row of the sidecar, so that it exists and holds something the
         // second connection can be asked for
-        col.storage.set_rwkv_review_retrievability_prediction(
-            crate::prelude::RevlogId(1),
-            0.25,
-            "test",
-        )?;
+        col.storage
+            .set_rwkv_review_retrievability_prediction(RevlogId(1), 0.25, "test")?;
 
         let second = rusqlite::Connection::open(&col_path)?;
         let locked = second.query_row("select count() from col", [], |row| row.get::<_, i64>(0));
