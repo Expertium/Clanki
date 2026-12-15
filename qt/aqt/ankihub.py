@@ -16,19 +16,8 @@ from aqt.addons import (
     show_log_to_user,
 )
 from aqt.branding import APP_NAME
-from aqt.qt import (
-    QDialog,
-    QDialogButtonBox,
-    QGridLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    Qt,
-    QVBoxLayout,
-    QWidget,
-    qconnect,
-)
-from aqt.utils import disable_help_button, showWarning, tr
+from aqt.qt import QWidget
+from aqt.utils import show_credentials_dialog, showWarning, tr
 
 
 def ankihub_login(
@@ -92,60 +81,19 @@ def get_id_and_pass_from_user(
     username: str = "",
     password: str = "",
 ) -> None:
-    diag = QDialog(mw)
-    diag.setWindowTitle(APP_NAME)
-    disable_help_button(diag)
-    diag.setWindowModality(Qt.WindowModality.WindowModal)
-    diag.setMinimumWidth(600)
-    vbox = QVBoxLayout()
-    info_label = QLabel(f"<h1>{tr.sync_ankihub_dialog_heading()}</h1>")
-    info_label.setOpenExternalLinks(True)
-    info_label.setWordWrap(True)
-    vbox.addWidget(info_label)
-    vbox.addSpacing(20)
-    g = QGridLayout()
-    l1 = QLabel(tr.sync_ankihub_username_label())
-    g.addWidget(l1, 0, 0)
-    user = QLineEdit()
-    user.setText(username)
-    g.addWidget(user, 0, 1)
-    l2 = QLabel(tr.sync_password_label())
-    g.addWidget(l2, 1, 0)
-    passwd = QLineEdit()
-    passwd.setText(password)
-    passwd.setEchoMode(QLineEdit.EchoMode.Password)
-    g.addWidget(passwd, 1, 1)
-    vbox.addLayout(g)
-
-    vbox.addSpacing(20)
-    bb = QDialogButtonBox()  # type: ignore
-    sign_in_button = QPushButton(tr.sync_sign_in())
-    sign_in_button.setAutoDefault(True)
-    bb.addButton(
-        QPushButton(tr.actions_cancel()),
-        QDialogButtonBox.ButtonRole.RejectRole,
+    show_credentials_dialog(
+        mw,
+        title=APP_NAME,
+        info=f"<h1>{tr.sync_ankihub_dialog_heading()}</h1>",
+        username_label=tr.sync_ankihub_username_label(),
+        password_label=tr.sync_password_label(),
+        callback=callback,
+        username=username,
+        password=password,
+        minimum_width=600,
+        button_labels=(tr.actions_cancel(), tr.sync_sign_in()),
+        space_before_buttons=True,
     )
-    bb.addButton(
-        sign_in_button,
-        QDialogButtonBox.ButtonRole.AcceptRole,
-    )
-    qconnect(bb.accepted, diag.accept)
-    qconnect(bb.rejected, diag.reject)
-    vbox.addWidget(bb)
-
-    diag.setLayout(vbox)
-    diag.adjustSize()
-    diag.show()
-    user.setFocus()
-
-    def on_finished(result: int) -> None:
-        if result == QDialog.DialogCode.Rejected:
-            callback("", "")
-        else:
-            callback(user.text().strip(), passwd.text())
-
-    qconnect(diag.finished, on_finished)
-    diag.open()
 
 
 def install_ankihub_addon(parent: QWidget, mgr: AddonManager) -> None:
