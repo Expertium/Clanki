@@ -82,22 +82,15 @@ impl TemplateMode {
         for (i, _) in input.char_indices() {
             let remaining = &input[i..];
 
-            // Valid handlebar clause?
-            if let Ok((after_handlebar, token)) = self.handlebar_token(remaining) {
+            let found = self
+                .handlebar_token(remaining)
+                .or_else(|_| comment_token(remaining));
+            if let Ok((after_token, token)) = found {
                 // Found at the start of string, so that's the next token
                 return Some(if i == 0 {
-                    (after_handlebar, token)
+                    (after_token, token)
                 } else {
                     // There was some text prior to this, so return it instead
-                    (remaining, Token::Text(&input[..i]))
-                });
-            }
-
-            // Check comments too
-            if let Ok((after_comment, token)) = comment_token(remaining) {
-                return Some(if i == 0 {
-                    (after_comment, token)
-                } else {
                     (remaining, Token::Text(&input[..i]))
                 });
             }
@@ -134,10 +127,9 @@ fn comment_token(s: &str) -> nom::IResult<&str, Token<'_>> {
 }
 
 fn tokens(mut template: &str) -> impl Iterator<Item = TemplateResult<Token<'_>>> {
-    let mode = if template.trim_start().starts_with(ALT_HANDLEBAR_DIRECTIVE) {
-        template = template
-            .trim_start()
-            .trim_start_matches(ALT_HANDLEBAR_DIRECTIVE);
+    let trimmed = template.trim_start();
+    let mode = if trimmed.starts_with(ALT_HANDLEBAR_DIRECTIVE) {
+        template = trimmed.trim_start_matches(ALT_HANDLEBAR_DIRECTIVE);
 
         TemplateMode::LegacyAltSyntax
     } else {
@@ -226,19 +218,13 @@ fn parse_inner<'a, I: Iterator<Item = TemplateResult<Token<'a>>>>(
                 children: parse_inner(iter, Some(t))?,
             },
             CloseConditional(t) => {
-                let currently_open = if let Some(open) = open_tag {
-                    if open == t {
-                        // matching closing tag, move back to parent
-                        return Ok(nodes);
-                    } else {
-                        Some(open.to_string())
-                    }
-                } else {
-                    None
-                };
+                if open_tag == Some(t) {
+                    // matching closing tag, move back to parent
+                    return Ok(nodes);
+                }
                 return Err(TemplateError::ConditionalNotOpen {
                     closed: t.to_string(),
-                    currently_open,
+                    currently_open: open_tag.map(str::to_string),
                 });
             }
         });
@@ -338,19 +324,16 @@ fn template_is_empty(
                 }
             }
             Conditional { key, children } => {
-                if !nonempty_fields.contains(key.as_str()) {
-                    continue;
-                }
-                if !template_is_empty(nonempty_fields, children, check_negated) {
+                if nonempty_fields.contains(key.as_str())
+                    && !template_is_empty(nonempty_fields, children, check_negated)
+                {
                     return false;
                 }
             }
             NegatedConditional { key, children } => {
-                if check_negated && nonempty_fields.contains(key.as_str()) {
-                    continue;
-                }
-
-                if !template_is_empty(nonempty_fields, children, check_negated) {
+                if (!check_negated || !nonempty_fields.contains(key.as_str()))
+                    && !template_is_empty(nonempty_fields, children, check_negated)
+                {
                     return false;
                 }
             }
@@ -395,7 +378,7 @@ impl ParsedTemplate {
     /// Replacements that use only standard filters will become part of
     /// a text node. If a non-standard filter is encountered, a partially
     /// rendered Replacement is returned for the calling code to complete.
-    fn render(&self, context: &RenderContext, _tr: &I18n) -> TemplateResult<Vec<RenderedNode>> {
+    fn render(&self, context: &RenderContext) -> TemplateResult<Vec<RenderedNode>> {
         let mut rendered = vec![];
 
         render_into(&mut rendered, self.0.as_ref(), context)?;
@@ -445,8 +428,6 @@ fn render_into(
                             current_text: "".to_string(),
                             filters: filters.clone(),
                         });
-                    } else {
-                        // nothing to do
                     }
                 } else {
                     // apply built in filters if field exists
@@ -466,8 +447,8 @@ fn render_into(
                             let filters_str = filters
                                 .iter()
                                 .rev()
-                                .cloned()
-                                .chain(iter::once("".into()))
+                                .map(String::as_str)
+                                .chain(iter::once(""))
                                 .collect::<Vec<_>>()
                                 .join(":");
                             return Err(TemplateError::FieldNotFound {
@@ -513,9 +494,9 @@ fn render_into(
 impl RenderContext<'_> {
     fn evaluate_conditional(&self, key: &str, negated: bool) -> TemplateResult<bool> {
         if self.nonempty_fields.contains(key) {
-            Ok(true ^ negated)
+            Ok(!negated)
         } else if self.fields.contains_key(key) || is_cloze_conditional(key) {
-            Ok(false ^ negated)
+            Ok(negated)
         } else {
             let prefix = if negated { "^" } else { "#" };
             Err(TemplateError::NoSuchConditional(format!("{prefix}{key}")))
@@ -562,13 +543,7 @@ where
 {
     fields
         .iter()
-        .filter_map(|(name, val)| {
-            if !field_is_empty(val.as_ref()) {
-                Some(*name)
-            } else {
-                None
-            }
-        })
+        .filter_map(|(name, val)| (!field_is_empty(val.as_ref())).then_some(*name))
         .collect()
 }
 
@@ -617,28 +592,28 @@ pub fn render_card(
 
     // question side
     let (mut qnodes, qtmpl) = ParsedTemplate::from_text(qfmt)
-        .and_then(|tmpl| Ok((tmpl.render(&context, tr)?, tmpl)))
+        .and_then(|tmpl| Ok((tmpl.render(&context)?, tmpl)))
         .map_err(|e| template_error_to_anki_error(e, true, browser, tr))?;
 
     // check if the front side was empty
     let empty_message = if is_cloze && cloze_is_empty(field_map, card_ord) {
-        Some(format!(
-            "<div>{}<br><a href='{}'>{}</a></div>",
+        Some((
             tr.card_template_rendering_missing_cloze(card_ord + 1),
             TEMPLATE_BLANK_CLOZE_LINK,
-            tr.card_template_rendering_more_info()
         ))
     } else if !is_cloze && !browser && !qtmpl.renders_with_fields(context.nonempty_fields) {
-        Some(format!(
-            "<div>{}<br><a href='{}'>{}</a></div>",
+        Some((
             tr.card_template_rendering_empty_front(),
             TEMPLATE_BLANK_LINK,
-            tr.card_template_rendering_more_info()
         ))
     } else {
         None
     };
-    if let Some(text) = empty_message {
+    if let Some((message, link)) = empty_message {
+        let text = format!(
+            "<div>{message}<br><a href='{link}'>{}</a></div>",
+            tr.card_template_rendering_more_info()
+        );
         qnodes.push(RenderedNode::Text { text: text.clone() });
         return Ok(RenderCardResponse {
             qnodes,
@@ -657,7 +632,7 @@ pub fn render_card(
         Some(text)
     };
     let anodes = ParsedTemplate::from_text(afmt)
-        .and_then(|tmpl| tmpl.render(&context, tr))
+        .and_then(|tmpl| tmpl.render(&context))
         .map_err(|e| template_error_to_anki_error(e, false, browser, tr))?;
 
     Ok(RenderCardResponse {
@@ -731,8 +706,7 @@ impl ParsedTemplate {
     /// Given a map of old to new field names, update references to the new
     /// names. Returns true if any changes made.
     pub(crate) fn rename_and_remove_fields(&mut self, fields: &HashMap<String, Option<String>>) {
-        let old_nodes = std::mem::take(&mut self.0);
-        self.0 = rename_and_remove_fields(old_nodes, fields);
+        self.0 = rename_and_remove_fields(std::mem::take(&mut self.0), fields);
     }
 
     pub(crate) fn contains_cloze_replacement(&self) -> bool {
@@ -748,7 +722,7 @@ impl ParsedTemplate {
     pub(crate) fn add_missing_field_replacement(&mut self, field_name: &str, is_cloze: bool) {
         let key = String::from(field_name);
         let filters = match is_cloze {
-            true => vec![String::from("cloze")],
+            true => vec!["cloze".into()],
             false => Vec::new(),
         };
         self.0.push(ParsedNode::Replacement { key, filters });
@@ -838,7 +812,7 @@ fn nodes_to_string(buf: &mut String, nodes: &[ParsedNode]) {
                         .iter()
                         .rev()
                         .chain(iter::once(key))
-                        .map(|s| s.to_string())
+                        .map(String::as_str)
                         .collect::<Vec<_>>()
                         .join(":")
                 )
@@ -885,8 +859,7 @@ fn find_field_references<'a>(
 ) {
     for node in nodes {
         match node {
-            ParsedNode::Text(_) => {}
-            ParsedNode::Comment(_) => {}
+            ParsedNode::Text(_) | ParsedNode::Comment(_) => {}
             ParsedNode::Replacement { key, filters } => {
                 if !cloze_only || filters.iter().any(|f| f == "cloze") {
                     fields.insert(key);
@@ -1200,9 +1173,8 @@ mod test {
 
         use crate::template::RenderedNode as FN;
         let mut tmpl = PT::from_text("{{B}}A{{F}}").unwrap();
-        let tr = I18n::template_only();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Text {
                 text: "bAf".to_owned()
             },]
@@ -1210,19 +1182,19 @@ mod test {
 
         // empty
         tmpl = PT::from_text("{{#E}}A{{/E}}").unwrap();
-        assert_eq!(tmpl.render(&ctx, &tr).unwrap(), vec![]);
+        assert_eq!(tmpl.render(&ctx).unwrap(), vec![]);
 
         // missing
         tmpl = PT::from_text("{{#E}}}{{^M}}A{{/M}}{{/E}}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap_err(),
+            tmpl.render(&ctx).unwrap_err(),
             TemplateError::NoSuchConditional("^M".to_string())
         );
 
         // nested
         tmpl = PT::from_text("{{^E}}1{{#F}}2{{#B}}{{F}}{{/B}}{{/F}}{{/E}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Text {
                 text: "12f".to_owned()
             },]
@@ -1238,7 +1210,7 @@ mod test {
         )
         .unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Text {
                 text:
                     "1<!--{{#F}}2{{#B}}{{F}}{{/B}}{{/F}}-->\u{123}<!-- this is a comment -->\u{456}"
@@ -1249,7 +1221,7 @@ mod test {
         // card conditionals
         tmpl = PT::from_text("{{^c2}}1{{#c1}}2{{/c1}}{{/c2}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Text {
                 text: "12".to_owned()
             },]
@@ -1258,7 +1230,7 @@ mod test {
         // unknown filters
         tmpl = PT::from_text("{{one:two:B}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Replacement {
                 field_name: "B".to_owned(),
                 filters: vec!["two".to_string(), "one".to_string()],
@@ -1270,7 +1242,7 @@ mod test {
         // excess colons are ignored
         tmpl = PT::from_text("{{one::text:B}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Replacement {
                 field_name: "B".to_owned(),
                 filters: vec!["one".to_string()],
@@ -1281,7 +1253,7 @@ mod test {
         // known filter
         tmpl = PT::from_text("{{text:B}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Text {
                 text: "b".to_owned()
             }]
@@ -1290,7 +1262,7 @@ mod test {
         // unknown field
         tmpl = PT::from_text("{{X}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap_err(),
+            tmpl.render(&ctx).unwrap_err(),
             TemplateError::FieldNotFound {
                 field: "X".to_owned(),
                 filters: "".to_owned()
@@ -1300,7 +1272,7 @@ mod test {
         // unknown field with filters
         tmpl = PT::from_text("{{foo:text:X}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap_err(),
+            tmpl.render(&ctx).unwrap_err(),
             TemplateError::FieldNotFound {
                 field: "X".to_owned(),
                 filters: "foo:text:".to_owned()
@@ -1310,7 +1282,7 @@ mod test {
         // a blank field is allowed if it has filters
         tmpl = PT::from_text("{{filter:}}").unwrap();
         assert_eq!(
-            tmpl.render(&ctx, &tr).unwrap(),
+            tmpl.render(&ctx).unwrap(),
             vec![FN::Replacement {
                 field_name: "".to_string(),
                 current_text: "".to_string(),
