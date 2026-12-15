@@ -40,56 +40,54 @@ use crate::scheduler::fsrs::review_time_model::R_BUCKET_COUNT;
 use crate::scheduler::fsrs::review_time_model::S_BUCKET_COUNT_FOR_UI;
 use crate::scheduler::fsrs::HISTORICAL_RETENTION;
 use crate::scheduler::rwkv::relative_overdueness;
-use crate::scheduler::states::fuzz::ReviewFuzzConfig;
 use crate::scheduler::states::load_balancer::parse_easy_days_percentages;
 use crate::search::SortMode;
 
 const WORKLOAD_MIN_DR: u32 = 30;
 const WORKLOAD_MAX_DR: u32 = 99;
 
-fn create_review_priority_fn(
-    review_order: ReviewCardOrder,
-    _deck_size: usize,
+fn review_priority_fn(
+    priority: impl Fn(&fsrs::Card) -> i32 + Send + Sync + 'static,
 ) -> Option<fsrs::ReviewPriorityFn> {
+    Some(fsrs::ReviewPriorityFn::new(priority))
+}
+
+fn create_review_priority_fn(review_order: ReviewCardOrder) -> Option<fsrs::ReviewPriorityFn> {
     match review_order {
-        ReviewCardOrder::Day | ReviewCardOrder::DayThenDeck | ReviewCardOrder::DeckThenDay => {
-            Some(fsrs::ReviewPriorityFn::new(|card| {
-                stable_card_hash(card.id)
-            }))
+        ReviewCardOrder::Day
+        | ReviewCardOrder::DayThenDeck
+        | ReviewCardOrder::DeckThenDay
+        | ReviewCardOrder::Random => review_priority_fn(|card| stable_card_hash(card.id)),
+        ReviewCardOrder::IntervalsAscending => {
+            review_priority_fn(|card| scaled_i32(card.interval, 100.0))
         }
-        ReviewCardOrder::IntervalsAscending => Some(fsrs::ReviewPriorityFn::new(|card| {
-            scaled_i32(card.interval, 100.0)
-        })),
-        ReviewCardOrder::IntervalsDescending => Some(fsrs::ReviewPriorityFn::new(|card| {
-            -scaled_i32(card.interval, 100.0)
-        })),
-        ReviewCardOrder::EaseAscending => Some(fsrs::ReviewPriorityFn::new(|card| {
-            -scaled_i32(card.difficulty, 100.0)
-        })),
-        ReviewCardOrder::EaseDescending => Some(fsrs::ReviewPriorityFn::new(|card| {
-            scaled_i32(card.difficulty, 100.0)
-        })),
-        ReviewCardOrder::RetrievabilityAscending => Some(fsrs::ReviewPriorityFn::new(|card| {
-            scaled_i32(card.retrievability(), 1000.0)
-        })),
-        ReviewCardOrder::RetrievabilityDescending => Some(fsrs::ReviewPriorityFn::new(|card| {
-            -scaled_i32(card.retrievability(), 1000.0)
-        })),
-        ReviewCardOrder::RelativeOverdueness => Some(fsrs::ReviewPriorityFn::new(|card| {
+        ReviewCardOrder::IntervalsDescending => {
+            review_priority_fn(|card| -scaled_i32(card.interval, 100.0))
+        }
+        ReviewCardOrder::EaseAscending => {
+            review_priority_fn(|card| -scaled_i32(card.difficulty, 100.0))
+        }
+        ReviewCardOrder::EaseDescending => {
+            review_priority_fn(|card| scaled_i32(card.difficulty, 100.0))
+        }
+        ReviewCardOrder::RetrievabilityAscending => {
+            review_priority_fn(|card| scaled_i32(card.retrievability(), 1000.0))
+        }
+        ReviewCardOrder::RetrievabilityDescending => {
+            review_priority_fn(|card| -scaled_i32(card.retrievability(), 1000.0))
+        }
+        ReviewCardOrder::RelativeOverdueness => review_priority_fn(|card| {
             scaled_i32(
                 relative_overdueness(card.retrievability(), card.desired_retention),
                 1000.0,
             )
-        })),
-        ReviewCardOrder::Random => Some(fsrs::ReviewPriorityFn::new(|card| {
-            stable_card_hash(card.id)
-        })),
-        ReviewCardOrder::Added => Some(fsrs::ReviewPriorityFn::new(|card| {
-            card.id.clamp(i32::MIN as i64, i32::MAX as i64) as i32
-        })),
-        ReviewCardOrder::ReverseAdded => Some(fsrs::ReviewPriorityFn::new(|card| {
-            -(card.id.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
-        })),
+        }),
+        ReviewCardOrder::Added => {
+            review_priority_fn(|card| card.id.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
+        }
+        ReviewCardOrder::ReverseAdded => {
+            review_priority_fn(|card| -(card.id.clamp(i32::MIN as i64, i32::MAX as i64) as i32))
+        }
     }
 }
 
@@ -146,6 +144,7 @@ struct SimulationPresetRoute {
     preset: SimulationPreset,
 }
 
+#[derive(Clone)]
 struct SimulationPresetRouter {
     fallback: SimulationPreset,
     presets_by_card: HashMap<i64, SimulationPreset>,
@@ -186,10 +185,6 @@ impl SimulationPresetRoute {
     fn matches_state(&self, card_id: i64, reps: u32, interval: f32) -> bool {
         self.matches_card(card_id) && self.matches_reps(reps) && self.matches_interval(interval)
     }
-
-    fn matches(&self, card: &fsrs::Card) -> bool {
-        self.matches_state(card.id, card.reps, card.interval)
-    }
 }
 
 impl SimulationPresetRouter {
@@ -214,29 +209,15 @@ impl SimulationPresetRouter {
     }
 
     fn active_preset_name_for_card(&self, card: &fsrs::Card) -> &str {
-        self.routes
-            .iter()
-            .find(|route| route.matches_state(card.id, card.reps, card.interval))
-            .map(|route| route.preset.name.as_str())
-            .or_else(|| {
-                self.presets_by_card
-                    .get(&card.id)
-                    .map(|preset| preset.name.as_str())
-            })
-            .unwrap_or(&self.fallback.name)
+        &self
+            .preset_for_card_state(card.id, card.reps, card.interval)
+            .name
     }
 
     fn card_update_fn(&self, desired_retention: f32) -> Result<SimulatorCardUpdateFn> {
-        let fallback = self.fallback.clone();
-        let presets_by_card = self.presets_by_card.clone();
-        let routes = self.routes.clone();
+        let router = self.clone();
         Ok(SimulatorCardUpdateFn::new(move |card, phase| {
-            let preset = routes
-                .iter()
-                .find(|route| route.matches(card))
-                .map(|route| &route.preset)
-                .or_else(|| presets_by_card.get(&card.id))
-                .unwrap_or(&fallback);
+            let preset = router.preset_for_card_state(card.id, card.reps, card.interval);
             match phase {
                 SimulatorCardUpdatePhase::BeforeMemoryUpdate
                 | SimulatorCardUpdatePhase::AfterMemoryUpdate => {
@@ -260,11 +241,7 @@ impl SimulationPresetRouter {
 
 fn simulation_fallback_preset(req: &SimulateFsrsReviewRequest) -> SimulationPreset {
     SimulationPreset {
-        name: if req.workload_preset_label.is_empty() {
-            "Preset".to_string()
-        } else {
-            req.workload_preset_label.clone()
-        },
+        name: workload_preset_label(req),
         parameters: None,
     }
 }
@@ -350,12 +327,10 @@ impl Collection {
                 self.simulation_route_card_ids(&rule, &included_card_ids, &mut search_cache)?;
             routes.push(simulation_preset_route(rule, preset, card_ids)?);
         }
-        if !presets_by_card.is_empty() || !routes.is_empty() {
-            fallback.parameters = Some(Arc::new(normalized_fsrs_parameters(&req.params)?));
-        }
         if presets_by_card.is_empty() && routes.is_empty() {
             return Ok(None);
         }
+        fallback.parameters = Some(Arc::new(normalized_fsrs_parameters(&req.params)?));
 
         Ok(Some(SimulationPresetRouter {
             fallback,
@@ -495,34 +470,16 @@ impl Collection {
         let deck_size = converted_cards.len();
         let p = self.get_optimal_retention_parameters(revlogs)?;
 
-        let easy_days_percentages = parse_easy_days_percentages(&req.easy_days_percentages)?;
-        let mut review_fuzz_config = ReviewFuzzConfig::default();
-        if let Some(value) = req.review_fuzz_base {
-            review_fuzz_config.base = value;
-        }
-        if let Some(value) = req.review_fuzz_factor_short {
-            review_fuzz_config.factor_short = value;
-        }
-        if let Some(value) = req.review_fuzz_factor_mid {
-            review_fuzz_config.factor_mid = value;
-        }
-        if let Some(value) = req.review_fuzz_factor_long {
-            review_fuzz_config.factor_long = value;
-        }
-        let next_day_at = self.timing_today()?.next_day_at;
-
-        let post_scheduling_fn = if self.get_config_bool(BoolKey::LoadBalancerEnabled) {
-            let _ = (next_day_at, easy_days_percentages, review_fuzz_config);
-            None
-        } else {
-            None
-        };
+        // load balancing and review fuzz are not applied by the simulator
+        let _ = parse_easy_days_percentages(&req.easy_days_percentages)?;
+        let _ = self.timing_today()?.next_day_at;
+        let _ = self.get_config_bool(BoolKey::LoadBalancerEnabled);
 
         let review_priority_fn = req
             .review_order
             .try_into()
             .ok()
-            .and_then(|order| create_review_priority_fn(order, deck_size));
+            .and_then(create_review_priority_fn);
 
         let config = SimulatorConfig {
             deck_size,
@@ -537,7 +494,7 @@ impl Collection {
             // the request field is kept for wire compatibility and ignored
             new_cards_ignore_review_limit: false,
             suspend_after_lapses: req.suspend_after_lapse_count,
-            post_scheduling_fn,
+            post_scheduling_fn: None,
             review_priority_fn,
             review_rating_cost_fn: None,
             learning_step_transitions: p.learning_step_transitions,
@@ -688,36 +645,28 @@ fn preset_workload_response(
     names
         .into_iter()
         .map(|name| {
-            let mut cost = HashMap::new();
-            let mut review_count = HashMap::new();
-            let mut learn_count = HashMap::new();
-            let mut memorized = HashMap::new();
-            let mut weighted_memorized = HashMap::new();
-            let mut reviewless_end_memorized = HashMap::new();
-            let mut reviewless_end_weighted_memorized = HashMap::new();
+            let mut point = SimulateFsrsPresetWorkload::default();
             for (dr, workload) in dr_workload {
-                if let Some(point) = workload.preset_workload.get(&name) {
-                    cost.insert(*dr, point.cost);
-                    review_count.insert(*dr, point.review_count);
-                    learn_count.insert(*dr, point.learn_count);
-                    memorized.insert(*dr, point.memorized);
-                    weighted_memorized.insert(*dr, point.weighted_memorized);
+                if let Some(workload_point) = workload.preset_workload.get(&name) {
+                    point.cost.insert(*dr, workload_point.cost);
+                    point.review_count.insert(*dr, workload_point.review_count);
+                    point.learn_count.insert(*dr, workload_point.learn_count);
+                    point.memorized.insert(*dr, workload_point.memorized);
+                    point
+                        .weighted_memorized
+                        .insert(*dr, workload_point.weighted_memorized);
                 }
-                if let Some(point) = workload.preset_reviewless_workload.get(&name) {
-                    reviewless_end_memorized.insert(*dr, point.memorized);
-                    reviewless_end_weighted_memorized.insert(*dr, point.weighted_memorized);
+                if let Some(workload_point) = workload.preset_reviewless_workload.get(&name) {
+                    point
+                        .reviewless_end_memorized
+                        .insert(*dr, workload_point.memorized);
+                    point
+                        .reviewless_end_weighted_memorized
+                        .insert(*dr, workload_point.weighted_memorized);
                 }
             }
-            SimulateFsrsPresetWorkload {
-                name,
-                cost,
-                review_count,
-                learn_count,
-                memorized,
-                weighted_memorized,
-                reviewless_end_memorized,
-                reviewless_end_weighted_memorized,
-            }
+            point.name = name;
+            point
         })
         .collect()
 }
@@ -729,7 +678,7 @@ struct WorkloadSweepPoint {
     cost: f32,
     review_count: u32,
     preset_workload: HashMap<String, PresetWorkloadPoint>,
-    preset_reviewless_workload: HashMap<String, PresetReviewlessWorkloadPoint>,
+    preset_reviewless_workload: HashMap<String, PresetWorkloadPoint>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -739,12 +688,6 @@ struct PresetWorkloadPoint {
     cost: f32,
     review_count: u32,
     learn_count: u32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-struct PresetReviewlessWorkloadPoint {
-    memorized: f32,
-    weighted_memorized: f32,
 }
 
 struct WorkloadSweepContext<'a> {
@@ -898,6 +841,25 @@ fn apply_simulation_desired_retention_to_cards(cards: &mut [fsrs::Card], desired
     }
 }
 
+fn simulation_cards_for_desired_retention(
+    cards: &[fsrs::Card],
+    desired_retention: f32,
+) -> Vec<fsrs::Card> {
+    let mut cards_for_dr = cards.to_vec();
+    apply_simulation_desired_retention_to_cards(&mut cards_for_dr, desired_retention);
+    cards_for_dr
+}
+
+fn simulation_card_update_fn(
+    preset_router: Option<&SimulationPresetRouter>,
+    desired_retention: f32,
+) -> Result<Option<SimulatorCardUpdateFn>> {
+    match preset_router {
+        Some(router) => router.card_update_fn_for_simulation(desired_retention),
+        None => Ok(None),
+    }
+}
+
 fn simulate_workload_for_desired_retention(
     config: &SimulatorConfig,
     params: &[f32],
@@ -905,21 +867,16 @@ fn simulate_workload_for_desired_retention(
     desired_retention: f32,
     preset_router: Option<&SimulationPresetRouter>,
 ) -> Result<fsrs::SimulationResult> {
-    let mut cards_for_dr = cards.to_vec();
-    apply_simulation_desired_retention_to_cards(&mut cards_for_dr, desired_retention);
-    if let Some(preset_router) = preset_router {
-        if let Some(card_update_fn) =
-            preset_router.card_update_fn_for_simulation(desired_retention)?
-        {
-            return Ok(simulate_with_card_update_fn(
-                config,
-                params,
-                desired_retention,
-                None,
-                Some(cards_for_dr),
-                &card_update_fn,
-            )?);
-        }
+    let cards_for_dr = simulation_cards_for_desired_retention(cards, desired_retention);
+    if let Some(card_update_fn) = simulation_card_update_fn(preset_router, desired_retention)? {
+        return Ok(simulate_with_card_update_fn(
+            config,
+            params,
+            desired_retention,
+            None,
+            Some(cards_for_dr),
+            &card_update_fn,
+        )?);
     }
     Ok(simulate(
         config,
@@ -937,21 +894,16 @@ fn simulate_workload_summary_for_desired_retention(
     desired_retention: f32,
     preset_router: Option<&SimulationPresetRouter>,
 ) -> Result<fsrs::SimulationSummaryResult> {
-    let mut cards_for_dr = cards.to_vec();
-    apply_simulation_desired_retention_to_cards(&mut cards_for_dr, desired_retention);
-    if let Some(preset_router) = preset_router {
-        if let Some(card_update_fn) =
-            preset_router.card_update_fn_for_simulation(desired_retention)?
-        {
-            return Ok(simulate_summary_with_card_update_fn(
-                config,
-                params,
-                desired_retention,
-                None,
-                Some(cards_for_dr),
-                &card_update_fn,
-            )?);
-        }
+    let cards_for_dr = simulation_cards_for_desired_retention(cards, desired_retention);
+    if let Some(card_update_fn) = simulation_card_update_fn(preset_router, desired_retention)? {
+        return Ok(simulate_summary_with_card_update_fn(
+            config,
+            params,
+            desired_retention,
+            None,
+            Some(cards_for_dr),
+            &card_update_fn,
+        )?);
     }
     Ok(simulate_summary(
         config,
@@ -974,15 +926,11 @@ fn simulate_workload_split_summary_for_desired_retention(
     fsrs::SimulationSummaryResult,
     HashMap<String, PresetWorkloadPoint>,
 )> {
-    let mut cards_for_dr = cards.to_vec();
-    apply_simulation_desired_retention_to_cards(&mut cards_for_dr, desired_retention);
+    let cards_for_dr = simulation_cards_for_desired_retention(cards, desired_retention);
     let preset_workload = Arc::new(Mutex::new(HashMap::<String, PresetWorkloadPoint>::new()));
     let event_fn =
         preset_workload_event_fn(preset_router, fallback_preset_name, preset_workload.clone())?;
-    let card_update_fn = preset_router
-        .map(|router| router.card_update_fn_for_simulation(desired_retention))
-        .transpose()?
-        .flatten();
+    let card_update_fn = simulation_card_update_fn(preset_router, desired_retention)?;
     let result = simulate_summary_with_card_update_and_event_fn(
         config,
         params,
@@ -998,7 +946,7 @@ fn simulate_workload_split_summary_for_desired_retention(
         .unwrap_or_else(|_| unreachable!("simulation event recorder should not be shared"))
         .into_inner()
         .unwrap_or_else(|err| err.into_inner());
-    add_final_preset_memorized(
+    accumulate_preset_memorized(
         &mut preset_workload,
         &result.cards,
         preset_router,
@@ -1014,29 +962,14 @@ fn preset_workload_event_fn(
     fallback_preset_name: &str,
     preset_workload: Arc<Mutex<HashMap<String, PresetWorkloadPoint>>>,
 ) -> Result<SimulatorEventFn> {
-    let fallback_name = preset_router
-        .map(|router| router.fallback.name.clone())
-        .unwrap_or_else(|| fallback_preset_name.to_string());
-    let presets_by_card = preset_router
-        .map(|router| {
-            router
-                .presets_by_card
-                .iter()
-                .map(|(card_id, preset)| (*card_id, preset.name.clone()))
-                .collect::<HashMap<_, _>>()
-        })
-        .unwrap_or_default();
-    let routes = preset_router
-        .map(|router| router.routes.clone())
-        .unwrap_or_default();
+    let router = preset_router.cloned();
+    let fallback_name = fallback_preset_name.to_string();
 
     Ok(SimulatorEventFn::new(
         move |card, event: SimulationEvent| {
-            let preset_name = routes
-                .iter()
-                .find(|route| route.matches(card))
-                .map(|route| route.preset.name.as_str())
-                .or_else(|| presets_by_card.get(&card.id).map(String::as_str))
+            let preset_name = router
+                .as_ref()
+                .map(|router| router.active_preset_name_for_card(card))
                 .unwrap_or(&fallback_name);
             let mut preset_workload = preset_workload
                 .lock()
@@ -1052,8 +985,8 @@ fn preset_workload_event_fn(
     ))
 }
 
-fn add_final_preset_memorized(
-    preset_workload: &mut HashMap<String, PresetWorkloadPoint>,
+fn accumulate_preset_memorized(
+    workload: &mut HashMap<String, PresetWorkloadPoint>,
     cards: &[fsrs::Card],
     preset_router: Option<&SimulationPresetRouter>,
     fallback_preset_name: &str,
@@ -1067,7 +1000,7 @@ fn add_final_preset_memorized(
         let preset_name = preset_router
             .map(|router| router.active_preset_name_for_card(card))
             .unwrap_or(fallback_preset_name);
-        let point = preset_workload.entry(preset_name.to_string()).or_default();
+        let point = workload.entry(preset_name.to_string()).or_default();
         let retrievability = card.retention_on(date);
         point.memorized += retrievability;
         point.weighted_memorized += retrievability * stability_weight(s90.of(card));
@@ -1079,21 +1012,15 @@ fn preset_reviewless_workload_for_cards(
     preset_router: Option<&SimulationPresetRouter>,
     fallback_preset_name: &str,
     date: f32,
-) -> HashMap<String, PresetReviewlessWorkloadPoint> {
-    let mut workload = HashMap::<String, PresetReviewlessWorkloadPoint>::new();
-    let mut s90 = SimulatedS90::default();
-    for card in cards {
-        if !(card.stability.is_finite() && card.stability > 0.0) {
-            continue;
-        }
-        let preset_name = preset_router
-            .map(|router| router.active_preset_name_for_card(card))
-            .unwrap_or(fallback_preset_name);
-        let point = workload.entry(preset_name.to_string()).or_default();
-        let retrievability = card.retention_on(date);
-        point.memorized += retrievability;
-        point.weighted_memorized += retrievability * stability_weight(s90.of(card));
-    }
+) -> HashMap<String, PresetWorkloadPoint> {
+    let mut workload = HashMap::new();
+    accumulate_preset_memorized(
+        &mut workload,
+        cards,
+        preset_router,
+        fallback_preset_name,
+        date,
+    );
     workload
 }
 
@@ -1276,47 +1203,30 @@ impl Card {
         parameters: &Arc<Vec<f32>>,
         single_trace: &mut SingleTraceStability,
     ) -> Option<fsrs::Card> {
-        if matches!(
-            card.queue,
-            CardQueue::New | CardQueue::PreviewRepeat | CardQueue::Suspended
-        ) {
-            return None;
-        }
-        let stability = single_trace.of(parameters, memory_state);
-        match card.queue {
+        let (last_date, due) = match card.queue {
             CardQueue::DayLearn | CardQueue::Review => {
-                let due = card.original_or_current_due();
-                let relative_due = due - days_elapsed;
-                let last_date = (relative_due - card.interval as i32).min(0) as f32;
-                Some(fsrs::Card {
-                    id: card.id.0,
-                    difficulty: memory_state.difficulty,
-                    stability,
-                    last_date,
-                    due: relative_due as f32,
-                    interval: card.interval as f32,
-                    reps: card.reps,
-                    lapses: card.lapses,
-                    desired_retention: card.desired_retention.unwrap_or(default_desired_retention),
-                    parameters: parameters.clone(),
-                })
+                let relative_due = card.original_or_current_due() - days_elapsed;
+                (
+                    (relative_due - card.interval as i32).min(0) as f32,
+                    relative_due as f32,
+                )
             }
-            CardQueue::New => None,
-            CardQueue::Learn | CardQueue::SchedBuried | CardQueue::UserBuried => Some(fsrs::Card {
-                id: card.id.0,
-                difficulty: memory_state.difficulty,
-                stability,
-                last_date: 0.0,
-                due: 0.0,
-                interval: card.interval as f32,
-                reps: card.reps,
-                lapses: card.lapses,
-                desired_retention: card.desired_retention.unwrap_or(default_desired_retention),
-                parameters: parameters.clone(),
-            }),
-            CardQueue::PreviewRepeat => None,
-            CardQueue::Suspended => None,
-        }
+            CardQueue::Learn | CardQueue::SchedBuried | CardQueue::UserBuried => (0.0, 0.0),
+            CardQueue::New | CardQueue::PreviewRepeat | CardQueue::Suspended => return None,
+        };
+        let stability = single_trace.of(parameters, memory_state);
+        Some(fsrs::Card {
+            id: card.id.0,
+            difficulty: memory_state.difficulty,
+            stability,
+            last_date,
+            due,
+            interval: card.interval as f32,
+            reps: card.reps,
+            lapses: card.lapses,
+            desired_retention: card.desired_retention.unwrap_or(default_desired_retention),
+            parameters: parameters.clone(),
+        })
     }
 }
 
@@ -1829,19 +1739,19 @@ mod tests {
         };
 
         let interval_ascending =
-            create_review_priority_fn(ReviewCardOrder::IntervalsAscending, 2).unwrap();
+            create_review_priority_fn(ReviewCardOrder::IntervalsAscending).unwrap();
         assert!(interval_ascending(&short_low_r) < interval_ascending(&long_high_r));
 
         let interval_descending =
-            create_review_priority_fn(ReviewCardOrder::IntervalsDescending, 2).unwrap();
+            create_review_priority_fn(ReviewCardOrder::IntervalsDescending).unwrap();
         assert!(interval_descending(&short_low_r) > interval_descending(&long_high_r));
 
         let retrievability_ascending =
-            create_review_priority_fn(ReviewCardOrder::RetrievabilityAscending, 2).unwrap();
+            create_review_priority_fn(ReviewCardOrder::RetrievabilityAscending).unwrap();
         assert!(retrievability_ascending(&short_low_r) < retrievability_ascending(&long_high_r));
 
         let retrievability_descending =
-            create_review_priority_fn(ReviewCardOrder::RetrievabilityDescending, 2).unwrap();
+            create_review_priority_fn(ReviewCardOrder::RetrievabilityDescending).unwrap();
         assert!(retrievability_descending(&short_low_r) > retrievability_descending(&long_high_r));
     }
 
@@ -1881,7 +1791,7 @@ mod tests {
             ..Default::default()
         };
         ascending_config.review_priority_fn =
-            create_review_priority_fn(ReviewCardOrder::IntervalsAscending, cards.len());
+            create_review_priority_fn(ReviewCardOrder::IntervalsAscending);
         let mut descending_config = SimulatorConfig {
             deck_size: cards.len(),
             learn_span: 1,
@@ -1891,7 +1801,7 @@ mod tests {
             ..Default::default()
         };
         descending_config.review_priority_fn =
-            create_review_priority_fn(ReviewCardOrder::IntervalsDescending, cards.len());
+            create_review_priority_fn(ReviewCardOrder::IntervalsDescending);
 
         let ascending = simulate_workload_for_desired_retention(
             &ascending_config,
@@ -2286,8 +2196,7 @@ mod tests {
         desired_retention: f32,
         preset_router: &SimulationPresetRouter,
     ) -> fsrs::SimulationSummaryResult {
-        let mut cards_for_dr = cards.to_vec();
-        super::apply_simulation_desired_retention_to_cards(&mut cards_for_dr, desired_retention);
+        let cards_for_dr = super::simulation_cards_for_desired_retention(cards, desired_retention);
         let card_update_fn = preset_router.card_update_fn(desired_retention).unwrap();
         fsrs::simulate_summary_with_card_update_fn(
             config,
