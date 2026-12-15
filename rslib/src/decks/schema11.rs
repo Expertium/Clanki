@@ -87,7 +87,7 @@ fn is_false(b: &bool) -> bool {
     !b
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone, Default)]
 pub struct DeckCommonSchema11 {
     #[serde(deserialize_with = "deserialize_number_from_string")]
     pub(crate) id: DeckId,
@@ -189,12 +189,9 @@ pub struct TodayAmountSchema11 {
 
 impl From<Vec<Value>> for TodayAmountSchema11 {
     fn from(mut v: Vec<Value>) -> Self {
-        let amt = v.pop().and_then(|v| v.as_i64()).unwrap_or(0);
-        let day = v.pop().and_then(|v| v.as_i64()).unwrap_or(0);
-        TodayAmountSchema11 {
-            amount: amt as i32,
-            day: day as i32,
-        }
+        let amount = v.pop().and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let day = v.pop().and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        Self { day, amount }
     }
 }
 #[derive(Serialize_tuple, Deserialize, Debug, PartialEq, Eq, Clone)]
@@ -230,20 +227,8 @@ impl Default for DeckSchema11 {
 
 impl Default for NormalDeckSchema11 {
     fn default() -> Self {
-        NormalDeckSchema11 {
-            common: DeckCommonSchema11 {
-                id: DeckId(0),
-                mtime: TimestampSecs(0),
-                name: "".to_string(),
-                usn: Usn(0),
-                study_collapsed: false,
-                browser_collapsed: false,
-                desc: "".to_string(),
-                today: Default::default(),
-                other: Default::default(),
-                dynamic: 0,
-                markdown_description: false,
-            },
+        Self {
+            common: Default::default(),
             conf: 1,
             extend_new: 0,
             extend_rev: 0,
@@ -260,23 +245,23 @@ impl Default for NormalDeckSchema11 {
 
 impl From<DeckSchema11> for Deck {
     fn from(deck: DeckSchema11) -> Self {
-        match deck {
-            DeckSchema11::Normal(d) => Deck {
-                id: d.common.id,
-                name: NativeDeckName::from_human_name(&d.common.name),
-                mtime_secs: d.common.mtime,
-                usn: d.common.usn,
-                common: (&d.common).into(),
-                kind: DeckKind::Normal(d.into()),
-            },
-            DeckSchema11::Filtered(d) => Deck {
-                id: d.common.id,
-                name: NativeDeckName::from_human_name(&d.common.name),
-                mtime_secs: d.common.mtime,
-                usn: d.common.usn,
-                common: (&d.common).into(),
-                kind: DeckKind::Filtered(d.into()),
-            },
+        let schema_common = deck.common();
+        let id = schema_common.id;
+        let name = NativeDeckName::from_human_name(&schema_common.name);
+        let mtime_secs = schema_common.mtime;
+        let usn = schema_common.usn;
+        let common = schema_common.into();
+        let kind = match deck {
+            DeckSchema11::Normal(d) => DeckKind::Normal(d.into()),
+            DeckSchema11::Filtered(d) => DeckKind::Filtered(d.into()),
+        };
+        Deck {
+            id,
+            name,
+            mtime_secs,
+            usn,
+            common,
+            kind,
         }
     }
 }
@@ -294,14 +279,10 @@ impl From<&DeckCommonSchema11> for DeckCommon {
         // study will always update 'time', but custom study may only update
         // 'rev' or 'new'
         let max_day = today.time.day.max(today.new.day).max(today.rev.day);
-        if today.lrn.day != max_day {
-            today.lrn.amount = 0;
-        }
-        if today.rev.day != max_day {
-            today.rev.amount = 0;
-        }
-        if today.new.day != max_day {
-            today.new.amount = 0;
+        for entry in [&mut today.lrn, &mut today.rev, &mut today.new] {
+            if entry.day != max_day {
+                entry.amount = 0;
+            }
         }
         DeckCommon {
             study_collapsed: common.study_collapsed,
@@ -375,7 +356,7 @@ impl From<Deck> for DeckSchema11 {
             }),
             DeckKind::Filtered(ref filt) => DeckSchema11::Filtered(FilteredDeckSchema11 {
                 resched: filt.reschedule,
-                terms: filt.search_terms.iter().map(|v| v.clone().into()).collect(),
+                terms: filt.search_terms.iter().cloned().map(Into::into).collect(),
                 separate: true,
                 delays: if filt.delays.is_empty() {
                     None

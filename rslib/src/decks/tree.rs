@@ -182,16 +182,14 @@ fn sum_counts_and_apply_limits_v3(
 }
 
 fn hide_default_deck(node: &mut DeckTreeNode) {
-    for (idx, child) in node.children.iter().enumerate() {
-        // we can hide the default if it has no children
-        if child.deck_id == 1 && child.children.is_empty() {
-            if child.level == 1 && node.children.len() == 1 {
-                // can't remove if there are no other decks
-            } else {
-                // safe to remove
-                _ = node.children.remove(idx);
-            }
-            return;
+    // we can hide the default if it has no children, unless it is the only deck
+    if let Some(idx) = node
+        .children
+        .iter()
+        .position(|child| child.deck_id == 1 && child.children.is_empty())
+    {
+        if node.children[idx].level != 1 || node.children.len() > 1 {
+            _ = node.children.remove(idx);
         }
     }
 }
@@ -225,13 +223,9 @@ pub fn get_deck_in_tree(tree: DeckTreeNode, deck_id: DeckId) -> Option<DeckTreeN
     if tree.deck_id == deck_id.0 {
         return Some(tree);
     }
-    for child in tree.children {
-        if let Some(node) = get_deck_in_tree(child, deck_id) {
-            return Some(node);
-        }
-    }
-
-    None
+    tree.children
+        .into_iter()
+        .find_map(|child| get_deck_in_tree(child, deck_id))
 }
 
 pub(crate) fn sum_deck_tree_node<T: AddAssign>(
@@ -412,13 +406,11 @@ impl Collection {
     pub(crate) fn add_missing_deck_names(&mut self, names: &[(DeckId, String)]) -> Result<usize> {
         let mut parents = HashSet::new();
         let mut missing = 0;
-        for (_id, name) in names {
+        for (_, name) in names {
             parents.insert(UniCase::new(name.as_str()));
             if let Some((immediate_parent, _)) = name.rsplit_once("::") {
-                let immediate_parent_uni = UniCase::new(immediate_parent);
-                if !parents.contains(&immediate_parent_uni) {
+                if parents.insert(UniCase::new(immediate_parent)) {
                     self.get_or_create_normal_deck(immediate_parent)?;
-                    parents.insert(immediate_parent_uni);
                     missing += 1;
                 }
             }
@@ -643,6 +635,27 @@ pub(crate) mod test {
         Ok(())
     }
 
+    fn add_filtered_deck(col: &mut Collection, name: &str) -> Result<Deck> {
+        let mut deck = Deck::new_filtered();
+        deck.name = NativeDeckName::from_native_str(name);
+        col.add_or_update_deck(&mut deck)?;
+        Ok(deck)
+    }
+
+    fn move_card_to_filtered_deck(
+        col: &mut Collection,
+        card_id: CardId,
+        deck_id: DeckId,
+    ) -> Result<()> {
+        let mut card = col.storage.get_card(card_id)?.unwrap();
+        card.original_deck_id = card.deck_id;
+        card.original_due = card.due;
+        card.deck_id = deck_id;
+        card.due = -100_000;
+        col.storage.update_card(&card)?;
+        Ok(())
+    }
+
     // Pins spec/scheduling.md#sched.rwkv-instant-waits
     #[test]
     fn rwkv_deck_tree_counts_exclude_ineligible_scored_reviews() -> Result<()> {
@@ -650,12 +663,12 @@ pub(crate) mod test {
         let mut deck = col.get_or_create_normal_deck("Default")?;
         enable_rwkv_review_counts(&mut col, &mut deck, false)?;
         let timing = col.timing_today()?;
+        let today = timing.days_elapsed as i32;
 
-        let high_r_due =
-            add_review_card(&mut col, deck.id, timing.days_elapsed as i32, 0.75, None)?;
-        let low_r_due = add_review_card(&mut col, deck.id, timing.days_elapsed as i32, 0.75, None)?;
+        let high_r_due = add_review_card(&mut col, deck.id, today, 0.75, None)?;
+        let low_r_due = add_review_card(&mut col, deck.id, today, 0.75, None)?;
         // FSRS-7 due, but not scored: RWKV-Instant does not count it
-        add_review_card(&mut col, deck.id, timing.days_elapsed as i32, 0.75, None)?;
+        add_review_card(&mut col, deck.id, today, 0.75, None)?;
 
         let tree = col.deck_tree(Some(timing.now))?;
         assert_eq!(tree.children[0].review_count, 0);
@@ -681,18 +694,9 @@ pub(crate) mod test {
         let mut parent = col.get_or_create_normal_deck("Parent")?;
         enable_rwkv_review_counts(&mut col, &mut parent, false)?;
         let timing = col.timing_today()?;
-
         let card_id = add_review_card(&mut col, parent.id, timing.days_elapsed as i32, 0.75, None)?;
-        let mut filtered = Deck::new_filtered();
-        filtered.name = NativeDeckName::from_native_str("Parent::Filtered");
-        col.add_or_update_deck(&mut filtered)?;
-
-        let mut card = col.storage.get_card(card_id)?.unwrap();
-        card.original_deck_id = card.deck_id;
-        card.original_due = card.due;
-        card.deck_id = filtered.id;
-        card.due = -100_000;
-        col.storage.update_card(&card)?;
+        let filtered = add_filtered_deck(&mut col, "Parent::Filtered")?;
+        move_card_to_filtered_deck(&mut col, card_id, filtered.id)?;
 
         col.set_rwkv_deck_count_scores(parent.id, HashMap::from([(card_id, 0.80)]))?;
 
@@ -713,28 +717,11 @@ pub(crate) mod test {
         config.inner.rwkv_review_minimum_reviews_per_day = 2;
         col.add_or_update_deck_config(&mut config)?;
         let timing = col.timing_today()?;
+        let due = timing.days_elapsed as i32 + 7;
 
-        let first = add_review_card(
-            &mut col,
-            deck.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
-        let second = add_review_card(
-            &mut col,
-            deck.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
-        let third = add_review_card(
-            &mut col,
-            deck.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
+        let first = add_review_card(&mut col, deck.id, due, 0.75, None)?;
+        let second = add_review_card(&mut col, deck.id, due, 0.75, None)?;
+        let third = add_review_card(&mut col, deck.id, due, 0.75, None)?;
         col.set_rwkv_review_queue_scores(
             deck.id,
             HashMap::from([(first, 0.80), (second, 0.90), (third, 0.95)]),
@@ -757,39 +744,14 @@ pub(crate) mod test {
         config.inner.rwkv_review_minimum_reviews_per_day = 2;
         col.add_or_update_deck_config(&mut config)?;
 
-        let mut filtered = Deck::new_filtered();
-        filtered.name = NativeDeckName::from_native_str("Parent::Filtered");
-        col.add_or_update_deck(&mut filtered)?;
-
         let timing = col.timing_today()?;
-        let moved = add_review_card(
-            &mut col,
-            source.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
-        let mut moved_card = col.storage.get_card(moved)?.unwrap();
-        moved_card.original_deck_id = moved_card.deck_id;
-        moved_card.original_due = moved_card.due;
-        moved_card.deck_id = filtered.id;
-        moved_card.due = -100_000;
-        col.storage.update_card(&moved_card)?;
+        let due = timing.days_elapsed as i32 + 7;
+        let filtered = add_filtered_deck(&mut col, "Parent::Filtered")?;
+        let moved = add_review_card(&mut col, source.id, due, 0.75, None)?;
+        move_card_to_filtered_deck(&mut col, moved, filtered.id)?;
 
-        let first_pull = add_review_card(
-            &mut col,
-            source.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
-        let second_pull = add_review_card(
-            &mut col,
-            source.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
+        let first_pull = add_review_card(&mut col, source.id, due, 0.75, None)?;
+        let second_pull = add_review_card(&mut col, source.id, due, 0.75, None)?;
         col.set_rwkv_review_queue_scores(
             parent.id,
             HashMap::from([(first_pull, 0.80), (second_pull, 0.90)]),
@@ -812,14 +774,9 @@ pub(crate) mod test {
         let mut deck = col.get_or_create_normal_deck("Default")?;
         enable_rwkv_review_counts(&mut col, &mut deck, false)?;
         let timing = col.timing_today()?;
+        let due = timing.days_elapsed as i32 + 7;
 
-        let future_low_r = add_review_card(
-            &mut col,
-            deck.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
+        let future_low_r = add_review_card(&mut col, deck.id, due, 0.75, None)?;
         col.set_rwkv_review_queue_scores(deck.id, HashMap::from([(future_low_r, 0.20)]))?;
 
         let tree = col.deck_tree(Some(timing.now))?;
@@ -833,14 +790,9 @@ pub(crate) mod test {
         let mut col = Collection::new();
         let mut deck = col.get_or_create_normal_deck("Default")?;
         let timing = col.timing_today()?;
+        let today = timing.days_elapsed as i32;
 
-        let reviewed_today = add_review_card(
-            &mut col,
-            deck.id,
-            timing.days_elapsed as i32,
-            0.75,
-            Some(timing.now),
-        )?;
+        let reviewed_today = add_review_card(&mut col, deck.id, today, 0.75, Some(timing.now))?;
         enable_rwkv_review_counts(&mut col, &mut deck, false)?;
         col.set_rwkv_review_queue_scores(deck.id, HashMap::from([(reviewed_today, 0.20)]))?;
 
@@ -863,35 +815,12 @@ pub(crate) mod test {
         enable_rwkv_review_counts(&mut col, &mut first_deck, false)?;
         enable_rwkv_review_counts(&mut col, &mut second_deck, false)?;
         let timing = col.timing_today()?;
+        let today = timing.days_elapsed as i32;
 
-        let first_high_r = add_review_card(
-            &mut col,
-            first_deck.id,
-            timing.days_elapsed as i32,
-            0.75,
-            None,
-        )?;
-        let first_low_r = add_review_card(
-            &mut col,
-            first_deck.id,
-            timing.days_elapsed as i32,
-            0.75,
-            None,
-        )?;
-        let second_high_r = add_review_card(
-            &mut col,
-            second_deck.id,
-            timing.days_elapsed as i32,
-            0.75,
-            None,
-        )?;
-        let second_low_r = add_review_card(
-            &mut col,
-            second_deck.id,
-            timing.days_elapsed as i32,
-            0.75,
-            None,
-        )?;
+        let first_high_r = add_review_card(&mut col, first_deck.id, today, 0.75, None)?;
+        let first_low_r = add_review_card(&mut col, first_deck.id, today, 0.75, None)?;
+        let second_high_r = add_review_card(&mut col, second_deck.id, today, 0.75, None)?;
+        let second_low_r = add_review_card(&mut col, second_deck.id, today, 0.75, None)?;
 
         col.set_rwkv_deck_count_scores(
             first_deck.id,
@@ -927,21 +856,10 @@ pub(crate) mod test {
         enable_rwkv_review_counts(&mut col, &mut first_deck, false)?;
         enable_rwkv_review_counts(&mut col, &mut second_deck, false)?;
         let timing = col.timing_today()?;
+        let today = timing.days_elapsed as i32;
 
-        let second_due = add_review_card(
-            &mut col,
-            second_deck.id,
-            timing.days_elapsed as i32,
-            0.75,
-            None,
-        )?;
-        let second_future = add_review_card(
-            &mut col,
-            second_deck.id,
-            timing.days_elapsed as i32 + 7,
-            0.75,
-            None,
-        )?;
+        let second_due = add_review_card(&mut col, second_deck.id, today, 0.75, None)?;
+        let second_future = add_review_card(&mut col, second_deck.id, today + 7, 0.75, None)?;
 
         // applied, the low score would count the future card
         col.set_rwkv_review_queue_scores(first_deck.id, HashMap::from([(second_future, 0.20)]))?;
