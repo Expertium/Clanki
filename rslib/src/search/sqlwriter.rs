@@ -50,13 +50,11 @@ pub(crate) struct SqlWriter<'a> {
 impl SqlWriter<'_> {
     pub(crate) fn new(col: &mut Collection, item_type: ReturnItemType) -> SqlWriter<'_> {
         let normalize_note_text = col.get_config_bool(BoolKey::NormalizeNoteText);
-        let sql = String::new();
-        let args = vec![];
         SqlWriter {
             col,
-            sql,
+            sql: String::new(),
             item_type,
-            args,
+            args: vec![],
             normalize_note_text,
             table: item_type.required_table(),
             card_id_filter_table: None,
@@ -251,7 +249,7 @@ impl SqlWriter<'_> {
                 write!(self.sql, "c.id in ({cids})").unwrap();
             }
             SearchNode::Property { operator, kind } => self.write_prop(operator, kind)?,
-            SearchNode::CustomData(key) => self.write_custom_data(key)?,
+            SearchNode::CustomData(key) => self.write_custom_data(key),
             SearchNode::WholeCollection => write!(self.sql, "true").unwrap(),
             SearchNode::Preset(name) => self.write_deck_preset(name)?,
             SearchNode::HasMemoryState => {
@@ -311,17 +309,8 @@ impl SqlWriter<'_> {
             process_text_flags.insert(ProcessTextFlags::StripClozes);
         }
 
-        let (sfld_expr, flds_expr) = if !process_text_flags.is_empty() {
-            let bits = process_text_flags.bits();
-            (
-                Cow::from(format!(
-                    "coalesce(process_text(cast(n.sfld as text), {bits}), n.sfld)"
-                )),
-                Cow::from(format!("coalesce(process_text(n.flds, {bits}), n.flds)")),
-            )
-        } else {
-            (Cow::from("n.sfld"), Cow::from("n.flds"))
-        };
+        let sfld_expr = process_text_expr("cast(n.sfld as text)", "n.sfld", &process_text_flags);
+        let flds_expr = process_text_expr("n.flds", "n.flds", &process_text_flags);
 
         if strip_clozes {
             let cloze_notetypes_only_clause = self
@@ -336,28 +325,14 @@ impl SqlWriter<'_> {
 
         if let Some(field_indicies_by_notetype) = self.included_fields_by_notetype()? {
             let field_idx_str = format!("' || ?{arg_idx} || '");
-            let other_idx_str = "%".to_string();
-
             let notetype_clause = |ctx: &UnqualifiedSearchContext| -> String {
-                let field_index_clause = |range: &Range<u32>| {
-                    let f = (0..ctx.total_fields_in_note)
-                        .filter_map(|i| {
-                            if i as u32 == range.start {
-                                Some(&field_idx_str)
-                            } else if range.contains(&(i as u32)) {
-                                None
-                            } else {
-                                Some(&other_idx_str)
-                            }
-                        })
-                        .join("\x1f");
-                    format!("{flds_expr} like '{f}' escape '\\'")
-                };
-                let mut all_field_clauses: Vec<String> = ctx
-                    .field_ranges_to_search
-                    .iter()
-                    .map(field_index_clause)
-                    .collect();
+                let mut all_field_clauses = field_like_clauses(
+                    ctx.total_fields_in_note,
+                    &ctx.field_ranges_to_search,
+                    &flds_expr,
+                    &field_idx_str,
+                    "%",
+                );
                 if !ctx.sortf_excluded {
                     all_field_clauses.push(format!("{sfld_expr} like ?{arg_idx} escape '\\'"));
                 }
@@ -509,40 +484,34 @@ impl SqlWriter<'_> {
                 self.args.push(value.clone());
                 write!(self.sql, "extract_custom_data(c.data, ?) {op} ?").unwrap();
             }
-            PropertyKind::Stability(s) => write!(
-                self.sql,
-                "(select s90 from search_exact_retrievability where cid = c.id) {op} {s}"
-            )
-            .unwrap(),
+            PropertyKind::Stability(s) => self.write_exact_retrievability("s90", op, *s),
             PropertyKind::Difficulty(d) => {
                 let d = d * 9.0 + 1.0;
                 write!(self.sql, "extract_fsrs_variable(c.data, 'd') {op} {d}").unwrap()
             }
-            PropertyKind::Retrievability(r) => write!(
-                self.sql,
-                "(select fsrs_r from search_exact_retrievability where cid = c.id) {op} {r}"
-            )
-            .unwrap(),
-            PropertyKind::RwkvRetrievability(r) => write!(
-                self.sql,
-                "(select rwkv_r from search_exact_retrievability where cid = c.id) {op} {r}"
-            )
-            .unwrap(),
-            PropertyKind::RwkvCurveRetrievability(r) => write!(
-                self.sql,
-                "(select rwkv_curve_r from search_exact_retrievability where cid = c.id) {op} {r}"
-            )
-            .unwrap(),
+            PropertyKind::Retrievability(r) => self.write_exact_retrievability("fsrs_r", op, *r),
+            PropertyKind::RwkvRetrievability(r) => {
+                self.write_exact_retrievability("rwkv_r", op, *r)
+            }
+            PropertyKind::RwkvCurveRetrievability(r) => {
+                self.write_exact_retrievability("rwkv_curve_r", op, *r)
+            }
         }
 
         Ok(())
     }
 
-    fn write_custom_data(&mut self, key: &str) -> Result<()> {
+    fn write_exact_retrievability(&mut self, column: &str, op: &str, value: f32) {
+        write!(
+            self.sql,
+            "(select {column} from search_exact_retrievability where cid = c.id) {op} {value}"
+        )
+        .unwrap();
+    }
+
+    fn write_custom_data(&mut self, key: &str) {
         self.args.push(key.to_owned());
         write!(self.sql, "extract_custom_data(c.data, ?) is not null").unwrap();
-
-        Ok(())
     }
 
     fn write_state(&mut self, state: &StateKind) -> Result<()> {
@@ -581,16 +550,8 @@ impl SqlWriter<'_> {
                 previewrepeat = CardQueue::PreviewRepeat as i8,
                 learncutoff = TimestampSecs::now().0 + (self.col.learn_ahead_secs() as i64),
             ),
-            StateKind::RwkvDue => write!(
-                self.sql,
-                "exists (select 1 from {RWKV_DUE_TABLE} rd \
-                 where rd.cid = c.id and rd.kind = 0)"
-            ),
-            StateKind::RwkvCurveDue => write!(
-                self.sql,
-                "exists (select 1 from {RWKV_DUE_TABLE} rd \
-                 where rd.cid = c.id and rd.kind = 1)"
-            ),
+            StateKind::RwkvDue => self.write_rwkv_due(0),
+            StateKind::RwkvCurveDue => self.write_rwkv_due(1),
             StateKind::UserBuried => write!(self.sql, "c.queue = {}", CardQueue::UserBuried as i8),
             StateKind::SchedBuried => {
                 write!(self.sql, "c.queue = {}", CardQueue::SchedBuried as i8)
@@ -598,6 +559,13 @@ impl SqlWriter<'_> {
         }
         .unwrap();
         Ok(())
+    }
+
+    fn write_rwkv_due(&mut self, kind: u8) -> std::fmt::Result {
+        write!(
+            self.sql,
+            "exists (select 1 from {RWKV_DUE_TABLE} rd where rd.cid = c.id and rd.kind = {kind})"
+        )
     }
 
     fn write_deck(&mut self, deck: &str) -> Result<()> {
@@ -693,10 +661,8 @@ impl SqlWriter<'_> {
             Ok(())
         } else if mode == FieldSearchMode::Regex {
             self.write_single_field_regexp(field_name, val)
-        } else if mode == FieldSearchMode::NoCombining {
-            self.write_single_field_nc(field_name, val)
         } else {
-            self.write_single_field(field_name, val)
+            self.write_single_field(field_name, val, mode == FieldSearchMode::NoCombining)
         }
     }
 
@@ -708,58 +674,6 @@ impl SqlWriter<'_> {
     fn write_all_fields(&mut self, val: &str) {
         self.args.push(format!("(?is)^{}$", to_re(val)));
         write!(self.sql, "regexp_fields(?{}, n.flds)", self.args.len()).unwrap();
-    }
-
-    fn write_single_field_nc(&mut self, field_name: &str, val: &str) -> Result<()> {
-        let field_indicies_by_notetype = self.num_fields_and_fields_indices_by_notetype(
-            field_name,
-            matches!(val, "*" | "_*" | "*_"),
-        )?;
-        if field_indicies_by_notetype.is_empty() {
-            write!(self.sql, "false").unwrap();
-            return Ok(());
-        }
-
-        let val = to_sql(val);
-        let val = without_combining(&val);
-        self.args.push(val.into());
-        let arg_idx = self.args.len();
-        let field_idx_str = format!("' || ?{arg_idx} || '");
-        let other_idx_str = "%".to_string();
-
-        let notetype_clause = |ctx: &FieldQualifiedSearchContext| -> String {
-            let field_index_clause = |range: &Range<u32>| {
-                let f = (0..ctx.total_fields_in_note)
-                    .filter_map(|i| {
-                        if i as u32 == range.start {
-                            Some(&field_idx_str)
-                        } else if range.contains(&(i as u32)) {
-                            None
-                        } else {
-                            Some(&other_idx_str)
-                        }
-                    })
-                    .join("\x1f");
-                format!(
-                    "coalesce(process_text(n.flds, {}), n.flds) like '{f}' escape '\\'",
-                    ProcessTextFlags::NoCombining.bits()
-                )
-            };
-
-            let all_field_clauses = ctx
-                .field_ranges_to_search
-                .iter()
-                .map(field_index_clause)
-                .join(" or ");
-            format!("(n.mid = {mid} and ({all_field_clauses}))", mid = ctx.ntid)
-        };
-        let all_notetype_clauses = field_indicies_by_notetype
-            .iter()
-            .map(notetype_clause)
-            .join(" or ");
-        write!(self.sql, "({all_notetype_clauses})").unwrap();
-
-        Ok(())
     }
 
     fn write_single_field_regexp(&mut self, field_name: &str, val: &str) -> Result<()> {
@@ -785,7 +699,12 @@ impl SqlWriter<'_> {
         Ok(())
     }
 
-    fn write_single_field(&mut self, field_name: &str, val: &str) -> Result<()> {
+    fn write_single_field(
+        &mut self,
+        field_name: &str,
+        val: &str,
+        no_combining: bool,
+    ) -> Result<()> {
         let field_indicies_by_notetype = self.num_fields_and_fields_indices_by_notetype(
             field_name,
             matches!(val, "*" | "_*" | "*_"),
@@ -795,37 +714,25 @@ impl SqlWriter<'_> {
             return Ok(());
         }
 
-        self.args.push(to_sql(val).into());
-        let arg_idx = self.args.len();
-        let field_idx_str = format!("' || ?{arg_idx} || '");
-        let other_idx_str = "%".to_string();
-
-        let notetype_clause = |ctx: &FieldQualifiedSearchContext| -> String {
-            let field_index_clause = |range: &Range<u32>| {
-                let f = (0..ctx.total_fields_in_note)
-                    .filter_map(|i| {
-                        if i as u32 == range.start {
-                            Some(&field_idx_str)
-                        } else if range.contains(&(i as u32)) {
-                            None
-                        } else {
-                            Some(&other_idx_str)
-                        }
-                    })
-                    .join("\x1f");
-                format!("n.flds like '{f}' escape '\\'")
-            };
-
-            let all_field_clauses = ctx
-                .field_ranges_to_search
-                .iter()
-                .map(field_index_clause)
-                .join(" or ");
-            format!("(n.mid = {mid} and ({all_field_clauses}))", mid = ctx.ntid)
+        let val = to_sql(val);
+        let val = if no_combining {
+            without_combining(&val).into_owned()
+        } else {
+            val.into_owned()
         };
+        self.args.push(val);
+        let arg_idx = self.args.len();
+        let flags = if no_combining {
+            ProcessTextFlags::NoCombining
+        } else {
+            ProcessTextFlags::empty()
+        };
+        let flds_expr = process_text_expr("n.flds", "n.flds", &flags);
+        let field_idx_str = format!("' || ?{arg_idx} || '");
+
         let all_notetype_clauses = field_indicies_by_notetype
             .iter()
-            .map(notetype_clause)
+            .map(|ctx| field_qualified_notetype_clause(ctx, &flds_expr, &field_idx_str))
             .join(" or ");
         write!(self.sql, "({all_notetype_clauses})").unwrap();
 
@@ -990,13 +897,8 @@ impl SqlWriter<'_> {
             .storage
             .note_fields_by_checksum(ntid, csum)?
             .into_iter()
-            .filter_map(|(nid, field)| {
-                if strip_html_preserving_media_filenames(&field) == text_nohtml {
-                    Some(nid)
-                } else {
-                    None
-                }
-            })
+            .filter(|(_, field)| strip_html_preserving_media_filenames(field) == text_nohtml)
+            .map(|(nid, _)| nid)
             .collect();
 
         self.sql += "n.id in ";
@@ -1040,18 +942,16 @@ impl SqlWriter<'_> {
     }
 
     fn write_regex(&mut self, word: &str, no_combining: bool) -> Result<()> {
-        let flds_expr = if no_combining {
-            Cow::from(format!(
-                "coalesce(process_text(n.flds, {}), n.flds)",
-                ProcessTextFlags::NoCombining.bits()
-            ))
+        let flags = if no_combining {
+            ProcessTextFlags::NoCombining
         } else {
-            Cow::from("n.flds")
+            ProcessTextFlags::empty()
         };
+        let flds_expr = process_text_expr("n.flds", "n.flds", &flags);
         let word = if no_combining {
             without_combining(word)
         } else {
-            std::borrow::Cow::Borrowed(word)
+            Cow::Borrowed(word)
         };
         self.args.push(format!(r"(?i){word}"));
         let arg_idx = self.args.len();
@@ -1087,8 +987,7 @@ impl SqlWriter<'_> {
     }
 
     fn write_deck_preset(&mut self, name: &str) -> Result<()> {
-        let dcid = self.col.storage.get_deck_config_id_by_name(name)?;
-        if dcid.is_none() {
+        let Some(dcid) = self.col.storage.get_deck_config_id_by_name(name)? else {
             write!(self.sql, "false").unwrap();
             return Ok(());
         };
@@ -1099,17 +998,70 @@ impl SqlWriter<'_> {
             .storage
             .get_all_decks()?
             .into_iter()
-            .filter_map(|d| {
-                if d.config_id() == dcid {
-                    Some(d.id)
-                } else {
-                    None
-                }
-            });
+            .filter(|d| d.config_id() == Some(dcid))
+            .map(|d| d.id);
         ids_to_string(&mut str_ids, deck_ids);
         write!(self.sql, "(c.did in {str_ids} or c.odid in {str_ids})").unwrap();
         Ok(())
     }
+}
+
+fn process_text_expr(
+    column: &str,
+    fallback: &'static str,
+    flags: &ProcessTextFlags,
+) -> Cow<'static, str> {
+    if flags.is_empty() {
+        fallback.into()
+    } else {
+        format!(
+            "coalesce(process_text({column}, {}), {fallback})",
+            flags.bits()
+        )
+        .into()
+    }
+}
+
+fn field_like_clauses(
+    total_fields_in_note: usize,
+    field_ranges_to_search: &[Range<u32>],
+    flds_expr: &str,
+    field_idx_str: &str,
+    other_idx_str: &str,
+) -> Vec<String> {
+    field_ranges_to_search
+        .iter()
+        .map(|range| {
+            let f = (0..total_fields_in_note)
+                .filter_map(|i| {
+                    if i as u32 == range.start {
+                        Some(field_idx_str)
+                    } else if range.contains(&(i as u32)) {
+                        None
+                    } else {
+                        Some(other_idx_str)
+                    }
+                })
+                .join("\x1f");
+            format!("{flds_expr} like '{f}' escape '\\'")
+        })
+        .collect()
+}
+
+fn field_qualified_notetype_clause(
+    ctx: &FieldQualifiedSearchContext,
+    flds_expr: &str,
+    field_idx_str: &str,
+) -> String {
+    let all_field_clauses = field_like_clauses(
+        ctx.total_fields_in_note,
+        &ctx.field_ranges_to_search,
+        flds_expr,
+        field_idx_str,
+        "%",
+    )
+    .join(" or ");
+    format!("(n.mid = {mid} and ({all_field_clauses}))", mid = ctx.ntid)
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -1155,12 +1107,10 @@ impl<
     fn collect_ranges(self, join: bool) -> Vec<Range<Self::Item>> {
         let mut result = Vec::new();
         let mut iter = self.into_iter();
-        let next = iter.next();
-        if next.is_none() {
+        let Some(mut start) = iter.next() else {
             return result;
-        }
-        let mut start = next.unwrap();
-        let mut end = next.unwrap();
+        };
+        let mut end = start;
 
         for i in iter {
             if join && i == end + 1.into() {
@@ -1203,8 +1153,7 @@ struct UnqualifiedRegexSearchContext {
 impl Node {
     fn required_table(&self) -> RequiredTable {
         match self {
-            Node::And => RequiredTable::CardsOrNotes,
-            Node::Or => RequiredTable::CardsOrNotes,
+            Node::And | Node::Or => RequiredTable::CardsOrNotes,
             Node::Not(node) => node.required_table(),
             Node::Group(nodes) => nodes.iter().fold(RequiredTable::CardsOrNotes, |cur, node| {
                 cur.combine(node.required_table())
@@ -1217,37 +1166,36 @@ impl Node {
 impl SearchNode {
     fn required_table(&self) -> RequiredTable {
         match self {
-            SearchNode::AddedInDays(_) => RequiredTable::Cards,
-            SearchNode::IntroducedInDays(_) => RequiredTable::Cards,
-            SearchNode::Deck(_) => RequiredTable::Cards,
-            SearchNode::DeckIdsWithoutChildren(_) => RequiredTable::Cards,
-            SearchNode::DeckIdWithChildren(_) => RequiredTable::Cards,
-            SearchNode::Rated { .. } => RequiredTable::Cards,
-            SearchNode::FirstGrade(_) => RequiredTable::Cards,
-            SearchNode::State(_) => RequiredTable::Cards,
-            SearchNode::Flag(_) => RequiredTable::Cards,
-            SearchNode::CardIds(_) => RequiredTable::Cards,
-            SearchNode::Property { .. } => RequiredTable::Cards,
-            SearchNode::CustomData { .. } => RequiredTable::Cards,
-            SearchNode::Preset(_) => RequiredTable::Cards,
-            SearchNode::HasMemoryState => RequiredTable::Cards,
+            SearchNode::AddedInDays(_)
+            | SearchNode::IntroducedInDays(_)
+            | SearchNode::Deck(_)
+            | SearchNode::DeckIdsWithoutChildren(_)
+            | SearchNode::DeckIdWithChildren(_)
+            | SearchNode::Rated { .. }
+            | SearchNode::FirstGrade(_)
+            | SearchNode::State(_)
+            | SearchNode::Flag(_)
+            | SearchNode::CardIds(_)
+            | SearchNode::Property { .. }
+            | SearchNode::CustomData { .. }
+            | SearchNode::Preset(_)
+            | SearchNode::HasMemoryState => RequiredTable::Cards,
 
-            SearchNode::UnqualifiedText(_) => RequiredTable::Notes,
-            SearchNode::SingleField { .. } => RequiredTable::Notes,
-            SearchNode::NumericField { .. } => RequiredTable::Notes,
-            SearchNode::NumericFieldRange { .. } => RequiredTable::Notes,
-            SearchNode::Tag { .. } => RequiredTable::Notes,
-            SearchNode::Duplicates { .. } => RequiredTable::Notes,
-            SearchNode::Regex(_) => RequiredTable::Notes,
-            SearchNode::NoCombining(_) => RequiredTable::Notes,
-            SearchNode::StripClozes(_) => RequiredTable::Notes,
-            SearchNode::WordBoundary(_) => RequiredTable::Notes,
-            SearchNode::NotetypeId(_) => RequiredTable::Notes,
-            SearchNode::Notetype(_) => RequiredTable::Notes,
-            SearchNode::EditedInDays(_) => RequiredTable::Notes,
+            SearchNode::UnqualifiedText(_)
+            | SearchNode::SingleField { .. }
+            | SearchNode::NumericField { .. }
+            | SearchNode::NumericFieldRange { .. }
+            | SearchNode::Tag { .. }
+            | SearchNode::Duplicates { .. }
+            | SearchNode::Regex(_)
+            | SearchNode::NoCombining(_)
+            | SearchNode::StripClozes(_)
+            | SearchNode::WordBoundary(_)
+            | SearchNode::NotetypeId(_)
+            | SearchNode::Notetype(_)
+            | SearchNode::EditedInDays(_) => RequiredTable::Notes,
 
-            SearchNode::NoteIds(_) => RequiredTable::CardsOrNotes,
-            SearchNode::WholeCollection => RequiredTable::CardsOrNotes,
+            SearchNode::NoteIds(_) | SearchNode::WholeCollection => RequiredTable::CardsOrNotes,
 
             SearchNode::CardTemplate(_) => RequiredTable::CardsAndNotes,
         }
