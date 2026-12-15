@@ -61,11 +61,9 @@ export const drawEllipse = (canvas: fabric.Canvas): void => {
         if (!isDown) {
             return;
         }
-        const pointer = canvas.getPointer(o.e);
-        let rx = Math.abs(origX - pointer.x) / 2;
-        let ry = Math.abs(origY - pointer.y) / 2;
-        const x = pointer.x;
-        const y = pointer.y;
+        const { x, y } = canvas.getPointer(o.e);
+        let rx = Math.abs(origX - x) / 2;
+        let ry = Math.abs(origY - y) / 2;
 
         if (rx > ellipse.strokeWidth) {
             rx -= ellipse.strokeWidth / 2;
@@ -74,19 +72,12 @@ export const drawEllipse = (canvas: fabric.Canvas): void => {
             ry -= ellipse.strokeWidth / 2;
         }
 
-        if (x < origX) {
-            ellipse.set({ originX: "right" });
-        } else {
-            ellipse.set({ originX: "left" });
-        }
-
-        if (y < origY) {
-            ellipse.set({ originY: "bottom" });
-        } else {
-            ellipse.set({ originY: "top" });
-        }
-
-        ellipse.set({ rx: rx, ry: ry });
+        ellipse.set({
+            originX: x < origX ? "right" : "left",
+            originY: y < origY ? "bottom" : "top",
+            rx,
+            ry,
+        });
 
         canvas.renderAll();
     });

@@ -23,15 +23,8 @@ type UndoState = {
 
 const shapeType = ["rect", "ellipse", "i-text", "group"];
 
-const validShape = (shape: fabric.Object): boolean => {
-    if (shape.width! <= 5 || shape.height! <= 5) {
-        return false;
-    }
-    if (shapeType.indexOf(shape.type!) === -1) {
-        return false;
-    }
-    return true;
-};
+const validShape = (shape: fabric.Object): boolean =>
+    shape.width! > 5 && shape.height! > 5 && shapeType.includes(shape.type!);
 
 class UndoStack {
     private stack: string[] = [];

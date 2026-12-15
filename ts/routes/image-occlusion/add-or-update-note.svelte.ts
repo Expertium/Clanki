@@ -10,7 +10,7 @@ import { exportShapesToClozeDeletions } from "./shapes/to-cloze";
 import { notesDataStore, tagsWritable } from "./store";
 import { showToast } from "./toast-utils.svelte";
 
-export const addOrUpdateNote = async function(
+export async function addOrUpdateNote(
     mode: IOMode,
     occludeInactive: boolean,
 ): Promise<void> {
@@ -21,11 +21,8 @@ export const addOrUpdateNote = async function(
 
     const fieldsData: { id: string; title: string; divValue: string; textareaValue: string }[] = get(notesDataStore);
     const tags = get(tagsWritable);
-    let header = fieldsData[0].textareaValue;
-    let backExtra = fieldsData[1].textareaValue;
-
-    header = header ? `<div>${header}</div>` : "";
-    backExtra = backExtra ? `<div>${backExtra}</div>` : "";
+    const header = fieldsData[0].textareaValue ? `<div>${fieldsData[0].textareaValue}</div>` : "";
+    const backExtra = fieldsData[1].textareaValue ? `<div>${fieldsData[1].textareaValue}</div>` : "";
 
     if (mode.kind == "edit") {
         const result = await updateImageOcclusionNote({
@@ -50,11 +47,9 @@ export const addOrUpdateNote = async function(
         });
         showResult(null, noteCount);
     }
-};
+}
 
-// show toast message
 const showResult = (noteId: bigint | null, count: number) => {
-    const message = noteId ? tr.browsingCardsUpdated({ count: count }) : tr.importingCardsAdded({ count: count });
-    const type = "success" as "error" | "success";
-    showToast(message, type);
+    const message = noteId ? tr.browsingCardsUpdated({ count }) : tr.importingCardsAdded({ count });
+    showToast(message, "success");
 };

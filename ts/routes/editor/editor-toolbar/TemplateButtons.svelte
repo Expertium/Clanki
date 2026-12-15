@@ -53,17 +53,21 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         resolve?.(media);
     }
 
+    function waitForLegacyMedia(command: string): void {
+        [mediaPromise, resolve] = promiseWithResolver<string>();
+        ($focusedInput as RichTextInputAPI).editable.focusHandler.focus.on(
+            async () => setFormat("inserthtml", await mediaPromise),
+            { once: true },
+        );
+        bridgeCommand(command);
+    }
+
     async function attachMediaOnFocus(): Promise<void> {
         if (disabled) {
             return;
         }
         if (isLegacy) {
-            [mediaPromise, resolve] = promiseWithResolver<string>();
-            ($focusedInput as RichTextInputAPI).editable.focusHandler.focus.on(
-                async () => setFormat("inserthtml", await mediaPromise),
-                { once: true },
-            );
-            bridgeCommand("attach");
+            waitForLegacyMedia("attach");
         } else {
             const path = await openFilePickerForMedia();
             await attachPath(path);
@@ -81,12 +85,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             return;
         }
         if (isLegacy) {
-            [mediaPromise, resolve] = promiseWithResolver<string>();
-            ($focusedInput as RichTextInputAPI).editable.focusHandler.focus.on(
-                async () => setFormat("inserthtml", await mediaPromise),
-                { once: true },
-            );
-            bridgeCommand("record");
+            waitForLegacyMedia("record");
         } else {
             const path = (await recordAudio({})).val;
             await attachPath(path);

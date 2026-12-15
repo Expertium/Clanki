@@ -44,23 +44,16 @@ export function extractShapesFromClozedField(
 /** Locate all cloze divs in the review screen for the given selector, and convert them into BaseShapes.
  */
 export function extractShapesFromRenderedClozes(selector: string): Shape[] {
-    return Array.from(document.querySelectorAll(selector)).flatMap((cloze) => {
-        if (cloze instanceof HTMLDivElement) {
-            return extractShapeFromRenderedCloze(cloze) ?? [];
-        } else {
-            return [];
-        }
-    });
+    return Array.from(document.querySelectorAll(selector)).flatMap((cloze) =>
+        cloze instanceof HTMLDivElement
+            ? extractShapeFromRenderedCloze(cloze) ?? []
+            : []
+    );
 }
 
 function extractShapeFromRenderedCloze(cloze: HTMLDivElement): Shape | null {
     const type = cloze.dataset.shape!;
-    if (
-        type !== "rect"
-        && type !== "ellipse"
-        && type !== "polygon"
-        && type !== "text"
-    ) {
+    if (!isValidType(type)) {
         return null;
     }
     const props = {
@@ -88,13 +81,13 @@ function isValidType(type: string): type is ShapeType {
     return ["rect", "ellipse", "polygon", "text"].includes(type);
 }
 
+function parseCoordinate(value: string): number {
+    return parseFloat(Number.isNaN(Number(value)) ? ".0000" : value);
+}
+
 function buildShape(type: ShapeType, props: Record<string, any>): Shape {
-    props.left = parseFloat(
-        Number.isNaN(Number(props.left)) ? ".0000" : props.left,
-    );
-    props.top = parseFloat(
-        Number.isNaN(Number(props.top)) ? ".0000" : props.top,
-    );
+    props.left = parseCoordinate(props.left);
+    props.top = parseCoordinate(props.top);
     props.angle = storedToAngle(props.angle) ?? 0;
     switch (type) {
         case "rect": {

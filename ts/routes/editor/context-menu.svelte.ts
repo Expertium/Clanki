@@ -18,16 +18,11 @@ import { EditorState } from "./types";
 async function getFieldSelection(focusedInput: EditingInputAPI): Promise<string | null> {
     if (editingInputIsRichText(focusedInput)) {
         const selection = getSelection(await focusedInput.element);
-        if (selection && selection.toString()) {
-            return selection.toString();
-        }
-    } else if (editingInputIsPlainText(focusedInput)) {
-        const selection = (await focusedInput.codeMirror.editor).getSelection();
-        if (selection) {
-            return selection;
-        }
+        return selection?.toString() || null;
     }
-
+    if (editingInputIsPlainText(focusedInput)) {
+        return (await focusedInput.codeMirror.editor).getSelection() || null;
+    }
     return null;
 }
 
@@ -111,9 +106,7 @@ export function setupContextMenu(): [
             });
         }
 
-        if (contextMenuItems.length > 0) {
-            contextMenu?.show(event);
-        }
+        contextMenu?.show(event);
     }
 
     return [onContextMenu, contextMenuItems];

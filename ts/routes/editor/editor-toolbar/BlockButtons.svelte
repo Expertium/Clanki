@@ -41,32 +41,25 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     export let api = {};
 
-    const outdentKeyCombination = "Control+Shift+,";
-    function outdentListItem() {
+    function changeListIndent(command: "indent" | "outdent"): void {
         if (getListItem(document.activeElement!.shadowRoot!)) {
-            execCommand("outdent");
+            execCommand(command);
         } else {
             alert("Indent/unindent currently only works with lists.");
         }
     }
 
+    const outdentKeyCombination = "Control+Shift+,";
     const indentKeyCombination = "Control+Shift+.";
-    function indentListItem() {
-        if (getListItem(document.activeElement!.shadowRoot!)) {
-            execCommand("indent");
-        } else {
-            alert("Indent/unindent currently only works with lists.");
-        }
-    }
 
     onMount(() => {
         registerShortcut((event: KeyboardEvent) => {
             preventDefault(event);
-            indentListItem();
+            changeListIndent("indent");
         }, indentKeyCombination);
         registerShortcut((event: KeyboardEvent) => {
             preventDefault(event);
-            outdentListItem();
+            changeListIndent("outdent");
         }, outdentKeyCombination);
     });
 
@@ -203,7 +196,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                                 )})"
                                 {disabled}
                                 flipX={rtl}
-                                on:click={outdentListItem}
+                                on:click={() => changeListIndent("outdent")}
                                 --border-left-radius="5px"
                                 --border-right-radius="0px"
                             >
@@ -216,7 +209,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                                 )})"
                                 {disabled}
                                 flipX={rtl}
-                                on:click={indentListItem}
+                                on:click={() => changeListIndent("indent")}
                                 --border-right-radius="5px"
                             >
                                 <Icon icon={indentIcon} />

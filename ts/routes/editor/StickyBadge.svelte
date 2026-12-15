@@ -10,8 +10,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     import Badge from "$lib/components/Badge.svelte";
     import Icon from "$lib/components/Icon.svelte";
-    import { stickyIconHollow } from "$lib/components/icons";
-    import { stickyIconSolid } from "$lib/components/icons";
+    import { stickyIconHollow, stickyIconSolid } from "$lib/components/icons";
 
     import { context as editorFieldContext } from "./EditorField.svelte";
     import type { Note } from "@generated/anki/notes_pb";
@@ -44,12 +43,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    function shortcut(target: HTMLElement): () => void {
-        return registerShortcut(toggle, keyCombination, { target });
-    }
-
     onMount(() => {
-        editorField.element.then(shortcut);
+        editorField.element.then((target) => {
+            registerShortcut(toggle, keyCombination, { target });
+        });
     });
 </script>
 

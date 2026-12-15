@@ -42,26 +42,20 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     });
 
     function init(_node: HTMLDivElement) {
-        if (mode.kind == "add") {
-            if ("clonedNoteId" in mode) {
-                // Editing occlusions on a new note cloned from an existing note via "Create copy"
-                setupMaskEditorForEdit(mode.clonedNoteId, onImageLoaded).then(
-                    (canvas1) => {
-                        canvas = canvas1;
-                    },
-                );
-            } else {
-                // Editing occlusions on a new note through the "Add" window
-                setupMaskEditor(mode.imagePath, onImageLoaded).then((canvas1) => {
-                    canvas = canvas1;
-                });
-            }
+        let setupEditor: Promise<fabric.Canvas>;
+        if (mode.kind !== "add") {
+            // Existing note through the "Browser" window
+            setupEditor = setupMaskEditorForEdit(mode.noteId, onImageLoaded);
+        } else if ("clonedNoteId" in mode) {
+            // New note cloned from an existing note via "Create copy"
+            setupEditor = setupMaskEditorForEdit(mode.clonedNoteId, onImageLoaded);
         } else {
-            // Editing occlusions on an existing note through the "Browser" window
-            setupMaskEditorForEdit(mode.noteId, onImageLoaded).then((canvas1) => {
-                canvas = canvas1;
-            });
+            // New note through the "Add" window
+            setupEditor = setupMaskEditor(mode.imagePath, onImageLoaded);
         }
+        setupEditor.then((canvas1) => {
+            canvas = canvas1;
+        });
     }
 
     onMount(() => {

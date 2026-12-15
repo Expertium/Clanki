@@ -33,13 +33,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let newlineShortcut: string;
 
     const configuration = {
-        ...Object.assign({}, baseOptions, {
-            extraKeys: {
-                ...(baseOptions.extraKeys as CodeMirrorLib.KeyMap),
-                [acceptShortcut]: noop,
-                [newlineShortcut]: noop,
-            },
-        }),
+        ...baseOptions,
+        extraKeys: {
+            ...(baseOptions.extraKeys as CodeMirrorLib.KeyMap),
+            [acceptShortcut]: noop,
+            [newlineShortcut]: noop,
+        },
         placeholder: tr.editingMathjaxPlaceholder({
             accept: getPlatformString(acceptShortcut),
             newline: getPlatformString(newlineShortcut),

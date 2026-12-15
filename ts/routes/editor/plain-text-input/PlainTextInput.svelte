@@ -58,7 +58,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         mode: htmlanki,
         ...baseOptions,
         ...gutterOptions,
-        ...{ autoCloseTags: $closeHTMLTags },
+        autoCloseTags: $closeHTMLTags,
     };
 
     const { focusedInput } = noteEditorContext.get();

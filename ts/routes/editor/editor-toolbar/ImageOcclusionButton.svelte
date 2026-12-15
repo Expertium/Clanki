@@ -24,6 +24,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { toggleMaskEditorKeyCombination } from "../../image-occlusion/tools/shortcuts";
 
     export let api = {};
+
+    function toggleMaskEditor(): void {
+        $ioMaskEditorVisible = !$ioMaskEditorVisible;
+    }
 </script>
 
 <ButtonGroup>
@@ -38,18 +42,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             <IconButton
                 id="io-mask-btn"
                 class={$ioMaskEditorVisible ? "active-io-btn" : ""}
-                on:click={() => {
-                    $ioMaskEditorVisible = !$ioMaskEditorVisible;
-                }}
+                on:click={toggleMaskEditor}
                 tooltip="{tr.editingImageOcclusionToggleMaskEditor()} ({toggleMaskEditorKeyCombination})"
             >
                 <Icon icon={mdiViewDashboard} />
             </IconButton>
             <Shortcut
                 keyCombination={toggleMaskEditorKeyCombination}
-                on:action={() => {
-                    $ioMaskEditorVisible = !$ioMaskEditorVisible;
-                }}
+                on:action={toggleMaskEditor}
             />
         </ButtonGroupItem>
         <ButtonGroupItem>
@@ -59,8 +59,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 on:click={() => {
                     if (confirm(tr.editingImageOcclusionConfirmReset())) {
                         globalThis.resetIOImageLoaded();
-                    } else {
-                        return;
                     }
                 }}
                 tooltip={tr.editingImageOcclusionReset()}

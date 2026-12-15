@@ -26,22 +26,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const { removeFormats } = editorToolbarContext.get();
 
-    function filterForKeys(formats: RemoveFormat[], value: boolean): string[] {
-        return formats
-            .filter((format) => format.active === value)
-            .map((format) => format.key);
-    }
-
-    let activeKeys: string[];
-    $: activeKeys = filterForKeys($removeFormats, true);
-
-    let inactiveKeys: string[];
-    $: inactiveKeys = filterForKeys($removeFormats, false);
-
-    let showFormats: RemoveFormat[];
-    $: showFormats = $removeFormats.filter(
-        (format: RemoveFormat): boolean => format.show,
-    );
+    $: activeKeys = $removeFormats
+        .filter((format) => format.active)
+        .map((format) => format.key);
+    $: inactiveKeys = $removeFormats
+        .filter((format) => !format.active)
+        .map((format) => format.key);
+    $: showFormats = $removeFormats.filter((format) => format.show);
 
     function remove(): void {
         surrounder.remove(activeKeys, inactiveKeys);

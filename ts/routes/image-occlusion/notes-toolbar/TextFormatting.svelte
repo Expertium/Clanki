@@ -36,10 +36,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             action: "underline",
         },
     ];
-
-    const textFormat = (tool: { name; title; icon; action }) => {
-        execCommand(tool.action, false, tool.name);
-    };
 </script>
 
 {#each textFormatting as tool}
@@ -48,10 +44,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         class="note-tool-icon-button {tool.name === 'b' ? 'left-border-radius' : ''}"
         {iconSize}
         tooltip={tool.title}
-        on:click={() => {
-            // setActiveTool(tool);
-            textFormat(tool);
-        }}
+        on:click={() => execCommand(tool.action, false, tool.name)}
     >
         <Icon icon={tool.icon} />
     </IconButton>

@@ -29,7 +29,7 @@ export const addShapeGroup = (
     shapes: Shape[],
 ): void => {
     const group = new fabric.Group();
-    shapes.map((shape) => {
+    shapes.forEach((shape) => {
         const fabricShape = shape.toFabric(boundingBox.getBoundingRect(true));
         addBorder(fabricShape);
         group.addWithUpdate(fabricShape);

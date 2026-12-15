@@ -56,10 +56,9 @@ export class Text extends Shape {
     }
 
     toNormal(size: Size): Text {
-        const fontSize = this.fontSize ? this.fontSize : TEXT_FONT_SIZE;
         return new Text({
             ...this,
-            fontSize: fontSize / size.height,
+            fontSize: (this.fontSize || TEXT_FONT_SIZE) / size.height,
             ...super.normalPosition(size),
         });
     }

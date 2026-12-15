@@ -43,15 +43,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const radius = "5px";
     function getBorderRadius(index: number, length: number): string {
-        if (index === 0 && length === 1) {
-            return `--border-left-radius: ${radius}; --border-right-radius: ${radius}; `;
-        } else if (index === 0) {
-            return `--border-left-radius: ${radius}; --border-right-radius: 0; `;
-        } else if (index === length - 1) {
-            return `--border-left-radius: 0; --border-right-radius: ${radius}; `;
-        } else {
-            return "--border-left-radius: 0; --border-right-radius: 0; ";
-        }
+        const left = index === 0 ? radius : "0";
+        const right = index === length - 1 ? radius : "0";
+        return `--border-left-radius: ${left}; --border-right-radius: ${right}; `;
     }
 </script>
 
