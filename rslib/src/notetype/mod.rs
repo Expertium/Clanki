@@ -661,7 +661,11 @@ impl Notetype {
     pub(crate) fn cloze_fields(&self) -> HashSet<usize> {
         if !self.is_cloze() {
             HashSet::new()
-        } else if let Some((Some(front), _)) = self.parsed_templates().first() {
+        } else if let Some(front) = self
+            .templates
+            .first()
+            .and_then(|template| template.parsed_question())
+        {
             front
                 .all_referenced_cloze_field_names()
                 .iter()
@@ -820,6 +824,27 @@ impl Collection {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn cloze_fields_reads_the_first_template_question_only() {
+        let mut nt = Notetype {
+            config: Notetype::new_cloze_config(),
+            ..Default::default()
+        };
+        nt.add_field("Text");
+        nt.add_field("Back Extra");
+        nt.add_template("Cloze", "{{cloze:Text}}", "{{cloze:Back Extra}}");
+        assert_eq!(nt.cloze_fields(), HashSet::from([0]));
+
+        let mut answer_only = Notetype {
+            config: Notetype::new_cloze_config(),
+            ..Default::default()
+        };
+        answer_only.add_field("Text");
+        answer_only.add_field("Back Extra");
+        answer_only.add_template("Cloze", "{{Text}}", "{{cloze:Back Extra}}");
+        assert!(answer_only.cloze_fields().is_empty());
+    }
 
     #[test]
     fn update_templates_after_removing_crucial_fields() {
