@@ -2,25 +2,28 @@
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import copy
-import os
 import time
-from collections.abc import Callable
-from typing import Dict
 
-import pytest
-
-from anki import hooks
+import anki.collection
 from anki.consts import *
 from anki.decks import DeckId
 from anki.lang import without_unicode_isolation
 from anki.scheduler import UnburyDeck
 from anki.utils import int_time
-from tests.shared import getEmptyCol as getEmptyColOrig
+from tests.shared import getEmptyCol
 
 
-def getEmptyCol():
-    col = getEmptyColOrig()
-    return col
+def add_note(col, front, back=None, *, deck=None):
+    note = col.newNote()
+    note["Front"] = front
+    if back is not None:
+        note["Back"] = back
+    if deck is not None:
+        note_type = note.note_type()
+        note_type["did"] = col.decks.id(deck)
+        col.models.update_dict(note_type)
+    col.addNote(note)
+    return note
 
 
 def test_clock():
@@ -38,10 +41,7 @@ def test_new():
     col = getEmptyCol()
     assert col.sched.newCount == 0
     # add a note
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
+    add_note(col, "one", "two")
     assert col.sched.newCount == 1
     # fetch it
     c = col.sched.getCard()
@@ -54,28 +54,6 @@ def test_new():
     assert c.queue == QUEUE_TYPE_LRN
     assert c.type == CARD_TYPE_LRN
     assert c.due >= t
-
-    # disabled for now, as the learn fudging makes this randomly fail
-    # # the default order should ensure siblings are not seen together, and
-    # # should show all cards
-    # m = col.models.current(); mm = col.models
-    # t = mm.new_template("Reverse")
-    # t['qfmt'] = "{{Back}}"
-    # t['afmt'] = "{{Front}}"
-    # mm.add_template(m, t)
-    # mm.save(m)
-    # note = col.newNote()
-    # note['Front'] = u"2"; note['Back'] = u"2"
-    # col.addNote(note)
-    # note = col.newNote()
-    # note['Front'] = u"3"; note['Back'] = u"3"
-    # col.addNote(note)
-    # col.reset()
-    # qs = ("2", "3", "2", "3")
-    # for n in range(4):
-    #     c = col.sched.getCard()
-    #     assert qs[n] in c.question()
-    #     col.sched.answerCard(c, 2)
 
 
 def test_newLimits():
@@ -112,9 +90,7 @@ def test_newLimits():
 
 def test_newBoxes():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
+    add_note(col, "one")
     c = col.sched.getCard()
     conf = col.sched._cardConf(c)
     conf["new"]["delays"] = [1, 2, 3, 4, 5]
@@ -129,10 +105,7 @@ def test_newBoxes():
 def test_learn():
     col = getEmptyCol()
     # add a note
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
+    add_note(col, "one", "two")
     # set as a new card and rebuild queues
     col.db.execute(f"update cards set queue={QUEUE_TYPE_NEW}, type={CARD_TYPE_NEW}")
     # sched.getCard should return it, since it's due in the past
@@ -187,10 +160,7 @@ def test_learn():
 
 def test_relearn():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     c.ivl = 100
     c.due = col.sched.today
     c.queue = CARD_TYPE_REV
@@ -213,10 +183,7 @@ def test_relearn():
 
 def test_relearn_no_steps():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     c.ivl = 100
     c.due = col.sched.today
     c.queue = CARD_TYPE_REV
@@ -236,12 +203,8 @@ def test_relearn_no_steps():
 def test_learn_collapsed():
     col = getEmptyCol()
     # add 2 notes
-    note = col.newNote()
-    note["Front"] = "1"
-    col.addNote(note)
-    note = col.newNote()
-    note["Front"] = "2"
-    col.addNote(note)
+    add_note(col, "1")
+    add_note(col, "2")
     # set as a new card and rebuild queues
     col.db.execute(f"update cards set queue={QUEUE_TYPE_NEW}, type={CARD_TYPE_NEW}")
     # should get '1' first
@@ -262,12 +225,8 @@ def test_learn_collapsed():
 def test_learn_day():
     col = getEmptyCol()
     # add a note
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    note = col.newNote()
-    note["Front"] = "two"
-    col.addNote(note)
+    add_note(col, "one")
+    add_note(col, "two")
     c = col.sched.getCard()
     conf = col.sched._cardConf(c)
     conf["new"]["delays"] = [1, 10, 1440, 2880]
@@ -325,12 +284,8 @@ def test_learn_day():
 def test_reviews():
     col = getEmptyCol()
     # add a note
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
+    c = add_note(col, "one", "two").cards()[0]
     # set the card up as a review card, due 8 days ago
-    c = note.cards()[0]
     c.type = CARD_TYPE_REV
     c.queue = QUEUE_TYPE_REV
     c.due = col.sched.today - 8
@@ -410,14 +365,9 @@ def review_limits_setup() -> tuple[anki.collection.Collection, dict]:
     col.models.save(m, updateReqs=False)
 
     # add some cards
-    for i in range(20):
-        note = col.newNote()
-        note["Front"] = "one"
-        note["Back"] = "two"
-        col.addNote(note)
-
+    for _ in range(20):
         # make them reviews
-        c = note.cards()[0]
+        c = add_note(col, "one", "two").cards()[0]
         c.queue = CARD_TYPE_REV
         c.type = QUEUE_TYPE_REV
         c.due = 0
@@ -470,11 +420,8 @@ def test_deck_due_counts_are_the_deck_tree_counts():
 
 def test_button_spacing():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
     # 1 day ivl review card due now
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     c.type = CARD_TYPE_REV
     c.queue = QUEUE_TYPE_REV
     c.due = col.sched.today
@@ -497,10 +444,7 @@ def test_button_spacing():
 
 def test_nextIvl():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
+    add_note(col, "one", "two")
     conf = col.decks.config_dict_for_deck_id(1)
     conf["new"]["delays"] = [0.5, 3, 10]
     conf["lapse"]["delays"] = [1, 5, 9]
@@ -562,14 +506,8 @@ def test_nextIvl():
 
 def test_bury():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
-    note = col.newNote()
-    note["Front"] = "two"
-    col.addNote(note)
-    c2 = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
+    c2 = add_note(col, "two").cards()[0]
     # burying
     col.sched.bury_cards([c.id], manual=True)
     c.load()
@@ -600,10 +538,7 @@ def test_bury():
 
 def test_suspend():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     # suspending
     assert col.sched.getCard()
     col.sched.suspend_cards([c.id])
@@ -646,10 +581,7 @@ def test_suspend():
 
 def test_filt_reviewing_early_normal():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     c.ivl = 100
     c.queue = CARD_TYPE_REV
     c.type = QUEUE_TYPE_REV
@@ -697,10 +629,7 @@ def test_filt_reviewing_early_normal():
 
 def test_filt_keep_lrn_state():
     col = getEmptyCol()
-
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
+    add_note(col, "one")
 
     # fail the card outside filtered deck
     c = col.sched.getCard()
@@ -741,13 +670,8 @@ def test_filt_keep_lrn_state():
 def test_preview():
     # add cards
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
-    note2 = col.newNote()
-    note2["Front"] = "two"
-    col.addNote(note2)
+    add_note(col, "one")
+    add_note(col, "two")
     # cram deck
     did = col.decks.new_filtered("Cram")
     cram = col.decks.get(did)
@@ -800,10 +724,7 @@ def test_ordcycle():
     mm.add_template(m, t)
     mm.save(m)
     # create a new note; it should have 3 cards
-    note = col.newNote()
-    note["Front"] = "1"
-    note["Back"] = "1"
-    col.addNote(note)
+    add_note(col, "1", "1")
     assert col.card_count() == 3
 
     conf = col.decks.get_config(1)
@@ -819,14 +740,8 @@ def test_ordcycle():
 
 def test_counts_idx_new():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
-    note = col.newNote()
-    note["Front"] = "two"
-    note["Back"] = "two"
-    col.addNote(note)
+    add_note(col, "one", "two")
+    add_note(col, "two", "two")
     assert col.sched.counts() == (2, 0, 0)
     c = col.sched.getCard()
     # getCard does not decrement counts
@@ -844,12 +759,8 @@ def test_counts_idx_new():
 
 def test_repCounts():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    note = col.newNote()
-    note["Front"] = "two"
-    col.addNote(note)
+    add_note(col, "one")
+    add_note(col, "two")
     # lrnReps should be accurate on pass/fail
     assert col.sched.counts() == (2, 0, 0)
     col.sched.answerCard(col.sched.getCard(), 1)
@@ -864,12 +775,8 @@ def test_repCounts():
     assert col.sched.counts() == (0, 1, 0)
     col.sched.answerCard(col.sched.getCard(), 4)
     assert col.sched.counts() == (0, 0, 0)
-    note = col.newNote()
-    note["Front"] = "three"
-    col.addNote(note)
-    note = col.newNote()
-    note["Front"] = "four"
-    col.addNote(note)
+    add_note(col, "three")
+    add_note(col, "four")
     # initial pass and immediate graduate should be correct too
     assert col.sched.counts() == (2, 0, 0)
     col.sched.answerCard(col.sched.getCard(), 3)
@@ -879,17 +786,12 @@ def test_repCounts():
     col.sched.answerCard(col.sched.getCard(), 4)
     assert col.sched.counts() == (0, 0, 0)
     # and failing a review should too
-    note = col.newNote()
-    note["Front"] = "five"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "five").cards()[0]
     c.type = CARD_TYPE_REV
     c.queue = QUEUE_TYPE_REV
     c.due = col.sched.today
     c.flush()
-    note = col.newNote()
-    note["Front"] = "six"
-    col.addNote(note)
+    add_note(col, "six")
     assert col.sched.counts() == (1, 0, 1)
     col.sched.answerCard(col.sched.getCard(), 1)
     assert col.sched.counts() == (1, 1, 0)
@@ -899,10 +801,7 @@ def test_timing():
     col = getEmptyCol()
     # add a few review cards, due today
     for i in range(5):
-        note = col.newNote()
-        note["Front"] = f"num{str(i)}"
-        col.addNote(note)
-        c = note.cards()[0]
+        c = add_note(col, f"num{i}").cards()[0]
         c.type = CARD_TYPE_REV
         c.queue = QUEUE_TYPE_REV
         c.due = 0
@@ -923,13 +822,9 @@ def test_timing():
 def test_collapse():
     col = getEmptyCol()
     # add a note
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
+    add_note(col, "one")
     # and another, so we don't get the same twice in a row
-    note = col.newNote()
-    note["Front"] = "two"
-    col.addNote(note)
+    add_note(col, "two")
     # first note
     c = col.sched.getCard()
     col.sched.answerCard(c, 1)
@@ -950,35 +845,19 @@ def test_collapse():
 def test_deckDue():
     col = getEmptyCol()
     # add a note with default deck
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
+    add_note(col, "one")
     # and one that's a child
-    note = col.newNote()
-    note["Front"] = "two"
-    note_type = note.note_type()
-    default1 = note_type["did"] = col.decks.id("Default::1")
-    col.models.update_dict(note_type)
-    col.addNote(note)
+    default1 = col.decks.id("Default::1")
+    note = add_note(col, "two", deck="Default::1")
     # make it a review card
     c = note.cards()[0]
     c.queue = QUEUE_TYPE_REV
     c.due = 0
     c.flush()
     # add one more with a new deck
-    note = col.newNote()
-    note["Front"] = "two"
-    note_type = note.note_type()
-    note_type["did"] = col.decks.id("foo::bar")
-    col.models.update_dict(note_type)
-    col.addNote(note)
+    add_note(col, "two", deck="foo::bar")
     # and one that's a sibling
-    note = col.newNote()
-    note["Front"] = "three"
-    note_type = note.note_type()
-    note_type["did"] = col.decks.id("foo::baz")
-    col.models.update_dict(note_type)
-    col.addNote(note)
+    add_note(col, "three", deck="foo::baz")
     assert len(col.decks.all_names_and_ids()) == 5
     tree = col.sched.deck_due_tree().children
     assert tree[0].name == "Default"
@@ -1011,23 +890,11 @@ def test_deckTree():
 def test_deckFlow():
     col = getEmptyCol()
     # add a note with default deck
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
+    add_note(col, "one")
     # and one that's a child
-    note = col.newNote()
-    note["Front"] = "two"
-    note_type = note.note_type()
-    note_type["did"] = col.decks.id("Default::2")
-    col.models.update_dict(note_type)
-    col.addNote(note)
+    add_note(col, "two", deck="Default::2")
     # and another that's higher up
-    note = col.newNote()
-    note["Front"] = "three"
-    note_type = note.note_type()
-    default1 = note_type["did"] = col.decks.id("Default::1")
-    col.models.update_dict(note_type)
-    col.addNote(note)
+    add_note(col, "three", deck="Default::1")
     assert col.sched.counts() == (3, 0, 0)
     # should get top level one first, then ::1, then ::2
     for i in "one", "three", "two":
@@ -1039,12 +906,8 @@ def test_deckFlow():
 def test_reorder():
     col = getEmptyCol()
     # add a note with default deck
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    note2 = col.newNote()
-    note2["Front"] = "two"
-    col.addNote(note2)
+    note = add_note(col, "one")
+    note2 = add_note(col, "two")
     assert note2.cards()[0].due == 2
     found = False
     # 50/50 chance of being reordered
@@ -1057,12 +920,8 @@ def test_reorder():
     col.sched.order_cards(1)
     assert note.cards()[0].due == 1
     # shifting
-    note3 = col.newNote()
-    note3["Front"] = "three"
-    col.addNote(note3)
-    note4 = col.newNote()
-    note4["Front"] = "four"
-    col.addNote(note4)
+    note3 = add_note(col, "three")
+    note4 = add_note(col, "four")
     assert note.cards()[0].due == 1
     assert note2.cards()[0].due == 2
     assert note3.cards()[0].due == 3
@@ -1082,10 +941,7 @@ def test_reorder():
 
 def test_forget():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     c.queue = QUEUE_TYPE_REV
     c.type = CARD_TYPE_REV
     c.ivl = 100
@@ -1098,10 +954,7 @@ def test_forget():
 
 def test_resched():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     col.sched.set_due_date([c.id], "0")
     c.load()
     assert c.due == col.sched.today
@@ -1117,10 +970,7 @@ def test_resched():
 def test_norelearn():
     col = getEmptyCol()
     # add a note
-    note = col.newNote()
-    note["Front"] = "one"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one").cards()[0]
     c.type = CARD_TYPE_REV
     c.queue = QUEUE_TYPE_REV
     c.due = 0
@@ -1137,11 +987,7 @@ def test_norelearn():
 
 def test_failmult():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one", "two").cards()[0]
     c.type = CARD_TYPE_REV
     c.queue = QUEUE_TYPE_REV
     c.ivl = 100
@@ -1167,11 +1013,7 @@ def test_negativeDueFilter():
     col = getEmptyCol()
 
     # card due prior to collection date
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
-    c = note.cards()[0]
+    c = add_note(col, "one", "two").cards()[0]
     c.due = -5
     c.queue = QUEUE_TYPE_REV
     c.ivl = 5
@@ -1190,10 +1032,7 @@ def test_negativeDueFilter():
 # and it should be logged properly
 def test_initial_repeat():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "one"
-    note["Back"] = "two"
-    col.addNote(note)
+    add_note(col, "one", "two")
 
     c = col.sched.getCard()
     col.sched.answerCard(c, 2)
