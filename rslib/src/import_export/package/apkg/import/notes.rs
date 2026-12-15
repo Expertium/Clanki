@@ -163,13 +163,12 @@ impl<'n> NoteContext<'n> {
         mut existing: Notetype,
     ) -> Result<()> {
         if !existing.equal_schema(incoming) {
-            if let Some(nt) = self.get_previously_duplicated_notetype(incoming) {
-                existing = nt;
-                self.remapped_notetypes.insert(incoming.id, existing.id);
-                incoming.id = existing.id;
-            } else {
+            let Some(nt) = self.get_previously_duplicated_notetype(incoming) else {
                 return self.add_notetype_with_remapped_id(incoming);
-            }
+            };
+            existing = nt;
+            self.remapped_notetypes.insert(incoming.id, existing.id);
+            incoming.id = existing.id;
         }
         if should_update(
             self.update_notetypes,
@@ -181,24 +180,18 @@ impl<'n> NoteContext<'n> {
         Ok(())
     }
 
-    /// Try to find a notetype with matching original id and schema.
-    fn get_previously_duplicated_notetype(&self, original: &Notetype) -> Option<Notetype> {
+    /// Notetypes with different id, but matching original id.
+    fn sibling_notetypes(&self, original_id: NotetypeId) -> impl Iterator<Item = &Arc<Notetype>> {
         self.target_notetypes
             .iter()
-            .find(|nt| {
-                nt.id != original.id
-                    && nt.config.original_id == Some(original.id.0)
-                    && nt.equal_schema(original)
-            })
-            .map(|nt| nt.as_ref().clone())
+            .filter(move |nt| nt.id != original_id && nt.config.original_id == Some(original_id.0))
     }
 
-    fn should_update_notetype(&self, existing: &Notetype, incoming: &Notetype) -> bool {
-        match self.update_notetypes {
-            UpdateCondition::IfNewer => existing.mtime_secs < incoming.mtime_secs,
-            UpdateCondition::Always => true,
-            UpdateCondition::Never => false,
-        }
+    /// Try to find a notetype with matching original id and schema.
+    fn get_previously_duplicated_notetype(&self, original: &Notetype) -> Option<Notetype> {
+        self.sibling_notetypes(original.id)
+            .find(|nt| nt.equal_schema(original))
+            .map(|nt| nt.as_ref().clone())
     }
 
     fn add_notetype(&mut self, notetype: &mut Notetype) -> Result<()> {
@@ -242,7 +235,12 @@ impl<'n> NoteContext<'n> {
         incoming.merge(&existing);
         existing.merge(incoming);
         self.record_remapped_ords(incoming);
-        let new_incoming = if self.should_update_notetype(&existing, incoming) {
+        let update_incoming = match self.update_notetypes {
+            UpdateCondition::IfNewer => existing.mtime_secs < incoming.mtime_secs,
+            UpdateCondition::Always => true,
+            UpdateCondition::Never => false,
+        };
+        let new_incoming = if update_incoming {
             // ords must be existing's as they are used to remap note fields and card
             // template indices
             incoming.copy_ords(&existing);
@@ -254,11 +252,8 @@ impl<'n> NoteContext<'n> {
         self.merge_sibling_notetypes(new_incoming, &mut siblings)
     }
 
-    /// Get notetypes with different id, but matching original id.
-    fn get_sibling_notetypes(&mut self, original_id: NotetypeId) -> Vec<Notetype> {
-        self.target_notetypes
-            .iter()
-            .filter(|nt| nt.id != original_id && nt.config.original_id == Some(original_id.0))
+    fn get_sibling_notetypes(&self, original_id: NotetypeId) -> Vec<Notetype> {
+        self.sibling_notetypes(original_id)
             .map(|nt| nt.as_ref().clone())
             .collect()
     }
@@ -274,26 +269,32 @@ impl<'n> NoteContext<'n> {
         for nt in siblings {
             nt.merge(original);
             let note_ids = self.target_col.search_notes_unordered(nt.id)?;
-            self.target_col
-                .change_notetype_of_notes_inner(ChangeNotetypeInput {
-                    current_schema: self.target_col_schema_change()?,
-                    note_ids,
-                    old_notetype_name: nt.name.clone(),
-                    old_notetype_id: nt.id,
-                    new_notetype_id: original.id,
-                    new_fields: nt.field_ords_vec(),
-                    new_templates: Some(nt.template_ords_vec()),
-                })?;
+            self.change_notes_notetype(note_ids, nt, original.id)?;
             self.merged_notetypes.insert(nt.id);
         }
         Ok(())
     }
 
-    fn target_col_schema_change(&self) -> Result<TimestampMillis> {
+    fn change_notes_notetype(
+        &mut self,
+        note_ids: Vec<NoteId>,
+        old: &Notetype,
+        new_notetype_id: NotetypeId,
+    ) -> Result<()> {
         self.target_col
-            .storage
-            .get_collection_timestamps()
-            .map(|ts| ts.schema_change)
+            .change_notetype_of_notes_inner(ChangeNotetypeInput {
+                current_schema: self
+                    .target_col
+                    .storage
+                    .get_collection_timestamps()?
+                    .schema_change,
+                note_ids,
+                old_notetype_name: old.name.clone(),
+                old_notetype_id: old.id,
+                new_notetype_id,
+                new_fields: old.field_ords_vec(),
+                new_templates: Some(old.template_ords_vec()),
+            })
     }
 
     /// Maintain map of ord changes in order to remap incoming note fields and
@@ -354,6 +355,13 @@ impl<'n> NoteContext<'n> {
         self.delete_merged_unused_notetypes()
     }
 
+    fn notetype_from_storage(&self, ntid: NotetypeId) -> Result<Notetype> {
+        self.target_col
+            .storage
+            .get_notetype(ntid)?
+            .or_not_found(ntid)
+    }
+
     fn resolve_notetype_conflicts(
         &mut self,
         incoming_notes: &[Note],
@@ -362,16 +370,8 @@ impl<'n> NoteContext<'n> {
         for ((existing_ntid, incoming_ntid), note_ids) in
             notetype_conflicts(incoming_notes, existing_guids)
         {
-            let original_existing = self
-                .target_col
-                .storage
-                .get_notetype(existing_ntid)?
-                .or_not_found(existing_ntid)?;
-            let mut incoming = self
-                .target_col
-                .storage
-                .get_notetype(incoming_ntid)?
-                .or_not_found(incoming_ntid)?;
+            let original_existing = self.notetype_from_storage(existing_ntid)?;
+            let mut incoming = self.notetype_from_storage(incoming_ntid)?;
 
             if original_existing.is_cloze() != incoming.is_cloze() {
                 return Err(ImportError::NotetypeKindMergeConflict.into());
@@ -382,22 +382,9 @@ impl<'n> NoteContext<'n> {
             incoming.merge(&existing);
             self.record_remapped_ords(&incoming);
 
-            let old_notetype_name = existing.name.clone();
-            let new_fields = existing.field_ords_vec();
-            let new_templates = Some(existing.template_ords_vec());
             incoming.copy_ords(&existing);
             self.update_notetype(&mut incoming, original_existing, true)?;
-
-            self.target_col
-                .change_notetype_of_notes_inner(ChangeNotetypeInput {
-                    current_schema: self.target_col_schema_change()?,
-                    note_ids,
-                    old_notetype_name,
-                    old_notetype_id: existing_ntid,
-                    new_notetype_id: incoming_ntid,
-                    new_fields,
-                    new_templates,
-                })?;
+            self.change_notes_notetype(note_ids, &existing, incoming_ntid)?;
 
             self.merged_notetypes.insert(existing_ntid);
         }
@@ -428,7 +415,7 @@ impl<'n> NoteContext<'n> {
     }
 
     fn add_note(&mut self, mut note: Note) -> Result<()> {
-        self.munge_media(&mut note)?;
+        self.munge_media(&mut note);
         self.target_col.canonify_note_tags(&mut note, self.usn)?;
         let notetype = self.get_expected_notetype(note.notetype_id)?;
         note.prepare_for_update(&notetype, self.normalize_notes)?;
@@ -461,7 +448,7 @@ impl<'n> NoteContext<'n> {
     fn update_note(&mut self, mut note: Note, target_id: NoteId) -> Result<()> {
         let source_id = note.id;
         note.id = target_id;
-        self.munge_media(&mut note)?;
+        self.munge_media(&mut note);
         let original = self.get_expected_note(note.id)?;
         let notetype = self.get_expected_notetype(note.notetype_id)?;
         // Preserve the incoming note's mtime to allow imports of successive exports
@@ -481,16 +468,15 @@ impl<'n> NoteContext<'n> {
         Ok(())
     }
 
-    fn munge_media(&mut self, note: &mut Note) -> Result<()> {
+    fn munge_media(&mut self, note: &mut Note) {
         for field in note.fields_mut() {
             if let Some(new_field) = self.replace_media_refs(field) {
                 *field = new_field;
-            };
+            }
         }
-        Ok(())
     }
 
-    fn replace_media_refs(&mut self, field: &mut str) -> Option<String> {
+    fn replace_media_refs(&mut self, field: &str) -> Option<String> {
         replace_media_refs(field, |name| {
             if let Ok(normalized) = safe_normalized_file_name(name) {
                 if let Some(entry) = self.media_map.use_entry(&normalized) {
@@ -885,8 +871,9 @@ mod test {
         to_import.fields.push(NoteField::new("new"));
         to_import.fields[1].ord.replace(1);
 
+        let id = to_import.id;
         let fields = ImportBuilder::new()
-            .notetype(to_import.clone())
+            .notetype(to_import)
             .merge_notetypes(true)
             .import(&mut col)
             .remapped_fields;
@@ -896,10 +883,7 @@ mod test {
             .field_names()
             .eq(["Front", "renamed", "new"]));
         // extra field must be inserted into incoming notes
-        assert_eq!(
-            fields.get(&to_import.id).unwrap(),
-            &[None, Some(0), Some(1)]
-        );
+        assert_eq!(fields.get(&id).unwrap(), &[None, Some(0), Some(1)]);
     }
 
     #[test]
@@ -913,8 +897,9 @@ mod test {
         to_import.templates.push(CardTemplate::new("new", "", ""));
         to_import.templates[1].ord.replace(1);
 
+        let id = to_import.id;
         let templates = ImportBuilder::new()
-            .notetype(to_import.clone())
+            .notetype(to_import)
             .merge_notetypes(true)
             .import(&mut col)
             .imports
@@ -925,7 +910,7 @@ mod test {
             .template_names()
             .eq(["Card 1", "renamed", "new"]));
         // templates must be shifted accordingly
-        let map = templates.get(&to_import.id).unwrap();
+        let map = templates.get(&id).unwrap();
         assert_eq!(map.get(&0), Some(&1));
         assert_eq!(map.get(&1), Some(&2));
     }
