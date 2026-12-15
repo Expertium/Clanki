@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import html
 import json
-from copy import deepcopy
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -199,11 +199,7 @@ class DeckBrowser:
     ##########################################################################
 
     def _linkHandler(self, url: str) -> Any:
-        if ":" in url:
-            (cmd, arg) = url.split(":", 1)
-        else:
-            cmd = url
-            arg = ""
+        cmd, _, arg = url.partition(":")
         if cmd == "open":
             self.set_current_deck(DeckId(int(arg)))
         elif cmd == "opts":
@@ -616,18 +612,12 @@ class DeckBrowser:
         return buf
 
     def _render_deck_node(self, node: DeckTreeNode, ctx: RenderDeckNodeContext) -> str:
-        if node.collapsed:
-            prefix = "+"
-        else:
-            prefix = "−"
+        prefix = "+" if node.collapsed else "−"
 
         def indent() -> str:
             return "&nbsp;" * 6 * (node.level - 1)
 
-        if node.deck_id == ctx.current_deck_id:
-            klass = "deck current"
-        else:
-            klass = "deck"
+        klass = "deck current" if node.deck_id == ctx.current_deck_id else "deck"
 
         buf = (
             "<tr class='%s' id='%d' onclick='if(event.shiftKey) return pycmd(\"select:%d\")'>"
@@ -645,10 +635,7 @@ class DeckBrowser:
             )
         else:
             collapse = "<span class=collapse></span>"
-        if node.filtered:
-            extraclass = "filtered"
-        else:
-            extraclass = ""
+        extraclass = "filtered" if node.filtered else ""
         buf += """
 
         <td class=decktd colspan=5>%s%s<a class="deck %s"
@@ -725,24 +712,22 @@ class DeckBrowser:
         m = QMenu(self.mw)
         # the split decides which entries show (spec ui.split-configurable)
         shows = aqt.ui_split.visibility(self.mw)
+
+        def add(label: str, handler: Callable[[DeckId], None]) -> None:
+            action = m.addAction(label)
+            assert action is not None
+            qconnect(action.triggered, lambda _checked, d=did: handler(DeckId(int(d))))
+
         if shows("main.deck_menu.rename"):
-            a = m.addAction(tr.actions_rename())
-            assert a is not None
-            qconnect(a.triggered, lambda b, did=did: self._rename(DeckId(int(did))))
+            add(tr.actions_rename(), self._rename)
         if shows("main.deck_menu.options"):
-            a = m.addAction(tr.actions_options())
-            assert a is not None
-            qconnect(a.triggered, lambda b, did=did: self._options(DeckId(int(did))))
+            add(tr.actions_options(), self._options)
         aqt.advance_postpone.add_deck_menu_actions(m, self.mw, int(did))
         self._add_rwkv_menu(m, did)
         if shows("main.deck_menu.export"):
-            a = m.addAction(tr.actions_export())
-            assert a is not None
-            qconnect(a.triggered, lambda b, did=did: self._export(DeckId(int(did))))
+            add(tr.actions_export(), self._export)
         if shows("main.deck_menu.delete"):
-            a = m.addAction(tr.actions_delete())
-            assert a is not None
-            qconnect(a.triggered, lambda b, did=did: self._delete(DeckId(int(did))))
+            add(tr.actions_delete(), self._delete)
         gui_hooks.deck_browser_will_show_options_menu(m, int(did))
         m.popup(QCursor.pos())
 
@@ -773,10 +758,9 @@ class DeckBrowser:
             )
             if not new_name or new_name == name:
                 return
-            else:
-                rename_deck(
-                    parent=self.mw, deck_id=did, new_name=new_name
-                ).run_in_background()
+            rename_deck(
+                parent=self.mw, deck_id=did, new_name=new_name
+            ).run_in_background()
 
         QueryOp(
             parent=self.mw, op=lambda col: col.decks.name(did), success=prompt
@@ -886,8 +870,8 @@ class DeckBrowser:
         shows = aqt.ui_split.visibility(self.mw)
         # a button an add-on added is not ours to hide
         drawLinks = [
-            b
-            for b in deepcopy(self.drawLinks)
+            list(b)
+            for b in self.drawLinks
             if b[1] not in DECK_LIST_BUTTONS or shows(DECK_LIST_BUTTONS[b[1]])
         ]
         for b in drawLinks:

@@ -36,10 +36,7 @@ class ColoredIcon:
     color: dict[str, str]
 
     def current_color(self, night_mode: bool) -> str:
-        if night_mode:
-            return self.color.get("dark", "")
-        else:
-            return self.color.get("light", "")
+        return self.color.get("dark" if night_mode else "light", "")
 
     def with_color(self, color: dict[str, str]) -> ColoredIcon:
         return ColoredIcon(path=self.path, color=color)
@@ -81,15 +78,10 @@ class ThemeManager:
 
     def macos_dark_mode(self) -> bool:
         "True if the user has night mode on."
-        if not is_mac:
+        if not is_mac or not self._night_mode_preference:
             return False
-
-        if not self._night_mode_preference:
-            return False
-
         if self._dark_mode_available is None:
             self._dark_mode_available = set_macos_dark_mode(True)
-
         return self._dark_mode_available
 
     def get_night_mode(self) -> bool:
@@ -105,12 +97,9 @@ class ThemeManager:
         "Fetch themed version of svg."
         from aqt.utils import aqt_data_folder
 
-        if m := re.match(r"(?:mdi:)(.+)$", path):
-            name = m.group(1)
-        else:
+        if not (m := re.match(r"(?:mdi:)(.+)$", path)):
             return path
-
-        filename = f"{name}-{'dark' if self.night_mode else 'light'}.svg"
+        filename = f"{m.group(1)}-{'dark' if self.night_mode else 'light'}.svg"
         path = os.path.join(aqt_data_folder(), "qt", "icons", filename)
         path = path.replace("\\\\?\\", "").replace("\\", "/")
         # Workaround for Qt bug. First attempt was percent-escaping the chars,
@@ -121,31 +110,12 @@ class ThemeManager:
 
     def icon_from_resources(self, path: str | ColoredIcon) -> QIcon:
         "Fetch icon from Qt resources."
-        if self.night_mode:
-            cache = self._icon_cache_light
-        else:
-            cache = self._icon_cache_dark
-
-        if isinstance(path, str):
-            key = path
-        else:
-            key = f"{path.path}-{path.color}"
-
-        icon = cache.get(key)
-        if icon:
+        cache = self._icon_cache_light if self.night_mode else self._icon_cache_dark
+        key = path if isinstance(path, str) else f"{path.path}-{path.color}"
+        if icon := cache.get(key):
             return icon
 
-        if isinstance(path, str):
-            # default black/white
-            if "mdi:" in path:
-                icon = QIcon(self.themed_icon(path))
-            else:
-                icon = QIcon(path)
-                if self.night_mode:
-                    img = icon.pixmap(self._icon_size, self._icon_size).toImage()
-                    img.invertPixels()
-                    icon = QIcon(QPixmap(img))
-        else:
+        if not isinstance(path, str):
             # specified colours
             icon = QIcon(path.path)
             pixmap = icon.pixmap(16)
@@ -155,9 +125,17 @@ class ThemeManager:
             )
             painter.fillRect(pixmap.rect(), QColor(path.current_color(self.night_mode)))
             painter.end()
-            icon = QIcon(pixmap)
-            return icon
+            return QIcon(pixmap)
 
+        # default black/white
+        if "mdi:" in path:
+            icon = QIcon(self.themed_icon(path))
+        else:
+            icon = QIcon(path)
+            if self.night_mode:
+                img = icon.pixmap(self._icon_size, self._icon_size).toImage()
+                img.invertPixels()
+                icon = QIcon(QPixmap(img))
         return cache.setdefault(path, icon)
 
     def body_class(self, night_mode: bool | None = None, reviewer: bool = False) -> str:
@@ -170,8 +148,7 @@ class ThemeManager:
         else:
             classes.append("isLin")
 
-        if night_mode is None:
-            night_mode = self.night_mode
+        night_mode = self.night_mode if night_mode is None else night_mode
         if night_mode:
             classes.extend(["nightMode", "night_mode"])
             if self.macos_dark_mode():
@@ -212,14 +189,13 @@ class ThemeManager:
         theme = aqt.mw.pm.theme()
         if theme == Theme.LIGHT:
             return False
-        elif theme == Theme.DARK:
+        if theme == Theme.DARK:
             return True
-        elif is_win:
+        if is_win:
             return get_windows_dark_mode()
-        elif is_mac:
+        if is_mac:
             return get_macos_dark_mode()
-        else:
-            return get_linux_dark_mode()
+        return get_linux_dark_mode()
 
     def apply_style(self) -> None:
         "Apply currently configured style."
@@ -244,14 +220,11 @@ class ThemeManager:
         gui_hooks.theme_did_change()
 
     def _apply_style(self, app: QApplication) -> None:
-        buf = ""
-
         if aqt.mw.pm.get_widget_style() == WidgetStyle.ANKI:
             from aqt.stylesheets import custom_styles
 
             app.setStyle(QStyleFactory.create("fusion"))  # type: ignore
-
-            buf += "".join(
+            buf = "".join(
                 [
                     custom_styles.general(self),
                     custom_styles.button(self),
@@ -266,16 +239,13 @@ class ThemeManager:
                     custom_styles.splitter(self),
                 ]
             )
-
         else:
             app.setStyle(QStyleFactory.create(self._default_style))  # type: ignore
             # Qt 6.10+ reads this from the system's theme
-            buf += f"QTableView {{ gridline-color: {self.var(colors.BORDER_SUBTLE)}; }}"
+            buf = f"QTableView {{ gridline-color: {self.var(colors.BORDER_SUBTLE)}; }}"
 
         # allow addons to modify the styling
-        buf = gui_hooks.style_did_init(buf)
-
-        app.setStyleSheet(buf)
+        app.setStyleSheet(gui_hooks.style_did_init(buf))
 
     def _apply_palette(self, app: QApplication) -> None:
         set_macos_dark_mode(self.night_mode)
@@ -418,14 +388,8 @@ def get_linux_dark_mode() -> bool:
                 capture_output=True,
                 encoding="utf8",
             )
-        except FileNotFoundError:
-            # detection strategy failed, missing program
-            # print(e)
-            continue
-
-        except subprocess.CalledProcessError:
-            # detection strategy failed, command returned error
-            # print(e)
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            # detection strategy failed: missing program or command error
             continue
 
         return parse_stdout(process.stdout)

@@ -184,8 +184,6 @@ class Overview:
             self.mw.moveToState("review")
             if self.mw.state == "overview":
                 tooltip(tr.studying_no_cards_are_due_yet())
-        elif url == "anki":
-            print("anki menu")
         elif url == "opts":
             display_options_for_deck(self.mw.col.decks.current())
         elif url == "cram":
@@ -315,7 +313,8 @@ class Overview:
         self.web.load_sveltekit_page("congrats")
 
     def _desc(self, deck: dict[str, Any]) -> str:
-        if deck["dyn"]:
+        dyn = deck["dyn"]
+        if dyn:
             desc = tr.studying_this_is_a_special_deck_for()
             desc += f" {tr.studying_cards_will_be_automatically_returned_to()}"
             desc += f" {tr.studying_deleting_this_deck_from_the_deck()}"
@@ -325,11 +324,7 @@ class Overview:
                 desc = self.mw.col.render_markdown(desc)
         if not desc:
             return "<p>"
-        if deck["dyn"]:
-            dyn = "dyn"
-        else:
-            dyn = ""
-        return f'<div class="descfont descmid description {dyn}">{desc}</div>'
+        return f'<div class="descfont descmid description {"dyn" if dyn else ""}">{desc}</div>'
 
     def _table(self) -> str:
         new_count, learning_count, review_count = self.mw.col.sched.counts()
