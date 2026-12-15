@@ -17,20 +17,10 @@ from anki.sync import SyncOutput, SyncStatus
 from anki.sync_pb2 import SyncAuth
 from anki.utils import plat_desc
 from aqt import gui_hooks
-from aqt.qt import (
-    QDialog,
-    QDialogButtonBox,
-    QGridLayout,
-    QLabel,
-    QLineEdit,
-    Qt,
-    QTimer,
-    QVBoxLayout,
-    qconnect,
-)
+from aqt.qt import Qt, QTimer, qconnect
 from aqt.utils import (
     ask_user_dialog,
-    disable_help_button,
+    show_credentials_dialog,
     show_warning,
     showText,
     showWarning,
@@ -476,57 +466,19 @@ def get_id_and_pass_from_user(
     username: str = "",
     password: str = "",
 ) -> None:
-    diag = QDialog(mw)
-    diag.setWindowTitle(tr.qt_misc_sync())
-    disable_help_button(diag)
-    diag.setWindowModality(Qt.WindowModality.WindowModal)
-    vbox = QVBoxLayout()
-    info_label = QLabel(
-        without_unicode_isolation(
+    show_credentials_dialog(
+        mw,
+        title=tr.qt_misc_sync(),
+        info=without_unicode_isolation(
             tr.sync_account_required(link="https://ankiweb.net/account/register")
-        )
+        ),
+        username_label=tr.sync_ankiweb_id_label(),
+        password_label=tr.sync_password_label(),
+        callback=callback,
+        username=username,
+        password=password,
+        set_buddies=True,
     )
-    info_label.setOpenExternalLinks(True)
-    info_label.setWordWrap(True)
-    vbox.addWidget(info_label)
-    vbox.addSpacing(20)
-    g = QGridLayout()
-    l1 = QLabel(tr.sync_ankiweb_id_label())
-    g.addWidget(l1, 0, 0)
-    user = QLineEdit()
-    user.setText(username)
-    g.addWidget(user, 0, 1)
-    l1.setBuddy(user)
-    l2 = QLabel(tr.sync_password_label())
-    g.addWidget(l2, 1, 0)
-    passwd = QLineEdit()
-    passwd.setText(password)
-    passwd.setEchoMode(QLineEdit.EchoMode.Password)
-    g.addWidget(passwd, 1, 1)
-    l2.setBuddy(passwd)
-    vbox.addLayout(g)
-    bb = QDialogButtonBox(
-        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-    )  # type: ignore
-    ok_button = bb.button(QDialogButtonBox.StandardButton.Ok)
-    assert ok_button is not None
-    ok_button.setAutoDefault(True)
-    qconnect(bb.accepted, diag.accept)
-    qconnect(bb.rejected, diag.reject)
-    vbox.addWidget(bb)
-    diag.setLayout(vbox)
-    diag.adjustSize()
-    diag.show()
-    user.setFocus()
-
-    def on_finished(result: int) -> None:
-        if result == QDialog.DialogCode.Rejected:
-            callback("", "")
-        else:
-            callback(user.text().strip(), passwd.text())
-
-    qconnect(diag.finished, on_finished)
-    diag.open()
 
 
 # export platform version to syncing code

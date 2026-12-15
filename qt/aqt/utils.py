@@ -44,6 +44,7 @@ from aqt.qt import (
     QEvent,
     QFileDialog,
     QGraphicsDropShadowEffect,
+    QGridLayout,
     QHeaderView,
     QIcon,
     QLabel,
@@ -577,6 +578,93 @@ def getText(
     if geomKey and ret:
         saveGeom(d, geomKey)
     return (str(d.l.text()), ret)
+
+
+def show_credentials_dialog(
+    parent: QWidget,
+    *,
+    title: str,
+    info: str,
+    username_label: str,
+    password_label: str,
+    callback: Callable[[str, str], None],
+    username: str = "",
+    password: str = "",
+    minimum_width: int | None = None,
+    set_buddies: bool = False,
+    button_labels: tuple[str, str] | None = None,
+    space_before_buttons: bool = False,
+) -> None:
+    """Ask for a username and password. The callback receives the trimmed
+    username and the password, or ("", "") if the dialog was rejected.
+    button_labels, when given, is (cancel, accept) for custom buttons."""
+    diag = QDialog(parent)
+    diag.setWindowTitle(title)
+    disable_help_button(diag)
+    diag.setWindowModality(Qt.WindowModality.WindowModal)
+    if minimum_width is not None:
+        diag.setMinimumWidth(minimum_width)
+    vbox = QVBoxLayout()
+    info_label = QLabel(info)
+    info_label.setOpenExternalLinks(True)
+    info_label.setWordWrap(True)
+    vbox.addWidget(info_label)
+    vbox.addSpacing(20)
+    g = QGridLayout()
+    l1 = QLabel(username_label)
+    g.addWidget(l1, 0, 0)
+    user = QLineEdit()
+    user.setText(username)
+    g.addWidget(user, 0, 1)
+    if set_buddies:
+        l1.setBuddy(user)
+    l2 = QLabel(password_label)
+    g.addWidget(l2, 1, 0)
+    passwd = QLineEdit()
+    passwd.setText(password)
+    passwd.setEchoMode(QLineEdit.EchoMode.Password)
+    g.addWidget(passwd, 1, 1)
+    if set_buddies:
+        l2.setBuddy(passwd)
+    vbox.addLayout(g)
+    if space_before_buttons:
+        vbox.addSpacing(20)
+    if button_labels is None:
+        bb = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )  # type: ignore
+        ok_button = bb.button(QDialogButtonBox.StandardButton.Ok)
+        assert ok_button is not None
+        ok_button.setAutoDefault(True)
+    else:
+        cancel_label, accept_label = button_labels
+        bb = QDialogButtonBox()  # type: ignore
+        accept_button = QPushButton(accept_label)
+        accept_button.setAutoDefault(True)
+        bb.addButton(
+            QPushButton(cancel_label),
+            QDialogButtonBox.ButtonRole.RejectRole,
+        )
+        bb.addButton(
+            accept_button,
+            QDialogButtonBox.ButtonRole.AcceptRole,
+        )
+    qconnect(bb.accepted, diag.accept)
+    qconnect(bb.rejected, diag.reject)
+    vbox.addWidget(bb)
+    diag.setLayout(vbox)
+    diag.adjustSize()
+    diag.show()
+    user.setFocus()
+
+    def on_finished(result: int) -> None:
+        if result == QDialog.DialogCode.Rejected:
+            callback("", "")
+        else:
+            callback(user.text().strip(), passwd.text())
+
+    qconnect(diag.finished, on_finished)
+    diag.open()
 
 
 def getOnlyText(*args: Any, **kwargs: Any) -> str:
