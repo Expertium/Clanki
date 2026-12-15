@@ -108,6 +108,8 @@ def av_tag_to_native(tag: card_rendering_pb2.AVTag) -> AVTag:
 
 
 def av_tags_to_native(tags: Sequence[card_rendering_pb2.AVTag]) -> list[AVTag]:
+    if not tags:
+        return []
     return list(map(av_tag_to_native, tags))
 
 
@@ -232,19 +234,30 @@ class TemplateRenderContext:
                 answer_av_tags=[],
             )
 
+        backend = self.col()._backend
         self._question_side = True
         qtext = apply_custom_filters(partial.qnodes, self, front_side=None)
-        qout = self.col()._backend.extract_av_tags(text=qtext, question_side=True)
+        if "[" in qtext:
+            qout = backend.extract_av_tags(text=qtext, question_side=True)
+            qtext = qout.text
+            q_av_tags = av_tags_to_native(qout.av_tags)
+        else:
+            q_av_tags = []
 
         self._question_side = False
-        atext = apply_custom_filters(partial.anodes, self, front_side=qout.text)
-        aout = self.col()._backend.extract_av_tags(text=atext, question_side=False)
+        atext = apply_custom_filters(partial.anodes, self, front_side=qtext)
+        if "[" in atext:
+            aout = backend.extract_av_tags(text=atext, question_side=False)
+            atext = aout.text
+            a_av_tags = av_tags_to_native(aout.av_tags)
+        else:
+            a_av_tags = []
 
         output = TemplateRenderOutput(
-            question_text=qout.text,
-            answer_text=aout.text,
-            question_av_tags=av_tags_to_native(qout.av_tags),
-            answer_av_tags=av_tags_to_native(aout.av_tags),
+            question_text=qtext,
+            answer_text=atext,
+            question_av_tags=q_av_tags,
+            answer_av_tags=a_av_tags,
             css=partial.css,
         )
 
@@ -316,28 +329,42 @@ def apply_custom_filters(
         return rendered[0]
 
     parts: list[str] = []
+    append = parts.append
     for node in rendered:
         if isinstance(node, str):
-            parts.append(node)
-        else:
-            # do we need to inject in FrontSide?
-            if node.field_name == "FrontSide" and front_side is not None:
-                node.current_text = front_side
+            append(node)
+            continue
+        # do we need to inject in FrontSide?
+        if node.field_name == "FrontSide" and front_side is not None:
+            node.current_text = front_side
 
-            field_text = node.current_text
-            for filter_name in node.filters:
-                field_text = hooks.field_filter(
-                    field_text, node.field_name, filter_name, ctx
-                )
+        field_text = node.current_text
+        filters = node.filters
+        if filters:
+            for filter_name in filters:
+                field_filter = hooks.field_filter
+                filter_hooks = getattr(field_filter, "_hooks", None)
+                if filter_hooks is None or filter_hooks:
+                    field_text = field_filter(
+                        field_text, node.field_name, filter_name, ctx
+                    )
                 # legacy hook - the second and fifth argument are no longer used.
-                field_text = hooks.runFilter(
-                    f"fmod_{filter_name}",
-                    field_text,
-                    "",
-                    ctx.note().items(),
-                    node.field_name,
-                    "",
+                run_filter = hooks.runFilter
+                default_run_filter = (
+                    getattr(run_filter, "__globals__", None) is hooks.__dict__
+                    and getattr(run_filter, "__name__", None) == "runFilter"
                 )
+                if not default_run_filter or (
+                    hooks._hooks and hooks._hooks.get(f"fmod_{filter_name}")
+                ):
+                    field_text = run_filter(
+                        f"fmod_{filter_name}",
+                        field_text,
+                        "",
+                        ctx.note().items(),
+                        node.field_name,
+                        "",
+                    )
 
-            parts.append(field_text)
+        append(field_text)
     return "".join(parts)

@@ -96,17 +96,21 @@ def render_latex_returning_errors(
     svg = model.get("latexsvg", False)
     header = model["latexPre"]
     footer = model["latexPost"]
+    if "[" not in html and not (expand_clozes and "{{c" in html):
+        return html, []
 
     proto = col._backend.extract_latex(text=html, svg=svg, expand_clozes=expand_clozes)
     out = ExtractedLatexOutput.from_proto(proto)
     errors = []
     html = out.html
-    render_latex = col.get_config_bool(Config.Bool.RENDER_LATEX)
+    render_latex: bool | None = None
 
     for latex in out.latex:
         # don't need to render?
         if col.media.have(latex.filename):
             continue
+        if render_latex is None:
+            render_latex = col.get_config_bool(Config.Bool.RENDER_LATEX)
         if not render_latex:
             errors.append(col.tr.preferences_latex_generation_disabled())
             return html, errors
