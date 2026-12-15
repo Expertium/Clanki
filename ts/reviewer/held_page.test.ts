@@ -31,6 +31,12 @@ async function flushPromises(): Promise<void> {
     }
 }
 
+function captureFrames(): FrameRequestCallback[] {
+    const frameCallbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frameCallbacks.push(callback));
+    return frameCallbacks;
+}
+
 beforeEach(() => {
     document.body.innerHTML = "<div id=\"qa\">old answer</div>";
     document.documentElement.className = "clanki-held";
@@ -57,11 +63,7 @@ afterEach(() => {
 // the page is shown, so that it waits for a frame the user sees.
 test("a held page reports its first card and waits to be shown", async () => {
     mocks.preloadResources.mockResolvedValue();
-    const frameCallbacks: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-        frameCallbacks.push(callback);
-        return frameCallbacks.length;
-    });
+    const frameCallbacks = captureFrames();
 
     _showQuestion("first question", "first answer", "card card1", "question:1:101");
     await flushPromises();
@@ -85,11 +87,7 @@ test("a held page reports its first card and waits to be shown", async () => {
 test("a page that is not held does not wait", async () => {
     document.documentElement.className = "";
     mocks.preloadResources.mockResolvedValue();
-    const frameCallbacks: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-        frameCallbacks.push(callback);
-        return frameCallbacks.length;
-    });
+    const frameCallbacks = captureFrames();
 
     _showQuestion("second question", "second answer", "card card1", "question:2:202");
     await flushPromises();

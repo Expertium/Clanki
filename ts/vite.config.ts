@@ -6,10 +6,8 @@ import { realpathSync } from "fs";
 import { defineConfig as defineViteConfig, mergeConfig } from "vite";
 import { defineConfig as defineVitestConfig } from "vitest/config";
 
-const configure = (proxy: any, _options: any) => {
-    proxy.on("error", (err: any) => {
-        console.log("proxy error", err);
-    });
+const configure = (proxy: any) => {
+    proxy.on("error", (err: any) => console.log("proxy error", err));
     proxy.on("proxyReq", (proxyReq: any, req: any) => {
         console.log("Sending Request to the Target:", req.method, req.url);
     });

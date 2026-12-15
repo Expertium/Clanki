@@ -45,6 +45,12 @@ async function flushPromises(): Promise<void> {
     }
 }
 
+function captureFrames(): FrameRequestCallback[] {
+    const frameCallbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frameCallbacks.push(callback));
+    return frameCallbacks;
+}
+
 beforeEach(() => {
     document.body.innerHTML = "<div id=\"qa\">old answer</div>";
     mocks.bridgeCommand.mockReset();
@@ -66,11 +72,7 @@ afterEach(() => {
 
 test("waits until the frame after the updated DOM can be painted", async () => {
     vi.useFakeTimers();
-    const frameCallbacks: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-        frameCallbacks.push(callback);
-        return frameCallbacks.length;
-    });
+    const frameCallbacks = captureFrames();
 
     let resolved = false;
     const painted = waitForNextPaint(vi.fn(), vi.fn()).then(() => {
@@ -89,11 +91,7 @@ test("waits until the frame after the updated DOM can be painted", async () => {
 
 test("reports a stall without treating it as a paint", async () => {
     vi.useFakeTimers();
-    const frameCallbacks: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-        frameCallbacks.push(callback);
-        return frameCallbacks.length;
-    });
+    const frameCallbacks = captureFrames();
     const onStalled = vi.fn();
     const onRetry = vi.fn();
     let resolved = false;
@@ -129,11 +127,7 @@ test("keeps the old card while preloading and only commits the latest update", a
         return secondPreload.promise;
     });
 
-    const frameCallbacks: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-        frameCallbacks.push(callback);
-        return frameCallbacks.length;
-    });
+    const frameCallbacks = captureFrames();
 
     _showQuestion(
         "first question",
@@ -204,11 +198,7 @@ test("clears a deleted card immediately and invalidates its pending render", asy
 
 test("a render superseded while painting never presents as current", async () => {
     mocks.preloadResources.mockResolvedValue();
-    const frameCallbacks: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-        frameCallbacks.push(callback);
-        return frameCallbacks.length;
-    });
+    const frameCallbacks = captureFrames();
 
     _showQuestion("first question", "first answer", "", "question:3:303");
     await flushPromises();
