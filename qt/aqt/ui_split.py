@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from anki.config import Config
 from aqt.utils import tr
 
 CONFIG_KEY = "uiSplit"
@@ -632,14 +631,6 @@ def shown(mw: Any, item_id: str) -> bool:
     """Whether the current mode shows the item: Advanced mode shows every
     item; Simple mode the ones the split gives it."""
     return visibility(mw)(item_id)
-
-
-def col_visibility(col: Any) -> Callable[[str], bool]:
-    """The same lookup, for code that has only the collection."""
-    if col.get_config_bool(Config.Bool.ADVANCED_UI):
-        return _every_item
-    choices = overrides(col)
-    return lambda item_id: shown_in_simple(None, item_id, choices)
 
 
 def simple_items_json(col: Any) -> str:

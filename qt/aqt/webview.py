@@ -805,22 +805,6 @@ class AnkiWebView(QWebEngineView):
             QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, value
         )
 
-    def _getQtIntScale(self, screen: QWidget) -> int:
-        # try to detect if Qt has scaled the screen
-        # - qt will round the scale factor to a whole number, so a dpi of 125% = 1x,
-        #   and a dpi of 150% = 2x
-        # - a screen with a normal physical dpi of 72 will have a dpi of 32
-        #   if the scale factor has been rounded to 2x
-        # - different screens have different physical DPIs (eg 72, 93, 102)
-        # - until a better solution presents itself, assume a physical DPI at
-        #   or above 70 is unscaled
-        if screen.physicalDpiX() > 70:
-            return 1
-        elif screen.physicalDpiX() > 35:
-            return 2
-        else:
-            return 3
-
     def standard_css(self) -> str:
         color_hl = theme_manager.var(colors.BORDER_FOCUS)
         font_size = self.font().pointSizeF() * self.logicalDpiX() / 72
