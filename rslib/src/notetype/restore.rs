@@ -21,16 +21,14 @@ impl Collection {
             .storage
             .get_notetype(notetype_id)?
             .or_not_found(notetype_id)?;
-        let stock_kind = match (nt.config.original_stock_kind(), force_kind) {
-            (_, Some(force_kind)) => match force_kind {
-                Kind::Basic => OriginalStockKind::Basic,
-                Kind::BasicAndReversed => OriginalStockKind::BasicAndReversed,
-                Kind::BasicOptionalReversed => OriginalStockKind::BasicOptionalReversed,
-                Kind::BasicTyping => OriginalStockKind::BasicTyping,
-                Kind::Cloze => OriginalStockKind::Cloze,
-                Kind::ImageOcclusion => OriginalStockKind::ImageOcclusion,
-            },
-            (stock, _) => stock,
+        let stock_kind = match force_kind {
+            Some(Kind::Basic) => OriginalStockKind::Basic,
+            Some(Kind::BasicAndReversed) => OriginalStockKind::BasicAndReversed,
+            Some(Kind::BasicOptionalReversed) => OriginalStockKind::BasicOptionalReversed,
+            Some(Kind::BasicTyping) => OriginalStockKind::BasicTyping,
+            Some(Kind::Cloze) => OriginalStockKind::Cloze,
+            Some(Kind::ImageOcclusion) => OriginalStockKind::ImageOcclusion,
+            None => nt.config.original_stock_kind(),
         };
         if stock_kind == OriginalStockKind::Unknown {
             invalid_input!("unknown original notetype kind");
