@@ -217,7 +217,7 @@ impl super::SqliteStorage {
         let mut map = HashMap::new();
         let mut stmt = self
             .db
-            .prepare(include_str!("notes_types_checksums_decks.sql"))?;
+            .prepare_cached(include_str!("notes_types_checksums_decks.sql"))?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             map.entry((row.get(1)?, row.get(2)?, row.get(3)?))
