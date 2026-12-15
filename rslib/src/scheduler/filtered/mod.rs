@@ -10,6 +10,7 @@ use std::hash::Hasher;
 
 use fnv::FnvHasher;
 
+use crate::card::undo::UndoableCardChange;
 use crate::card::Card;
 use crate::collection::RwkvStatsGraphScoreEntry;
 use crate::config::ConfigKey;
@@ -108,12 +109,16 @@ impl Collection {
     // Unlike the old Python code, this also marks the cards as modified.
     fn return_cards_to_home_deck(&mut self, cids: &[CardId]) -> Result<()> {
         let usn = self.usn()?;
-        for cid in cids {
-            if let Some(mut card) = self.storage.get_card(*cid)? {
+        for chunk in cids.chunks(1000) {
+            let mut updated = Vec::with_capacity(chunk.len());
+            for mut card in self.all_cards_for_ids(chunk, true)? {
                 let original = card.clone();
                 card.remove_from_filtered_deck_restoring_queue();
-                self.update_card_inner(&mut card, original, usn)?;
+                card.set_modified(usn);
+                self.save_undo(UndoableCardChange::Updated(Box::new(original)));
+                updated.push(card);
             }
+            self.storage.update_cards(&updated)?;
         }
         Ok(())
     }

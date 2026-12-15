@@ -213,27 +213,33 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     }
 
     pub(crate) fn update_card(&self, card: &Card) -> Result<()> {
+        self.update_cards(std::slice::from_ref(card))
+    }
+
+    pub(crate) fn update_cards(&self, cards: &[Card]) -> Result<()> {
         let mut stmt = self.db.prepare_cached(include_str!("update_card.sql"))?;
-        stmt.execute(params![
-            card.note_id,
-            card.deck_id,
-            card.template_idx,
-            card.mtime,
-            card.usn,
-            card.ctype as u8,
-            card.queue as i8,
-            card.due,
-            card.interval,
-            card.ease_factor,
-            card.reps,
-            card.lapses,
-            card.remaining_steps,
-            card.original_due,
-            card.original_deck_id,
-            card.flags,
-            CardData::from_card(card).convert_to_json()?,
-            card.id,
-        ])?;
+        for card in cards {
+            stmt.execute(params![
+                card.note_id,
+                card.deck_id,
+                card.template_idx,
+                card.mtime,
+                card.usn,
+                card.ctype as u8,
+                card.queue as i8,
+                card.due,
+                card.interval,
+                card.ease_factor,
+                card.reps,
+                card.lapses,
+                card.remaining_steps,
+                card.original_due,
+                card.original_deck_id,
+                card.flags,
+                CardData::from_card(card).convert_to_json()?,
+                card.id,
+            ])?;
+        }
         Ok(())
     }
 
