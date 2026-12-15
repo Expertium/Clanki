@@ -201,7 +201,7 @@ export function dataNotes(progress: ReviewMetricsProgress | null): string[] {
 
 /** The text shown instead of a graph while there is nothing to draw. */
 export function overlayText(progress: ReviewMetricsProgress | null): string | undefined {
-    if (progress && rocCurves(progress).length > 0) {
+    if (progress && progress.series.some(hasCurve)) {
         return undefined;
     }
     if (!progress || progress.state === JobState.COMPUTING) {
