@@ -13,6 +13,7 @@ use rand::SeedableRng;
 use super::Notetype;
 use super::SPECIAL_FIELDS;
 use crate::cloze::cloze_number_in_fields;
+use crate::deckconfig::NewCardInsertOrder;
 use crate::notetype::NotetypeKind;
 use crate::prelude::*;
 use crate::template::ParsedTemplate;
@@ -101,15 +102,10 @@ impl<N: Deref<Target = Notetype>> CardGenContext<N> {
     /// return the provided deck id, or an overridden one. If question is
     /// empty, return None.
     fn is_nonempty(&self, card_ord: usize, nonempty_fields: &HashSet<&str>) -> bool {
-        let card = &self.cards[card_ord];
-        let template = match card.template {
-            Some(ref template) => template,
-            None => {
-                // template failed to parse; card can not be generated
-                return false;
-            }
+        let Some(template) = &self.cards[card_ord].template else {
+            // template failed to parse; card can not be generated
+            return false;
         };
-
         template.renders_with_fields(nonempty_fields)
     }
 
@@ -192,15 +188,15 @@ impl<N: Deref<Target = Notetype>> CardGenContext<N> {
     }
 }
 
-// this could be reworked in the future to avoid the extra vec allocation
 pub(super) fn group_generated_cards_by_note(
     items: Vec<AlreadyGeneratedCardInfo>,
 ) -> Vec<(NoteId, Vec<AlreadyGeneratedCardInfo>)> {
-    let mut out = vec![];
-    for (key, group) in &items.into_iter().chunk_by(|c| c.nid) {
-        out.push((key, group.collect()));
-    }
-    out
+    items
+        .into_iter()
+        .chunk_by(|c| c.nid)
+        .into_iter()
+        .map(|(key, group)| (key, group.collect()))
+        .collect()
 }
 
 #[derive(Debug, PartialEq, Eq, Default)]
@@ -215,23 +211,17 @@ pub(crate) struct ExtractedCardInfo {
 pub(crate) fn extract_data_from_existing_cards(
     cards: &[AlreadyGeneratedCardInfo],
 ) -> ExtractedCardInfo {
-    let mut due = None;
-    let mut deck_ids = HashSet::new();
-    for card in cards {
-        if due.is_none() && card.position_if_new.is_some() {
-            due = card.position_if_new;
-        }
-        deck_ids.insert(card.original_deck_id);
-    }
-    let existing_ords: HashSet<_> = cards.iter().map(|c| c.ord).collect();
+    let due = cards.iter().find_map(|card| card.position_if_new);
+    let deck_ids: HashSet<_> = cards.iter().map(|card| card.original_deck_id).collect();
+    let deck_id = if deck_ids.len() == 1 {
+        deck_ids.into_iter().next()
+    } else {
+        None
+    };
     ExtractedCardInfo {
         due,
-        deck_id: if deck_ids.len() == 1 {
-            deck_ids.into_iter().next()
-        } else {
-            None
-        },
-        existing_ords,
+        deck_id,
+        existing_ords: cards.iter().map(|c| c.ord).collect(),
     }
 }
 
@@ -358,8 +348,8 @@ impl Collection {
             .inner
             .new_card_insert_order()
         {
-            crate::deckconfig::NewCardInsertOrder::Random => Ok(random_position(next_pos)),
-            crate::deckconfig::NewCardInsertOrder::Due => Ok(next_pos),
+            NewCardInsertOrder::Random => Ok(random_position(next_pos)),
+            NewCardInsertOrder::Due => Ok(next_pos),
         }
     }
 
@@ -397,7 +387,14 @@ fn random_position(highest_position: u32) -> u32 {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::collection::Collection;
     use crate::collection::CollectionBuilder;
+
+    fn basic_notetype_with_qfmt(col: &mut Collection, q_format: &str) -> Notetype {
+        let mut note_type = (*col.get_notetype_by_name("Basic").unwrap().unwrap()).clone();
+        note_type.templates[0].config.q_format = q_format.to_string();
+        note_type
+    }
 
     #[test]
     fn random() {
@@ -463,10 +460,7 @@ mod test {
     #[test]
     fn new_cards_required_normal_tags_conditional() {
         let mut col = CollectionBuilder::default().build().unwrap();
-        // cloning the inner Notetype so we can modify the template
-        let arc_note_type = col.get_notetype_by_name("Basic").unwrap().unwrap();
-        let mut note_type = (*arc_note_type).clone();
-        note_type.templates[0].config.q_format = "{{#Tags}}{{Front}}{{/Tags}}".to_string();
+        let note_type = basic_notetype_with_qfmt(&mut col, "{{#Tags}}{{Front}}{{/Tags}}");
         let mut note = note_type.new_note();
         let context = CardGenContext::new(&note_type, None, Usn(-1));
         note.set_field(0, "Hello").unwrap();
@@ -482,10 +476,7 @@ mod test {
     #[test]
     fn new_cards_required_normal_tags_empty() {
         let mut col = CollectionBuilder::default().build().unwrap();
-        // cloning the inner Notetype so we can modify the template
-        let arc_note_type = col.get_notetype_by_name("Basic").unwrap().unwrap();
-        let mut note_type = (*arc_note_type).clone();
-        note_type.templates[0].config.q_format = "{{#Tags}}{{Front}}{{/Tags}}".to_string();
+        let note_type = basic_notetype_with_qfmt(&mut col, "{{#Tags}}{{Front}}{{/Tags}}");
         let mut note = note_type.new_note();
         let context = CardGenContext::new(&note_type, None, Usn(-1));
         note.set_field(0, "Hello").unwrap();
@@ -500,10 +491,7 @@ mod test {
     #[test]
     fn new_cards_required_normal_frontside_empty() {
         let mut col = CollectionBuilder::default().build().unwrap();
-        let arc_note_type = col.get_notetype_by_name("Basic").unwrap().unwrap();
-        let mut note_type = (*arc_note_type).clone();
-        note_type.templates[0].config.q_format =
-            "{{#FrontSide}}{{Front}}{{/FrontSide}}".to_string();
+        let note_type = basic_notetype_with_qfmt(&mut col, "{{#FrontSide}}{{Front}}{{/FrontSide}}");
         let mut note = note_type.new_note();
         let context = CardGenContext::new(&note_type, None, Usn(-1));
         note.set_field(0, "Hello").unwrap();
@@ -517,10 +505,8 @@ mod test {
     #[test]
     fn new_cards_required_normal_special_field_collision() {
         let mut col = CollectionBuilder::default().build().unwrap();
-        let arc_note_type = col.get_notetype_by_name("Basic").unwrap().unwrap();
-        let mut note_type = (*arc_note_type).clone();
+        let mut note_type = basic_notetype_with_qfmt(&mut col, "{{#Deck}}{{Front}}{{/Deck}}");
         note_type.fields[1].name = "Deck".to_string();
-        note_type.templates[0].config.q_format = "{{#Deck}}{{Front}}{{/Deck}}".to_string();
         let mut note = note_type.new_note();
         note.set_field(0, "Hello").unwrap();
         let context = CardGenContext::new(&note_type, None, Usn(-1));
@@ -537,10 +523,8 @@ mod test {
     #[test]
     fn new_cards_required_normal_tags_field_collision() {
         let mut col = CollectionBuilder::default().build().unwrap();
-        let arc_note_type = col.get_notetype_by_name("Basic").unwrap().unwrap();
-        let mut note_type = (*arc_note_type).clone();
+        let mut note_type = basic_notetype_with_qfmt(&mut col, "{{#Tags}}{{Front}}{{/Tags}}");
         note_type.fields[1].name = "Tags".to_string();
-        note_type.templates[0].config.q_format = "{{#Tags}}{{Front}}{{/Tags}}".to_string();
         let mut note = note_type.new_note();
         note.set_field(0, "Hello").unwrap();
         note.tags.push("tag".into());

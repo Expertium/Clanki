@@ -17,17 +17,20 @@ use crate::notetype::NotetypeId;
 use crate::notetype::NotetypeSchema11;
 use crate::prelude::IntoNewtypeVec;
 
+fn add_notetype_returning_id(
+    col: &mut Collection,
+    mut notetype: Notetype,
+) -> error::Result<anki_proto::collection::OpChangesWithId> {
+    let output = col.add_notetype(&mut notetype, false)?;
+    Ok(output.map(|_| notetype.id.0).into())
+}
+
 impl crate::services::NotetypesService for Collection {
     fn add_notetype(
         &mut self,
         input: anki_proto::notetypes::Notetype,
     ) -> error::Result<anki_proto::collection::OpChangesWithId> {
-        let mut notetype: Notetype = input.into();
-
-        Ok(self
-            .add_notetype(&mut notetype, false)?
-            .map(|_| notetype.id.0)
-            .into())
+        add_notetype_returning_id(self, input.into())
     }
 
     fn update_notetype(
@@ -43,12 +46,7 @@ impl crate::services::NotetypesService for Collection {
         input: generic::Json,
     ) -> error::Result<anki_proto::collection::OpChangesWithId> {
         let legacy: NotetypeSchema11 = serde_json::from_slice(&input.json)?;
-        let mut notetype: Notetype = legacy.into();
-
-        Ok(self
-            .add_notetype(&mut notetype, false)?
-            .map(|_| notetype.id.0)
-            .into())
+        add_notetype_returning_id(self, legacy.into())
     }
 
     fn update_notetype_legacy(
@@ -115,7 +113,7 @@ impl crate::services::NotetypesService for Collection {
     }
 
     fn get_notetype_names(&mut self) -> error::Result<anki_proto::notetypes::NotetypeNames> {
-        let entries: Vec<_> = self
+        let entries = self
             .storage
             .get_all_notetype_names()?
             .into_iter()
@@ -127,7 +125,7 @@ impl crate::services::NotetypesService for Collection {
     fn get_notetype_names_and_counts(
         &mut self,
     ) -> error::Result<anki_proto::notetypes::NotetypeUseCounts> {
-        let entries: Vec<_> = self
+        let entries = self
             .storage
             .get_notetype_use_counts()?
             .into_iter()
@@ -258,52 +256,36 @@ impl From<NotetypeChangeInfo> for anki_proto::notetypes::ChangeNotetypeInfo {
 
 impl From<anki_proto::notetypes::ChangeNotetypeRequest> for ChangeNotetypeInput {
     fn from(i: anki_proto::notetypes::ChangeNotetypeRequest) -> Self {
+        let ord = |v: i32| (v != -1).then_some(v as usize);
+        let templates: Vec<_> = i.new_templates.into_iter().map(ord).collect();
         ChangeNotetypeInput {
             current_schema: i.current_schema.into(),
             note_ids: i.note_ids.into_newtype(NoteId),
             old_notetype_name: i.old_notetype_name,
             old_notetype_id: i.old_notetype_id.into(),
             new_notetype_id: i.new_notetype_id.into(),
-            new_fields: i
-                .new_fields
-                .into_iter()
-                .map(|v| if v == -1 { None } else { Some(v as usize) })
-                .collect(),
-            new_templates: {
-                let v: Vec<_> = i
-                    .new_templates
-                    .into_iter()
-                    .map(|v| if v == -1 { None } else { Some(v as usize) })
-                    .collect();
-                if v.is_empty() {
-                    None
-                } else {
-                    Some(v)
-                }
-            },
+            new_fields: i.new_fields.into_iter().map(ord).collect(),
+            new_templates: (!templates.is_empty()).then_some(templates),
         }
     }
 }
 
 impl From<ChangeNotetypeInput> for anki_proto::notetypes::ChangeNotetypeRequest {
     fn from(i: ChangeNotetypeInput) -> Self {
+        let ord = |idx: Option<usize>| idx.map_or(-1, |v| v as i32);
         anki_proto::notetypes::ChangeNotetypeRequest {
             current_schema: i.current_schema.into(),
             note_ids: i.note_ids.into_iter().map(Into::into).collect(),
             old_notetype_name: i.old_notetype_name,
             old_notetype_id: i.old_notetype_id.into(),
             new_notetype_id: i.new_notetype_id.into(),
-            new_fields: i
-                .new_fields
-                .into_iter()
-                .map(|idx| idx.map(|v| v as i32).unwrap_or(-1))
-                .collect(),
+            new_fields: i.new_fields.into_iter().map(ord).collect(),
             is_cloze: i.new_templates.is_none(),
             new_templates: i
                 .new_templates
                 .unwrap_or_default()
                 .into_iter()
-                .map(|idx| idx.map(|v| v as i32).unwrap_or(-1))
+                .map(ord)
                 .collect(),
         }
     }
@@ -330,68 +312,133 @@ mod tests {
     use crate::services::NotetypesService;
     use crate::tests::NoteAdder;
 
-    fn basic_notetype_id(col: &mut Collection) -> i64 {
+    fn proto_id(ntid: i64) -> anki_proto::notetypes::NotetypeId {
+        anki_proto::notetypes::NotetypeId { ntid }
+    }
+
+    fn notetype_id_named(col: &mut Collection, name: &str) -> i64 {
         NotetypesService::get_notetype_names(col)
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .id
+    }
+
+    fn basic_notetype_id(col: &mut Collection) -> i64 {
+        notetype_id_named(col, "Basic")
+    }
+
+    fn proto_notetype(col: &mut Collection, ntid: i64) -> anki_proto::notetypes::Notetype {
+        NotetypesService::get_notetype(col, proto_id(ntid)).unwrap()
+    }
+
+    fn basic_proto_notetype(col: &mut Collection) -> anki_proto::notetypes::Notetype {
+        let id = basic_notetype_id(col);
+        proto_notetype(col, id)
+    }
+
+    fn legacy_json(col: &mut Collection, ntid: i64) -> serde_json::Value {
+        let result = NotetypesService::get_notetype_legacy(col, proto_id(ntid)).unwrap();
+        serde_json::from_slice(&result.json).unwrap()
+    }
+
+    fn basic_legacy_json(col: &mut Collection) -> (i64, serde_json::Value) {
+        let id = basic_notetype_id(col);
+        (id, legacy_json(col, id))
+    }
+
+    fn add_legacy_notetype(col: &mut Collection, json: &serde_json::Value) -> i64 {
+        NotetypesService::add_notetype_legacy(
+            col,
+            generic::Json {
+                json: serde_json::to_vec(json).unwrap(),
+            },
+        )
+        .unwrap()
+        .id
+    }
+
+    fn add_proto_notetype(col: &mut Collection, mut proto: anki_proto::notetypes::Notetype) -> i64 {
+        proto.id = 0;
+        NotetypesService::add_notetype(col, proto).unwrap().id
+    }
+
+    fn add_or_update_legacy(col: &mut Collection, json: &serde_json::Value, preserve: bool) -> i64 {
+        NotetypesService::add_or_update_notetype(
+            col,
+            anki_proto::notetypes::AddOrUpdateNotetypeRequest {
+                json: serde_json::to_vec(json).unwrap(),
+                preserve_usn_and_mtime: preserve,
+                skip_checks: false,
+            },
+        )
+        .unwrap()
+        .ntid
+    }
+
+    fn aux_template_key(
+        col: &mut Collection,
+        ntid: i64,
+        card_ordinal: u32,
+        key: &str,
+    ) -> crate::error::Result<String> {
+        NotetypesService::get_aux_template_config_key(
+            col,
+            anki_proto::notetypes::GetAuxTemplateConfigKeyRequest {
+                notetype_id: ntid,
+                card_ordinal,
+                key: key.to_string(),
+            },
+        )
+        .map(|result| result.val)
+    }
+
+    fn basic_use_count(col: &mut Collection) -> u32 {
+        NotetypesService::get_notetype_names_and_counts(col)
             .unwrap()
             .entries
             .into_iter()
             .find(|e| e.name == "Basic")
             .unwrap()
-            .id
+            .use_count
     }
-
-    // --- From<proto::NotetypeId> for NotetypeId ---
 
     #[test]
     fn proto_notetype_id_converts_to_domain() {
-        let proto = anki_proto::notetypes::NotetypeId { ntid: 42 };
-        let domain: NotetypeId = proto.into();
+        let domain: NotetypeId = proto_id(42).into();
         assert_eq!(domain, NotetypeId(42));
     }
 
     #[test]
     fn notetype_id_round_trips_through_proto() {
-        let original = NotetypeId(99);
-        let proto: anki_proto::notetypes::NotetypeId = original.into();
+        let proto: anki_proto::notetypes::NotetypeId = NotetypeId(99).into();
         let back: NotetypeId = proto.into();
-        assert_eq!(back, original);
+        assert_eq!(back, NotetypeId(99));
     }
-
-    // --- From<ChangeNotetypeRequest> for ChangeNotetypeInput ---
 
     #[test]
     fn change_notetype_request_maps_minus_one_to_none() {
-        let req = anki_proto::notetypes::ChangeNotetypeRequest {
+        let input: ChangeNotetypeInput = anki_proto::notetypes::ChangeNotetypeRequest {
             new_fields: vec![-1, 0, 2],
             new_templates: vec![],
             ..Default::default()
-        };
-        let input: ChangeNotetypeInput = req.into();
-        assert!(input.new_fields[0].is_none(), "expected None for -1");
-        assert_eq!(input.new_fields[1], Some(0), "expected Some(0) for 0");
-        assert_eq!(input.new_fields[2], Some(2), "expected Some(2) for 2");
-        assert!(
-            input.new_templates.is_none(),
-            "expected None for empty templates vec"
-        );
+        }
+        .into();
+        assert_eq!(input.new_fields, vec![None, Some(0), Some(2)]);
+        assert!(input.new_templates.is_none());
     }
 
     #[test]
     fn change_notetype_request_maps_minus_one_in_templates_to_none() {
-        let req = anki_proto::notetypes::ChangeNotetypeRequest {
+        let input: ChangeNotetypeInput = anki_proto::notetypes::ChangeNotetypeRequest {
             new_templates: vec![-1, 0, 1],
             ..Default::default()
-        };
-        let input: ChangeNotetypeInput = req.into();
-        let templates = input
-            .new_templates
-            .expect("expected Some for non-empty templates");
-        assert!(templates[0].is_none(), "expected None for -1");
-        assert_eq!(templates[1], Some(0), "expected Some(0) for 0");
-        assert_eq!(templates[2], Some(1), "expected Some(1) for 1");
+        }
+        .into();
+        assert_eq!(input.new_templates, Some(vec![None, Some(0), Some(1)]));
     }
-
-    // --- From<ChangeNotetypeInput> for ChangeNotetypeRequest ---
 
     #[test]
     fn change_notetype_input_to_proto_sets_is_cloze_when_no_templates() {
@@ -405,10 +452,7 @@ mod tests {
             new_templates: None,
         };
         let proto: anki_proto::notetypes::ChangeNotetypeRequest = input.into();
-        assert!(
-            proto.is_cloze,
-            "expected is_cloze=true when new_templates is None"
-        );
+        assert!(proto.is_cloze);
     }
 
     #[test]
@@ -423,35 +467,16 @@ mod tests {
             new_templates: Some(vec![None, Some(0)]),
         };
         let proto: anki_proto::notetypes::ChangeNotetypeRequest = input.into();
-        assert_eq!(
-            proto.new_fields,
-            vec![-1, 1],
-            "None→-1 and Some(1)→1 in fields"
-        );
-        assert!(
-            !proto.is_cloze,
-            "expected is_cloze=false when new_templates is Some"
-        );
-        assert_eq!(
-            proto.new_templates,
-            vec![-1, 0],
-            "None→-1 and Some(0)→0 in templates"
-        );
+        assert_eq!(proto.new_fields, vec![-1, 1]);
+        assert!(!proto.is_cloze);
+        assert_eq!(proto.new_templates, vec![-1, 0]);
     }
-
-    // --- Service: get_notetype_legacy / get_stock_notetype_legacy ---
 
     #[test]
     fn get_notetype_legacy_returns_json_with_expected_name() {
         let mut col = Collection::new();
         let basic_id = basic_notetype_id(&mut col);
-        let result = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&result.json).unwrap();
-        assert_eq!(json["name"], "Basic");
+        assert_eq!(legacy_json(&mut col, basic_id)["name"], "Basic");
     }
 
     #[test]
@@ -468,61 +493,31 @@ mod tests {
             (Kind::Cloze, "Cloze"),
             (Kind::ImageOcclusion, "Image Occlusion"),
         ];
+        let mut col = Collection::new();
         for (kind, expected_name) in cases {
-            let mut col = Collection::new();
             let result = NotetypesService::get_stock_notetype_legacy(
                 &mut col,
                 anki_proto::notetypes::StockNotetype { kind: *kind as i32 },
             )
             .unwrap();
             let json: serde_json::Value = serde_json::from_slice(&result.json).unwrap();
-            assert_eq!(
-                json["name"], *expected_name,
-                "wrong name for kind {:?}",
-                kind
-            );
+            assert_eq!(json["name"], *expected_name);
         }
     }
-
-    // --- Service: add_notetype_legacy ---
 
     #[test]
     fn add_notetype_legacy_assigns_non_zero_id() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let legacy_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let mut json: serde_json::Value = serde_json::from_slice(&legacy_json.json).unwrap();
+        let (_, mut json) = basic_legacy_json(&mut col);
         json["id"] = serde_json::json!(0);
         json["name"] = serde_json::json!("LegacyAdded");
-        let result = NotetypesService::add_notetype_legacy(
-            &mut col,
-            generic::Json {
-                json: serde_json::to_vec(&json).unwrap(),
-            },
-        )
-        .unwrap();
-        assert!(
-            result.id > 0,
-            "expected non-zero ID from add_notetype_legacy"
-        );
+        assert!(add_legacy_notetype(&mut col, &json) > 0);
     }
-
-    // --- Service: update_notetype_legacy ---
 
     #[test]
     fn update_notetype_legacy_persists_name_change() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let legacy_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let mut json: serde_json::Value = serde_json::from_slice(&legacy_json.json).unwrap();
+        let (basic_id, mut json) = basic_legacy_json(&mut col);
         json["name"] = serde_json::json!("BasicRenamed");
         let _ = NotetypesService::update_notetype_legacy(
             &mut col,
@@ -532,168 +527,74 @@ mod tests {
             },
         )
         .unwrap();
-        let updated_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let updated: serde_json::Value = serde_json::from_slice(&updated_json.json).unwrap();
-        assert_eq!(updated["name"], "BasicRenamed");
+        assert_eq!(legacy_json(&mut col, basic_id)["name"], "BasicRenamed");
     }
-
-    // --- Service: add_or_update_notetype (branch: id=0 → add) ---
 
     #[test]
     fn add_or_update_notetype_adds_when_id_is_zero() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let legacy_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let mut json: serde_json::Value = serde_json::from_slice(&legacy_json.json).unwrap();
+        let (_, mut json) = basic_legacy_json(&mut col);
         json["id"] = serde_json::json!(0);
         json["name"] = serde_json::json!("AddOrUpdateAdded");
-        let result = NotetypesService::add_or_update_notetype(
-            &mut col,
-            anki_proto::notetypes::AddOrUpdateNotetypeRequest {
-                json: serde_json::to_vec(&json).unwrap(),
-                preserve_usn_and_mtime: false,
-                skip_checks: false,
-            },
-        )
-        .unwrap();
-        assert!(
-            result.ntid > 0,
-            "expected non-zero ID from add_or_update_notetype"
-        );
+        assert!(add_or_update_legacy(&mut col, &json, false) > 0);
     }
-
-    // --- Service: add_or_update_notetype (branch: id!=0, !preserve_usn_and_mtime →
-    // update) ---
 
     #[test]
     fn add_or_update_notetype_updates_when_id_is_nonzero() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let legacy_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let mut json: serde_json::Value = serde_json::from_slice(&legacy_json.json).unwrap();
+        let (basic_id, mut json) = basic_legacy_json(&mut col);
         json["name"] = serde_json::json!("UpdatedViaAddOrUpdate");
-        let _ = NotetypesService::add_or_update_notetype(
-            &mut col,
-            anki_proto::notetypes::AddOrUpdateNotetypeRequest {
-                json: serde_json::to_vec(&json).unwrap(),
-                preserve_usn_and_mtime: false,
-                skip_checks: false,
-            },
-        )
-        .unwrap();
-        let updated_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let updated: serde_json::Value = serde_json::from_slice(&updated_json.json).unwrap();
-        assert_eq!(updated["name"], "UpdatedViaAddOrUpdate");
+        add_or_update_legacy(&mut col, &json, false);
+        assert_eq!(
+            legacy_json(&mut col, basic_id)["name"],
+            "UpdatedViaAddOrUpdate"
+        );
     }
-
-    // --- Service: add_or_update_notetype (branch: id!=0, preserve_usn_and_mtime →
-    // add_or_update_with_existing_id) ---
 
     #[test]
     fn add_or_update_notetype_preserves_usn_when_flag_is_set() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let legacy_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let mut json: serde_json::Value = serde_json::from_slice(&legacy_json.json).unwrap();
+        let (basic_id, mut json) = basic_legacy_json(&mut col);
         json["name"] = serde_json::json!("UpdatedWithPreservedUsn");
-        let _ = NotetypesService::add_or_update_notetype(
-            &mut col,
-            anki_proto::notetypes::AddOrUpdateNotetypeRequest {
-                json: serde_json::to_vec(&json).unwrap(),
-                preserve_usn_and_mtime: true,
-                skip_checks: false,
-            },
-        )
-        .unwrap();
-        let updated_json = NotetypesService::get_notetype_legacy(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        let updated: serde_json::Value = serde_json::from_slice(&updated_json.json).unwrap();
-        assert_eq!(updated["name"], "UpdatedWithPreservedUsn");
+        add_or_update_legacy(&mut col, &json, true);
+        assert_eq!(
+            legacy_json(&mut col, basic_id)["name"],
+            "UpdatedWithPreservedUsn"
+        );
     }
-
-    // --- Service: get_notetype_names ---
 
     #[test]
     fn get_notetype_names_includes_stock_notetypes() {
         let mut col = Collection::new();
         let names = NotetypesService::get_notetype_names(&mut col).unwrap();
-        let name_list: Vec<&str> = names.entries.iter().map(|e| e.name.as_str()).collect();
-        assert!(name_list.contains(&"Basic"), "expected Basic in names");
-        assert!(name_list.contains(&"Cloze"), "expected Cloze in names");
+        let has = |name: &str| names.entries.iter().any(|e| e.name == name);
+        assert!(has("Basic"));
+        assert!(has("Cloze"));
     }
-
-    // --- Service: add_notetype ---
 
     #[test]
     fn add_notetype_returns_non_zero_id() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let mut proto = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        proto.id = 0;
+        let mut proto = basic_proto_notetype(&mut col);
         proto.name = "TestType".to_string();
-        let result = NotetypesService::add_notetype(&mut col, proto).unwrap();
-        assert!(result.id > 0, "expected non-zero ID after add");
+        assert!(add_proto_notetype(&mut col, proto) > 0);
     }
 
     #[test]
     fn add_notetype_is_retrievable_by_id() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let mut proto = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        proto.id = 0;
+        let mut proto = basic_proto_notetype(&mut col);
         proto.name = "RetrieveById".to_string();
-        let result = NotetypesService::add_notetype(&mut col, proto).unwrap();
-        let fetched = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: result.id },
-        )
-        .unwrap();
-        assert_eq!(fetched.name, "RetrieveById");
+        let id = add_proto_notetype(&mut col, proto);
+        assert_eq!(proto_notetype(&mut col, id).name, "RetrieveById");
     }
 
     #[test]
     fn add_notetype_is_retrievable_by_name() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let mut proto = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        proto.id = 0;
+        let mut proto = basic_proto_notetype(&mut col);
         proto.name = "RetrieveByName".to_string();
-        let _ = NotetypesService::add_notetype(&mut col, proto).unwrap();
+        add_proto_notetype(&mut col, proto);
         let result = NotetypesService::get_notetype_id_by_name(
             &mut col,
             generic::String {
@@ -701,25 +602,15 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(
-            result.ntid > 0,
-            "expected non-zero ID from get_notetype_id_by_name"
-        );
+        assert!(result.ntid > 0);
     }
-
-    // --- Service: get_notetype error path ---
 
     #[test]
     fn get_notetype_returns_error_for_unknown_id() {
         let mut col = Collection::new();
-        let result = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: 999_999 },
-        );
-        assert!(result.is_err(), "expected Err for unknown notetype ID");
+        let result = NotetypesService::get_notetype(&mut col, proto_id(999_999));
+        assert!(result.is_err());
     }
-
-    // --- Service: get_notetype_id_by_name error path ---
 
     #[test]
     fn get_notetype_id_by_name_returns_error_for_unknown_name() {
@@ -730,44 +621,27 @@ mod tests {
                 val: "NonExistentNotetype".to_string(),
             },
         );
-        assert!(result.is_err(), "expected Err for unknown notetype name");
+        assert!(result.is_err());
     }
-
-    // --- Service: get_field_names ---
 
     #[test]
     fn get_field_names_returns_basic_fields() {
         let mut col = Collection::new();
         let basic_id = basic_notetype_id(&mut col);
-        let result = NotetypesService::get_field_names(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
+        let result = NotetypesService::get_field_names(&mut col, proto_id(basic_id)).unwrap();
         assert_eq!(result.vals, vec!["Front", "Back"]);
     }
-
-    // --- Service: update_notetype ---
 
     #[test]
     fn update_notetype_field_name_persists() {
         let mut col = Collection::new();
         let basic_id = basic_notetype_id(&mut col);
-        let mut proto = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
+        let mut proto = proto_notetype(&mut col, basic_id);
         proto.fields[0].name = "Question".to_string();
         let _ = NotetypesService::update_notetype(&mut col, proto).unwrap();
-        let updated = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
         assert_eq!(
-            updated.fields[0].name, "Question",
-            "expected renamed field to persist after update"
+            proto_notetype(&mut col, basic_id).fields[0].name,
+            "Question"
         );
     }
 
@@ -777,17 +651,9 @@ mod tests {
         NoteAdder::basic(&mut col)
             .fields(&["front text", "back text"])
             .add(&mut col);
-        assert_eq!(
-            col.storage.get_all_cards().len(),
-            1,
-            "expected 1 card before adding template"
-        );
+        assert_eq!(col.storage.get_all_cards().len(), 1);
         let basic_id = basic_notetype_id(&mut col);
-        let mut proto = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
+        let mut proto = proto_notetype(&mut col, basic_id);
         proto
             .templates
             .push(anki_proto::notetypes::notetype::Template {
@@ -800,74 +666,32 @@ mod tests {
                 ..Default::default()
             });
         let _ = NotetypesService::update_notetype(&mut col, proto).unwrap();
-        assert_eq!(
-            col.storage.get_all_cards().len(),
-            2,
-            "expected 2 cards after adding template"
-        );
+        assert_eq!(col.storage.get_all_cards().len(), 2);
     }
-
-    // --- Service: remove_notetype ---
 
     #[test]
     fn remove_notetype_not_in_names_list() {
         let mut col = Collection::new();
-        let basic_id = basic_notetype_id(&mut col);
-        let mut proto = NotetypesService::get_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: basic_id },
-        )
-        .unwrap();
-        proto.id = 0;
+        let mut proto = basic_proto_notetype(&mut col);
         proto.name = "ToRemove".to_string();
-        let added = NotetypesService::add_notetype(&mut col, proto).unwrap();
-        let _ = NotetypesService::remove_notetype(
-            &mut col,
-            anki_proto::notetypes::NotetypeId { ntid: added.id },
-        )
-        .unwrap();
+        let id = add_proto_notetype(&mut col, proto);
+        let _ = NotetypesService::remove_notetype(&mut col, proto_id(id)).unwrap();
         let names = NotetypesService::get_notetype_names(&mut col).unwrap();
-        let name_list: Vec<&str> = names.entries.iter().map(|e| e.name.as_str()).collect();
-        assert!(
-            !name_list.contains(&"ToRemove"),
-            "expected removed notetype to be absent from names"
-        );
+        assert!(!names.entries.iter().any(|e| e.name == "ToRemove"));
     }
-
-    // --- Service: get_notetype_names_and_counts ---
 
     #[test]
     fn get_notetype_names_and_counts_returns_zero_for_unused_notetypes() {
         let mut col = Collection::new();
-        let counts = NotetypesService::get_notetype_names_and_counts(&mut col).unwrap();
-        let basic = counts
-            .entries
-            .iter()
-            .find(|e| e.name == "Basic")
-            .expect("Basic notetype not found");
-        assert_eq!(
-            basic.use_count, 0,
-            "expected use_count 0 for Basic with no notes"
-        );
+        assert_eq!(basic_use_count(&mut col), 0);
     }
 
     #[test]
     fn get_notetype_names_and_counts_increments_after_adding_note() {
         let mut col = Collection::new();
         NoteAdder::basic(&mut col).add(&mut col);
-        let counts = NotetypesService::get_notetype_names_and_counts(&mut col).unwrap();
-        let basic = counts
-            .entries
-            .iter()
-            .find(|e| e.name == "Basic")
-            .expect("Basic notetype not found");
-        assert_eq!(
-            basic.use_count, 1,
-            "expected use_count 1 after adding one Basic note"
-        );
+        assert_eq!(basic_use_count(&mut col), 1);
     }
-
-    // --- Service: get_aux_notetype_config_key ---
 
     #[test]
     fn get_aux_notetype_config_key_formats_key_with_notetype_id() {
@@ -883,65 +707,25 @@ mod tests {
         assert_eq!(result.val, "_nt_42_test");
     }
 
-    // --- Service: get_aux_template_config_key ---
-
     #[test]
     fn get_aux_template_config_key_uses_card_ordinal_for_normal_notetype() {
         let mut col = Collection::new();
         let basic_id = basic_notetype_id(&mut col);
-        let result = NotetypesService::get_aux_template_config_key(
-            &mut col,
-            anki_proto::notetypes::GetAuxTemplateConfigKeyRequest {
-                notetype_id: basic_id,
-                card_ordinal: 1,
-                key: "test".to_string(),
-            },
-        )
-        .unwrap();
-        assert!(
-            result.val.ends_with("_test_1"),
-            "expected ordinal 1 in key for normal notetype, got: {}",
-            result.val
-        );
+        let key = aux_template_key(&mut col, basic_id, 1, "test").unwrap();
+        assert!(key.ends_with("_test_1"));
     }
 
     #[test]
     fn get_aux_template_config_key_uses_zero_ordinal_for_cloze_notetype() {
         let mut col = Collection::new();
-        let cloze_id = NotetypesService::get_notetype_names(&mut col)
-            .unwrap()
-            .entries
-            .into_iter()
-            .find(|e| e.name == "Cloze")
-            .unwrap()
-            .id;
-        let result = NotetypesService::get_aux_template_config_key(
-            &mut col,
-            anki_proto::notetypes::GetAuxTemplateConfigKeyRequest {
-                notetype_id: cloze_id,
-                card_ordinal: 5,
-                key: "test".to_string(),
-            },
-        )
-        .unwrap();
-        assert!(
-            result.val.ends_with("_test_0"),
-            "expected ordinal 0 in key for Cloze notetype regardless of input, got: {}",
-            result.val
-        );
+        let cloze_id = notetype_id_named(&mut col, "Cloze");
+        let key = aux_template_key(&mut col, cloze_id, 5, "test").unwrap();
+        assert!(key.ends_with("_test_0"));
     }
 
     #[test]
     fn get_aux_template_config_key_returns_error_for_unknown_notetype_id() {
         let mut col = Collection::new();
-        let result = NotetypesService::get_aux_template_config_key(
-            &mut col,
-            anki_proto::notetypes::GetAuxTemplateConfigKeyRequest {
-                notetype_id: 999_999,
-                card_ordinal: 0,
-                key: "test".to_string(),
-            },
-        );
-        assert!(result.is_err(), "expected Err for unknown notetype ID");
+        assert!(aux_template_key(&mut col, 999_999, 0, "test").is_err());
     }
 }
