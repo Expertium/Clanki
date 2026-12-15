@@ -62,15 +62,14 @@ async fn media_begin_get<P: MediaSyncProtocol>(
     Query(req): Query<SyncBeginQuery>,
     server: State<P>,
 ) -> HttpResult<Response> {
-    let host_key = req.host_key;
-    let mut req = SyncBeginRequest {
+    let mut sync_req = SyncBeginRequest {
         client_version: req.client_version,
     }
     .try_into_sync_request()
     .or_bad_request("convert begin")?;
-    req.sync_key = host_key;
-    req.sync_version = SyncVersion::multipart();
-    media_begin_post(server, req).await
+    sync_req.sync_key = req.host_key;
+    sync_req.sync_version = SyncVersion::multipart();
+    media_begin_post(server, sync_req).await
 }
 
 /// Older clients would send client info in the multipart instead of the inner

@@ -58,43 +58,39 @@ pub fn gather_zip_data_for_upload(
             }
         }
 
-        let file_data = if file.sha1.is_some() {
-            match data_for_file(media_folder, &file.fname) {
-                Ok(data) => data,
-                Err(e) => {
-                    debug!("error accessing {}: {}", &file.fname, e);
-                    invalid_entries.push(&file.fname);
-                    continue;
-                }
-            }
-        } else {
+        if file.sha1.is_none() {
             // uploading deletion
-            None
-        };
-
-        if let Some(data) = file_data {
-            let normalized = normalize_filename(&file.fname);
-            if let Cow::Owned(o) = normalized {
-                debug!("media check required: {} should be {}", &file.fname, o);
-                invalid_entries.push(&file.fname);
-                continue;
-            }
-
-            if data.is_empty() {
-                invalid_entries.push(&file.fname);
-                continue;
-            }
-            if data.len() > MAX_INDIVIDUAL_MEDIA_FILE_SIZE {
-                invalid_entries.push(&file.fname);
-                continue;
-            }
-            accumulated_size += data.len();
-            entries.push((file.fname.clone(), Some(data)));
-            debug!(file.fname, kind = "addition", "will upload");
-        } else {
             entries.push((file.fname.clone(), None));
             debug!(file.fname, kind = "removal", "will upload");
+            continue;
         }
+        let data = match data_for_file(media_folder, &file.fname) {
+            Ok(Some(data)) => data,
+            Ok(None) => {
+                entries.push((file.fname.clone(), None));
+                debug!(file.fname, kind = "removal", "will upload");
+                continue;
+            }
+            Err(e) => {
+                debug!("error accessing {}: {}", &file.fname, e);
+                invalid_entries.push(&file.fname);
+                continue;
+            }
+        };
+
+        let normalized = normalize_filename(&file.fname);
+        if let Cow::Owned(o) = normalized {
+            debug!("media check required: {} should be {}", &file.fname, o);
+            invalid_entries.push(&file.fname);
+            continue;
+        }
+        if data.is_empty() || data.len() > MAX_INDIVIDUAL_MEDIA_FILE_SIZE {
+            invalid_entries.push(&file.fname);
+            continue;
+        }
+        accumulated_size += data.len();
+        entries.push((file.fname.clone(), Some(data)));
+        debug!(file.fname, kind = "addition", "will upload");
     }
 
     if !invalid_entries.is_empty() {

@@ -44,9 +44,7 @@ impl StoreMetadata {
         entry.usn = self.next_usn();
         entry.mtime = TimestampSecs::now();
     }
-}
 
-impl StoreMetadata {
     fn from_row(row: &Row) -> error::Result<Self, rusqlite::Error> {
         Ok(Self {
             last_usn: row.get(0)?,

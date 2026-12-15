@@ -32,18 +32,11 @@ impl HttpSyncClient {
                 interval.tick().await;
                 let (total_bytes, transferred_bytes) = {
                     let guard = io_monitor2.0.lock().unwrap();
-                    (
-                        if sending {
-                            guard.total_bytes_to_send
-                        } else {
-                            guard.total_bytes_to_receive
-                        },
-                        if sending {
-                            guard.bytes_sent
-                        } else {
-                            guard.bytes_received
-                        },
-                    )
+                    if sending {
+                        (guard.total_bytes_to_send, guard.bytes_sent)
+                    } else {
+                        (guard.total_bytes_to_receive, guard.bytes_received)
+                    }
                 };
                 _ = progress.update(false, |p| {
                     p.total_bytes = total_bytes as usize;

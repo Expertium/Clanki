@@ -26,7 +26,7 @@ impl Collection {
     // pub for tests
     pub(super) async fn full_download_with_server(self, server: HttpSyncClient) -> Result<()> {
         let col_path = self.col_path.clone();
-        let _col_folder = col_path.parent().or_invalid("couldn't get col_folder")?;
+        col_path.parent().or_invalid("couldn't get col_folder")?;
         let progress = self.new_progress_handler();
         self.close(None)?;
         let out_data = server
