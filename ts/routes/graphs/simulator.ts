@@ -135,9 +135,11 @@ export function renderWorkloadChart(
     const validData = data
         .filter((d): d is WorkloadPoint => d !== undefined)
         .sort((a, b) => a.label - b.label || a.x - b.x);
-    const validDomainData = domainData
-        .filter((d): d is WorkloadPoint => d !== undefined)
-        .sort((a, b) => a.label - b.label || a.x - b.x);
+    const validDomainData = domainData === data
+        ? validData
+        : domainData
+            .filter((d): d is WorkloadPoint => d !== undefined)
+            .sort((a, b) => a.label - b.label || a.x - b.x);
     const dataXMin = min(validDomainData, (d) => d.x) ?? 1;
     const dataXMax = max(validDomainData, (d) => d.x) ?? 99;
     const singleX = dataXMin === dataXMax;
@@ -148,42 +150,22 @@ export function renderWorkloadChart(
         .domain([xMin, xMax])
         .range([bounds.marginLeft, bounds.width - bounds.marginRight]);
 
-    function subgraphData(points: WorkloadPoint[]) {
-        return {
-            [SimulateWorkloadSubgraph.ratio]: points.map((d) => ({
-                ...d,
-                y: (60 * 60 * (d.memorized - d.reviewless_end_memorized))
-                    / d.timeCost,
-            })),
-            [SimulateWorkloadSubgraph.weightedRatio]: points.map((d) => ({
-                ...d,
-                y: (60
-                    * 60
-                    * (d.weightedMemorized
-                        - d.reviewless_end_weighted_memorized))
-                    / d.timeCost,
-            })),
-            [SimulateWorkloadSubgraph.time]: points.map((d) => ({
-                ...d,
-                y: d.timeCost / d.learnSpan,
-            })),
-            [SimulateWorkloadSubgraph.count]: points.map((d) => ({
-                ...d,
-                y: d.count / d.learnSpan,
-            })),
-            [SimulateWorkloadSubgraph.memorized]: points.map((d) => ({
-                ...d,
-                y: d.memorized,
-            })),
-            [SimulateWorkloadSubgraph.weightedMemorized]: points.map((d) => ({
-                ...d,
-                y: d.weightedMemorized,
-            })),
-        }[subgraph].filter((point) => point !== undefined);
-    }
+    const yFor: (d: WorkloadPoint) => number = {
+        [SimulateWorkloadSubgraph.ratio]: (d) => (60 * 60 * (d.memorized - d.reviewless_end_memorized)) / d.timeCost,
+        [SimulateWorkloadSubgraph.weightedRatio]: (d) =>
+            (60 * 60 * (d.weightedMemorized - d.reviewless_end_weighted_memorized))
+            / d.timeCost,
+        [SimulateWorkloadSubgraph.time]: (d) => d.timeCost / d.learnSpan,
+        [SimulateWorkloadSubgraph.count]: (d) => d.count / d.learnSpan,
+        [SimulateWorkloadSubgraph.memorized]: (d) => d.memorized,
+        [SimulateWorkloadSubgraph.weightedMemorized]: (d) => d.weightedMemorized,
+    }[subgraph];
+    const toSubgraphData = (points: WorkloadPoint[]) => points.map((d) => ({ ...d, y: yFor(d) }));
 
-    const subgraph_data = subgraphData(validData);
-    const domain_subgraph_data = subgraphData(validDomainData);
+    const subgraph_data = toSubgraphData(validData);
+    const domain_subgraph_data = validDomainData === validData
+        ? subgraph_data
+        : toSubgraphData(validDomainData);
 
     const yTickFormat = (n: number): string => {
         return subgraph == SimulateWorkloadSubgraph.time
