@@ -22,6 +22,15 @@ pub(crate) fn include_repetitions_in_regression(repetitions: f32) -> bool {
     (MIN_REPS_FOR_REGRESSION..=MAX_REPS_FOR_REGRESSION).contains(&repetitions)
 }
 
+fn review_grade(entry: &RevlogEntry) -> Option<usize> {
+    let grade = entry.button_chosen as usize;
+    if entry.review_kind == RevlogReviewKind::Review && (1..=4).contains(&grade) {
+        Some(grade)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn consume_review_repetition(
     prior_review_repetitions: &mut u32,
     is_review: bool,
@@ -32,6 +41,76 @@ pub(crate) fn consume_review_repetition(
     let repetitions = *prior_review_repetitions as f32;
     *prior_review_repetitions += 1;
     Some(repetitions)
+}
+
+#[derive(Default)]
+struct GroupSamples {
+    count: u32,
+    seconds_sum: f32,
+    stability_sum: f32,
+    repetitions_sum: f32,
+    difficulty_sum: f32,
+}
+
+impl GroupSamples {
+    fn add(&mut self, seconds: f32, stability: f32, repetitions: f32, difficulty: f32) {
+        self.count += 1;
+        self.seconds_sum += seconds;
+        self.stability_sum += stability;
+        self.repetitions_sum += repetitions;
+        self.difficulty_sum += difficulty;
+    }
+
+    fn mean(&self, sum: f32, default: f32) -> f32 {
+        if self.count > 0 {
+            sum / self.count as f32
+        } else {
+            default
+        }
+    }
+}
+
+#[derive(Default)]
+struct RegressionSums {
+    y: f32,
+    x: [f32; 4],
+    xx: [[f32; 4]; 4],
+    xy: [f32; 4],
+}
+
+impl RegressionSums {
+    fn add(&mut self, x: [f32; 4], y: f32) {
+        self.y += y;
+        for i in 0..4 {
+            self.x[i] += x[i];
+            self.xy[i] += x[i] * y;
+            self.xx[i][i] += x[i] * x[i];
+            for j in (i + 1)..4 {
+                let product = x[i] * x[j];
+                self.xx[i][j] += product;
+                self.xx[j][i] += product;
+            }
+        }
+    }
+
+    fn matrix(&self, n: f32) -> [[f32; 5]; 5] {
+        let mut matrix = [[0.0f32; 5]; 5];
+        matrix[0][0] = n;
+        matrix[0][1..].copy_from_slice(&self.x);
+        for ((row, x), xx_row) in matrix[1..]
+            .iter_mut()
+            .zip(self.x.iter())
+            .zip(self.xx.iter())
+        {
+            row[0] = *x;
+            row[1..].copy_from_slice(xx_row);
+        }
+        matrix
+    }
+
+    fn vector(&self) -> [f32; 5] {
+        [self.y, self.xy[0], self.xy[1], self.xy[2], self.xy[3]]
+    }
 }
 
 #[derive(Clone)]
@@ -88,30 +167,9 @@ impl HelpMeDecideReviewTimeModel {
     ) -> Self {
         let mut sample_counts = [0u32; R_BUCKET_COUNT];
         let mut success_grade_counts_by_r_bucket = [[0u32; 3]; R_BUCKET_COUNT];
-        let mut group_sum = [0.0f32; 4];
-        let mut group_count = [0u32; 4];
-        let mut sum_y = [0.0f32; 4];
-        let mut group_sum_stability = [0.0f32; 4];
-        let mut group_sum_repetitions = [0.0f32; 4];
-        let mut group_sum_difficulty = [0.0f32; 4];
-        let mut sum_x1 = [0.0f32; 4];
-        let mut sum_x2 = [0.0f32; 4];
-        let mut sum_x3 = [0.0f32; 4];
-        let mut sum_x4 = [0.0f32; 4];
-        let mut sum_x1x1 = [0.0f32; 4];
-        let mut sum_x2x2 = [0.0f32; 4];
-        let mut sum_x3x3 = [0.0f32; 4];
-        let mut sum_x4x4 = [0.0f32; 4];
-        let mut sum_x1x2 = [0.0f32; 4];
-        let mut sum_x1x3 = [0.0f32; 4];
-        let mut sum_x1x4 = [0.0f32; 4];
-        let mut sum_x2x3 = [0.0f32; 4];
-        let mut sum_x2x4 = [0.0f32; 4];
-        let mut sum_x3x4 = [0.0f32; 4];
-        let mut sum_x1y = [0.0f32; 4];
-        let mut sum_x2y = [0.0f32; 4];
-        let mut sum_x3y = [0.0f32; 4];
-        let mut sum_x4y = [0.0f32; 4];
+        let mut groups: [GroupSamples; 4] = std::array::from_fn(|_| GroupSamples::default());
+        let mut regression: [RegressionSums; 4] =
+            std::array::from_fn(|_| RegressionSums::default());
 
         for (retrievability, stability, repetitions, difficulty, grade, seconds) in samples {
             let Some(group_idx) = Self::group_index_from_grade(*grade) else {
@@ -122,104 +180,36 @@ impl HelpMeDecideReviewTimeModel {
             if (2..=4).contains(grade) {
                 success_grade_counts_by_r_bucket[rb][*grade - 2] += 1;
             }
-            group_sum[group_idx] += *seconds;
-            group_count[group_idx] += 1;
-            group_sum_stability[group_idx] += *stability;
-            group_sum_repetitions[group_idx] += *repetitions;
-            group_sum_difficulty[group_idx] += *difficulty;
-            let x1 = 1.0 - retrievability.clamp(0.0, 1.0);
-            let x2 = stability.max(0.0);
-            let x3 = repetitions.max(0.0);
-            let x4 = difficulty.max(0.0);
-            let y = *seconds;
-            sum_x1[group_idx] += x1;
-            sum_x2[group_idx] += x2;
-            sum_x3[group_idx] += x3;
-            sum_x4[group_idx] += x4;
-            sum_y[group_idx] += y;
-            sum_x1x1[group_idx] += x1 * x1;
-            sum_x2x2[group_idx] += x2 * x2;
-            sum_x3x3[group_idx] += x3 * x3;
-            sum_x4x4[group_idx] += x4 * x4;
-            sum_x1x2[group_idx] += x1 * x2;
-            sum_x1x3[group_idx] += x1 * x3;
-            sum_x1x4[group_idx] += x1 * x4;
-            sum_x2x3[group_idx] += x2 * x3;
-            sum_x2x4[group_idx] += x2 * x4;
-            sum_x3x4[group_idx] += x3 * x4;
-            sum_x1y[group_idx] += x1 * y;
-            sum_x2y[group_idx] += x2 * y;
-            sum_x3y[group_idx] += x3 * y;
-            sum_x4y[group_idx] += x4 * y;
+            groups[group_idx].add(*seconds, *stability, *repetitions, *difficulty);
+            let x = [
+                1.0 - retrievability.clamp(0.0, 1.0),
+                stability.max(0.0),
+                repetitions.max(0.0),
+                difficulty.max(0.0),
+            ];
+            regression[group_idx].add(x, *seconds);
         }
 
+        let group_count = std::array::from_fn(|g| groups[g].count);
         let mut coeffs = [[0.0f32; 5]; 4];
         let mut group_fallback = [0.0f32; 4];
         let mut group_mean_stability = [0.0f32; 4];
         let mut group_mean_repetitions = [0.0f32; 4];
         let mut group_mean_difficulty = [0.0f32; 4];
-        for g in 0..4 {
-            let fallback = if group_count[g] > 0 {
-                group_sum[g] / group_count[g] as f32
-            } else {
-                default_review_costs[g]
-            };
+        for (g, group) in groups.iter().enumerate() {
+            let fallback = group.mean(group.seconds_sum, default_review_costs[g]);
             group_fallback[g] = fallback;
-            group_mean_stability[g] = if group_count[g] > 0 {
-                group_sum_stability[g] / group_count[g] as f32
+            group_mean_stability[g] = group.mean(group.stability_sum, 0.0);
+            group_mean_repetitions[g] = group.mean(group.repetitions_sum, 0.0);
+            group_mean_difficulty[g] = group.mean(group.difficulty_sum, 0.0);
+            coeffs[g] = if group.count >= 5 {
+                let n = group.count as f32;
+                let matrix = regression[g].matrix(n);
+                Self::solve_5x5(matrix, regression[g].vector())
+                    .unwrap_or([fallback, 0.0, 0.0, 0.0, 0.0])
             } else {
-                0.0
+                [fallback, 0.0, 0.0, 0.0, 0.0]
             };
-            group_mean_repetitions[g] = if group_count[g] > 0 {
-                group_sum_repetitions[g] / group_count[g] as f32
-            } else {
-                0.0
-            };
-            group_mean_difficulty[g] = if group_count[g] > 0 {
-                group_sum_difficulty[g] / group_count[g] as f32
-            } else {
-                0.0
-            };
-            if group_count[g] >= 5 {
-                let n = group_count[g] as f32;
-                let matrix = [
-                    [n, sum_x1[g], sum_x2[g], sum_x3[g], sum_x4[g]],
-                    [
-                        sum_x1[g],
-                        sum_x1x1[g],
-                        sum_x1x2[g],
-                        sum_x1x3[g],
-                        sum_x1x4[g],
-                    ],
-                    [
-                        sum_x2[g],
-                        sum_x1x2[g],
-                        sum_x2x2[g],
-                        sum_x2x3[g],
-                        sum_x2x4[g],
-                    ],
-                    [
-                        sum_x3[g],
-                        sum_x1x3[g],
-                        sum_x2x3[g],
-                        sum_x3x3[g],
-                        sum_x3x4[g],
-                    ],
-                    [
-                        sum_x4[g],
-                        sum_x1x4[g],
-                        sum_x2x4[g],
-                        sum_x3x4[g],
-                        sum_x4x4[g],
-                    ],
-                ];
-                let vector = [sum_y[g], sum_x1y[g], sum_x2y[g], sum_x3y[g], sum_x4y[g]];
-                if let Some(solution) = Self::solve_5x5(matrix, vector) {
-                    coeffs[g] = solution;
-                    continue;
-                }
-            }
-            coeffs[g] = [fallback, 0.0, 0.0, 0.0, 0.0];
         }
 
         let transition_probs = Self::transition_probabilities_from_counts(transition_counts);
@@ -330,7 +320,7 @@ impl HelpMeDecideReviewTimeModel {
             let mut prior = [0.0f32; 3];
             let mut prior_weight = 0.0f32;
             for nb in 0..R_BUCKET_COUNT {
-                let distance = (rb as i32 - nb as i32).unsigned_abs() as f32;
+                let distance = rb.abs_diff(nb) as f32;
                 let kernel = 1.0 / (1.0 + distance);
                 let weight = kernel * (totals[nb] as f32 + 1.0);
                 for (g, value) in prior.iter_mut().enumerate() {
@@ -355,18 +345,10 @@ impl HelpMeDecideReviewTimeModel {
         }
 
         if enforce_monotonic {
-            let mut hard = [0.0f32; R_BUCKET_COUNT];
-            let mut easy = [0.0f32; R_BUCKET_COUNT];
-            let mut weights = [0.0f32; R_BUCKET_COUNT];
-            for rb in 0..R_BUCKET_COUNT {
-                hard[rb] = probs[rb][0];
-                easy[rb] = probs[rb][2];
-                weights[rb] = totals[rb] as f32 + 1.0;
-            }
-            let hard = Self::isotonic_increasing(hard, weights);
-            let neg_easy = easy.map(|v| -v);
-            let neg_easy = Self::isotonic_increasing(neg_easy, weights);
-            let easy = neg_easy.map(|v| -v);
+            let weights = totals.map(|total| total as f32 + 1.0);
+            let hard = Self::isotonic_increasing(std::array::from_fn(|rb| probs[rb][0]), weights);
+            let neg_easy = std::array::from_fn(|rb| -probs[rb][2]);
+            let easy = Self::isotonic_increasing(neg_easy, weights).map(|v| -v);
             for rb in 0..R_BUCKET_COUNT {
                 let mut h = hard[rb].clamp(0.0, 1.0);
                 let mut e = easy[rb].clamp(0.0, 1.0);
@@ -386,39 +368,40 @@ impl HelpMeDecideReviewTimeModel {
         values: [f32; R_BUCKET_COUNT],
         weights: [f32; R_BUCKET_COUNT],
     ) -> [f32; R_BUCKET_COUNT] {
-        let mut starts: Vec<usize> = Vec::with_capacity(R_BUCKET_COUNT);
-        let mut ends: Vec<usize> = Vec::with_capacity(R_BUCKET_COUNT);
-        let mut sums: Vec<f32> = Vec::with_capacity(R_BUCKET_COUNT);
-        let mut ws: Vec<f32> = Vec::with_capacity(R_BUCKET_COUNT);
+        struct Block {
+            start: usize,
+            end: usize,
+            sum: f32,
+            weight: f32,
+        }
 
+        let mut blocks: Vec<Block> = Vec::with_capacity(R_BUCKET_COUNT);
         for i in 0..R_BUCKET_COUNT {
-            starts.push(i);
-            ends.push(i);
-            sums.push(values[i] * weights[i]);
-            ws.push(weights[i]);
-            while sums.len() >= 2 {
-                let n = sums.len();
-                let avg_prev = sums[n - 2] / ws[n - 2];
-                let avg_curr = sums[n - 1] / ws[n - 1];
-                if avg_prev <= avg_curr {
+            blocks.push(Block {
+                start: i,
+                end: i,
+                sum: values[i] * weights[i],
+                weight: weights[i],
+            });
+            while blocks.len() >= 2 {
+                let n = blocks.len();
+                let prev_avg = blocks[n - 2].sum / blocks[n - 2].weight;
+                let curr_avg = blocks[n - 1].sum / blocks[n - 1].weight;
+                if prev_avg <= curr_avg {
                     break;
                 }
-                let merged_sum = sums[n - 2] + sums[n - 1];
-                let merged_w = ws[n - 2] + ws[n - 1];
-                sums[n - 2] = merged_sum;
-                ws[n - 2] = merged_w;
-                ends[n - 2] = ends[n - 1];
-                sums.pop();
-                ws.pop();
-                starts.pop();
-                ends.pop();
+                let last = blocks.pop().unwrap();
+                let prev = &mut blocks[n - 2];
+                prev.sum += last.sum;
+                prev.weight += last.weight;
+                prev.end = last.end;
             }
         }
 
         let mut out = [0.0f32; R_BUCKET_COUNT];
-        for block in 0..sums.len() {
-            let avg = sums[block] / ws[block];
-            for value in out.iter_mut().take(ends[block] + 1).skip(starts[block]) {
+        for block in blocks {
+            let avg = block.sum / block.weight;
+            for value in &mut out[block.start..=block.end] {
                 *value = avg;
             }
         }
@@ -559,50 +542,25 @@ impl HelpMeDecideReviewTimeModel {
     }
 
     pub(crate) fn grade_flattened(&self) -> [Vec<f32>; 4] {
-        let mut again = Vec::with_capacity(R_BUCKET_COUNT * S_BUCKET_COUNT_FOR_UI);
-        let mut hard = Vec::with_capacity(R_BUCKET_COUNT * S_BUCKET_COUNT_FOR_UI);
-        let mut good = Vec::with_capacity(R_BUCKET_COUNT * S_BUCKET_COUNT_FOR_UI);
-        let mut easy = Vec::with_capacity(R_BUCKET_COUNT * S_BUCKET_COUNT_FOR_UI);
+        let mut out: [Vec<f32>; 4] =
+            std::array::from_fn(|_| Vec::with_capacity(R_BUCKET_COUNT * S_BUCKET_COUNT_FOR_UI));
         for rb in 0..R_BUCKET_COUNT {
             let retrievability = (1.0 - ((rb as f32 + 0.5) * 0.05)).clamp(0.0, 1.0);
-            again.push(self.predict_seconds_for_group(
-                Self::AGAIN_GROUP,
-                retrievability,
-                self.group_mean_stability[Self::AGAIN_GROUP],
-                self.group_mean_repetitions[Self::AGAIN_GROUP],
-                self.group_mean_difficulty[Self::AGAIN_GROUP],
-            ));
-            hard.push(self.predict_seconds_for_group(
-                Self::HARD_GROUP,
-                retrievability,
-                self.group_mean_stability[Self::HARD_GROUP],
-                self.group_mean_repetitions[Self::HARD_GROUP],
-                self.group_mean_difficulty[Self::HARD_GROUP],
-            ));
-            good.push(self.predict_seconds_for_group(
-                Self::GOOD_GROUP,
-                retrievability,
-                self.group_mean_stability[Self::GOOD_GROUP],
-                self.group_mean_repetitions[Self::GOOD_GROUP],
-                self.group_mean_difficulty[Self::GOOD_GROUP],
-            ));
-            easy.push(self.predict_seconds_for_group(
-                Self::EASY_GROUP,
-                retrievability,
-                self.group_mean_stability[Self::EASY_GROUP],
-                self.group_mean_repetitions[Self::EASY_GROUP],
-                self.group_mean_difficulty[Self::EASY_GROUP],
-            ));
+            for (group, values) in out.iter_mut().enumerate() {
+                values.push(self.predict_seconds_for_group(
+                    group,
+                    retrievability,
+                    self.group_mean_stability[group],
+                    self.group_mean_repetitions[group],
+                    self.group_mean_difficulty[group],
+                ));
+            }
         }
-        [again, hard, good, easy]
+        out
     }
 
     pub(crate) fn sample_counts_flattened(&self) -> Vec<u32> {
-        let mut counts = Vec::with_capacity(R_BUCKET_COUNT * S_BUCKET_COUNT_FOR_UI);
-        for rb in 0..R_BUCKET_COUNT {
-            counts.push(self.sample_counts[rb]);
-        }
-        counts
+        self.sample_counts.to_vec()
     }
 
     pub(crate) fn grade_weights(&self) -> [f32; 4] {
@@ -610,17 +568,11 @@ impl HelpMeDecideReviewTimeModel {
     }
 
     pub(crate) fn transition_probs_flattened(&self) -> Vec<f32> {
-        self.transition_probs
-            .iter()
-            .flat_map(|row| row.iter().copied())
-            .collect_vec()
+        self.transition_probs.concat()
     }
 
     pub(crate) fn transition_counts_flattened(&self) -> Vec<u32> {
-        self.transition_counts
-            .iter()
-            .flat_map(|row| row.iter().copied())
-            .collect_vec()
+        self.transition_counts.concat()
     }
 
     pub(crate) fn success_review_rating_prob(&self, fallback: [f32; 3]) -> [f32; 3] {
@@ -651,10 +603,7 @@ impl HelpMeDecideReviewTimeModel {
         let alpha = blend_alpha_override
             .map(|v| v.clamp(0.0, 1.0))
             .unwrap_or_else(|| self.blend_weight_for_r_bucket(rb));
-        let mut scores = [0.0f32; 3];
-        for i in 0..3 {
-            scores[i] = pr[i].powf(1.0 - alpha) * pt[i].powf(alpha);
-        }
+        let scores = [0, 1, 2].map(|i| pr[i].powf(1.0 - alpha) * pt[i].powf(alpha));
         let sum = scores.iter().sum::<f32>();
         if !sum.is_finite() || sum <= f32::EPSILON {
             fallback
@@ -664,10 +613,7 @@ impl HelpMeDecideReviewTimeModel {
     }
 
     pub(crate) fn success_grade_probs_flattened(&self) -> Vec<f32> {
-        self.success_grade_probs_by_r_bucket
-            .iter()
-            .flat_map(|row| row.iter().copied())
-            .collect_vec()
+        self.success_grade_probs_by_r_bucket.concat()
     }
 
     pub(crate) fn success_grade_counts_flattened(&self) -> Vec<u32> {
@@ -685,8 +631,8 @@ pub(crate) fn build_help_me_decide_review_time_model_from_revlogs(
     let mut samples = Vec::new();
     let mut transition_counts = [[0u32; 4]; 4];
 
-    for (_cid, group) in &revlogs.iter().cloned().chunk_by(|r| r.cid) {
-        let entries = group.collect_vec();
+    for (_, group) in &revlogs.iter().chunk_by(|r| r.cid) {
+        let entries = group.cloned().collect_vec();
         let Some(output) = reviews_for_fsrs(entries, false, TimestampMillis(0)) else {
             continue;
         };
@@ -696,7 +642,6 @@ pub(crate) fn build_help_me_decide_review_time_model_from_revlogs(
         let Some((_, item)) = output.fsrs_items.last() else {
             continue;
         };
-        let item = item.clone();
         let states = fsrs.historical_memory_states(item.clone(), None)?;
         if output.filtered_revlogs.len() != item.reviews.len() || states.len() != item.reviews.len()
         {
@@ -708,15 +653,7 @@ pub(crate) fn build_help_me_decide_review_time_model_from_revlogs(
             .first()
             .map(|entry| (entry.review_kind == RevlogReviewKind::Review) as u32)
             .unwrap_or(0);
-        let mut previous_review_grade: Option<usize> =
-            output.filtered_revlogs.first().and_then(|entry| {
-                let grade = entry.button_chosen as usize;
-                if entry.review_kind == RevlogReviewKind::Review && (1..=4).contains(&grade) {
-                    Some(grade)
-                } else {
-                    None
-                }
-            });
+        let mut previous_review_grade = output.filtered_revlogs.first().and_then(review_grade);
         for idx in 1..output.filtered_revlogs.len() {
             let entry = &output.filtered_revlogs[idx];
             let Some(repetitions) = consume_review_repetition(
@@ -728,10 +665,9 @@ pub(crate) fn build_help_me_decide_review_time_model_from_revlogs(
             if entry.taken_millis == 0 || entry.taken_millis >= MAX_TAKEN_MILLIS {
                 continue;
             }
-            let grade = entry.button_chosen as usize;
-            if !(1..=4).contains(&grade) {
+            let Some(grade) = review_grade(entry) else {
                 continue;
-            }
+            };
             if let Some(prev_grade) = previous_review_grade {
                 transition_counts[prev_grade - 1][grade - 1] += 1;
             }

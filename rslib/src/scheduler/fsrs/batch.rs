@@ -184,40 +184,34 @@ impl Collection {
             presets: progress_entries,
         })?;
 
-        let progresses = jobs
+        let jobs = jobs
             .iter()
-            .map(|job| job.progress.clone())
-            .collect::<Vec<_>>();
-        let done = jobs.iter().map(|job| job.done.clone()).collect::<Vec<_>>();
-        let progress_indexes = jobs
-            .iter()
-            .map(|job| job.progress_index)
+            .map(|job| (job.progress_index, job.progress.clone(), job.done.clone()))
             .collect::<Vec<_>>();
         let progress_thread = thread::spawn(move || {
             let mut finished = false;
             while !finished {
                 thread::sleep(Duration::from_millis(100));
-                finished = done.iter().all(|done| done.load(Ordering::Acquire));
-                if let Err(_err) = anki_progress.update(false, |state| {
-                    state.total_iterations = total_optimizer_jobs;
-                    for ((progress_index, progress), done) in progress_indexes
-                        .iter()
-                        .zip(progresses.iter())
-                        .zip(done.iter())
-                    {
-                        let preset = &mut state.presets[*progress_index];
-                        let guard = progress.lock().unwrap();
-                        preset.current_iteration = guard.current() as u32;
-                        preset.total_iterations = guard.total() as u32;
-                        preset.finished = done.load(Ordering::Acquire);
-                    }
-                    state.current_iteration = state
-                        .presets
-                        .iter()
-                        .filter(|preset| preset.finished && !preset.skipped)
-                        .count() as u32;
-                }) {
-                    for progress in &progresses {
+                finished = jobs.iter().all(|(_, _, done)| done.load(Ordering::Acquire));
+                if anki_progress
+                    .update(false, |state| {
+                        state.total_iterations = total_optimizer_jobs;
+                        for (progress_index, progress, done) in &jobs {
+                            let preset = &mut state.presets[*progress_index];
+                            let guard = progress.lock().unwrap();
+                            preset.current_iteration = guard.current() as u32;
+                            preset.total_iterations = guard.total() as u32;
+                            preset.finished = done.load(Ordering::Acquire);
+                        }
+                        state.current_iteration = state
+                            .presets
+                            .iter()
+                            .filter(|preset| preset.finished && !preset.skipped)
+                            .count() as u32;
+                    })
+                    .is_err()
+                {
+                    for (_, progress, _) in &jobs {
                         progress.lock().unwrap().want_abort = true;
                     }
                     return;
@@ -285,26 +279,26 @@ mod test {
     use super::*;
     use crate::scheduler::fsrs::params::TrainingTargetCounts;
 
+    fn test_prepared(params: Vec<f32>, reviews: usize) -> PreparedComputeParams {
+        PreparedComputeParams {
+            current_params: params,
+            num_of_relearning_steps: 0,
+            enable_scheduling_penalties: true,
+            items: Vec::new(),
+            item_card_ids: Vec::new(),
+            item_revlog_ids: Vec::new(),
+            fsrs_prediction_sources: Vec::new(),
+            target_counts: TrainingTargetCounts {
+                total_targets: reviews,
+                long_term_targets: reviews,
+                short_term_targets: 0,
+            },
+        }
+    }
+
     fn compute_params_batch_test_job(name: &str, reviews: usize) -> ComputeParamsBatchJob {
         ComputeParamsBatchJob {
-            input: ComputeParamsBatchInput {
-                index: 0,
-                name: name.to_string(),
-                prepared: PreparedComputeParams {
-                    current_params: DEFAULT_PARAMETERS.to_vec(),
-                    num_of_relearning_steps: 0,
-                    enable_scheduling_penalties: true,
-                    items: Vec::new(),
-                    item_card_ids: Vec::new(),
-                    item_revlog_ids: Vec::new(),
-                    fsrs_prediction_sources: Vec::new(),
-                    target_counts: TrainingTargetCounts {
-                        total_targets: reviews,
-                        long_term_targets: reviews,
-                        short_term_targets: 0,
-                    },
-                },
-            },
+            input: batch_input_with(0, name, DEFAULT_PARAMETERS.to_vec(), reviews),
             progress_index: 0,
             progress: CombinedProgressState::new_shared(),
             done: Arc::new(AtomicBool::new(false)),
@@ -348,11 +342,21 @@ mod test {
         assert_eq!(lanes.iter().map(|lane| lane.jobs.len()).sum::<usize>(), 64);
     }
 
-    fn batch_input(index: usize, name: &str, reviews: usize) -> ComputeParamsBatchInput {
+    fn batch_input_with(
+        index: usize,
+        name: &str,
+        params: Vec<f32>,
+        reviews: usize,
+    ) -> ComputeParamsBatchInput {
         ComputeParamsBatchInput {
             index,
-            ..compute_params_batch_test_job(name, reviews).input
+            name: name.to_string(),
+            prepared: test_prepared(params, reviews),
         }
+    }
+
+    fn batch_input(index: usize, name: &str, reviews: usize) -> ComputeParamsBatchInput {
+        batch_input_with(index, name, DEFAULT_PARAMETERS.to_vec(), reviews)
     }
 
     // Pins spec/deck-options.md#deck-options.fsrs-optimize-skips-bad-presets:
@@ -396,34 +400,8 @@ mod test {
     fn compute_params_batch_returns_zero_review_outputs_in_input_order() -> Result<()> {
         let mut col = Collection::new();
         let outputs = col.compute_params_batch(vec![
-            ComputeParamsBatchInput {
-                index: 1,
-                name: "Second".into(),
-                prepared: PreparedComputeParams {
-                    current_params: vec![2.0; 34],
-                    num_of_relearning_steps: 0,
-                    enable_scheduling_penalties: true,
-                    items: Vec::new(),
-                    item_card_ids: Vec::new(),
-                    item_revlog_ids: Vec::new(),
-                    fsrs_prediction_sources: Vec::new(),
-                    target_counts: TrainingTargetCounts::default(),
-                },
-            },
-            ComputeParamsBatchInput {
-                index: 0,
-                name: "First".into(),
-                prepared: PreparedComputeParams {
-                    current_params: vec![1.0; 34],
-                    num_of_relearning_steps: 0,
-                    enable_scheduling_penalties: true,
-                    items: Vec::new(),
-                    item_card_ids: Vec::new(),
-                    item_revlog_ids: Vec::new(),
-                    fsrs_prediction_sources: Vec::new(),
-                    target_counts: TrainingTargetCounts::default(),
-                },
-            },
+            batch_input_with(1, "Second", vec![2.0; 34], 0),
+            batch_input_with(0, "First", vec![1.0; 34], 0),
         ])?;
 
         assert_eq!(
