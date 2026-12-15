@@ -17,14 +17,14 @@ impl Collection {
             if priority.len() + tags.len() <= limit {
                 match filters_match(&filters, tag) {
                     Some(true) => priority.push(tag.to_string()),
-                    Some(_) => tags.push(tag.to_string()),
-                    _ => {}
+                    Some(false) => tags.push(tag.to_string()),
+                    None => {}
                 }
             }
             // we only need the tag name
             false
         })?;
-        priority.append(&mut tags);
+        priority.extend(tags);
         Ok(priority)
     }
 }
@@ -36,17 +36,16 @@ fn component_to_regex(component: &str) -> Result<Regex> {
 /// Returns None if tag wasn't a match, otherwise whether it was a consecutive
 /// prefix match
 fn filters_match(filters: &[Regex], tag: &str) -> Option<bool> {
-    let mut remaining_tag_components = tag.split("::");
+    let mut remaining = tag.split("::");
     let mut is_prefix = true;
-    'outer: for filter in filters {
+    for filter in filters {
         loop {
-            let component = remaining_tag_components.next()?;
+            let component = remaining.next()?;
             if let Some(m) = filter.find(component) {
                 is_prefix &= m.start() == 0;
-                continue 'outer;
-            } else {
-                is_prefix = false;
+                break;
             }
+            is_prefix = false;
         }
     }
     Some(is_prefix)

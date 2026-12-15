@@ -47,11 +47,9 @@ impl Collection {
         }
 
         // replace tags
-        for mut note in matched_notes {
-            let original = note.clone();
-            note.tags = re.remove(&note.tags);
-            note.set_modified(usn);
-            self.update_note_tags_undoable(&note, original)?;
+        for note in matched_notes {
+            let tags = re.remove(&note.tags);
+            self.apply_note_tags(note, tags, usn)?;
         }
 
         Ok(match_count)
@@ -64,16 +62,14 @@ impl Collection {
         let mut match_count = 0;
         let notes = self.storage.get_note_tags_by_id_list(nids)?;
 
-        for mut note in notes {
+        for note in notes {
             if !re.is_match(&note.tags) {
                 continue;
             }
 
             match_count += 1;
-            let original = note.clone();
-            note.tags = re.remove(&note.tags);
-            note.set_modified(usn);
-            self.update_note_tags_undoable(&note, original)?;
+            let tags = re.remove(&note.tags);
+            self.apply_note_tags(note, tags, usn)?;
         }
 
         Ok(match_count)

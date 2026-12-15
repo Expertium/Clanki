@@ -47,8 +47,7 @@ impl Collection {
         let mut seen = HashSet::new();
         let mut added = false;
 
-        let tags: Vec<_> = tags.iter().flat_map(|t| split_tags(t)).collect();
-        for tag in tags {
+        for tag in tags.iter().flat_map(|t| split_tags(t)) {
             let mut tag = Tag::new(tag.to_string(), usn);
             if register {
                 added |= self.register_tag(&mut tag)?;
@@ -58,34 +57,25 @@ impl Collection {
             seen.insert(UniCase::new(tag.name));
         }
 
-        // exit early if no non-empty tags
-        if seen.is_empty() {
-            return Ok((vec![], added));
-        }
-
-        // return the sorted, canonified tags
-        let mut tags = seen.into_iter().collect::<Vec<_>>();
+        // sorting UniCase values keeps the order case-insensitive
+        let mut tags: Vec<_> = seen.into_iter().collect();
         tags.sort_unstable();
-        let tags: Vec<_> = tags.into_iter().map(|s| s.into_inner()).collect();
-
-        Ok((tags, added))
+        Ok((tags.into_iter().map(|s| s.into_inner()).collect(), added))
     }
 
-    /// Returns true if any cards were added to the tag list.
+    /// Registers each tag and returns its canonical case-insensitive form.
     pub(crate) fn canonified_tags_as_vec(
         &mut self,
         tags: &str,
         usn: Usn,
     ) -> Result<Vec<UniCase<String>>> {
-        let mut out_tags = vec![];
-
-        for tag in split_tags(tags) {
-            let mut tag = Tag::new(tag.to_string(), usn);
-            self.register_tag(&mut tag)?;
-            out_tags.push(UniCase::new(tag.name));
-        }
-
-        Ok(out_tags)
+        split_tags(tags)
+            .map(|tag| {
+                let mut tag = Tag::new(tag.to_string(), usn);
+                self.register_tag(&mut tag)?;
+                Ok(UniCase::new(tag.name))
+            })
+            .collect()
     }
 
     /// Adjust tag casing to match any existing parents, and register it if it's
@@ -106,15 +96,14 @@ impl Collection {
         let normalized_name = normalize_tag_name(&tag.name)?;
         if let Some(existing_tag) = self.storage.get_tag(&normalized_name)? {
             tag.name = existing_tag.name;
-            Ok(false)
-        } else {
-            if let Some(new_name) = self.adjusted_case_for_parents(&normalized_name)? {
-                tag.name = new_name;
-            } else if let Cow::Owned(new_name) = normalized_name {
-                tag.name = new_name;
-            }
-            Ok(true)
+            return Ok(false);
         }
+        if let Some(new_name) = self.adjusted_case_for_parents(&normalized_name)? {
+            tag.name = new_name;
+        } else if let Cow::Owned(new_name) = normalized_name {
+            tag.name = new_name;
+        }
+        Ok(true)
     }
 
     pub(super) fn register_tag_string(&mut self, tag: String, usn: Usn) -> Result<bool> {
@@ -126,17 +115,15 @@ impl Collection {
 impl Collection {
     /// If parent tag(s) exist and differ in case, return a rewritten tag.
     pub(super) fn adjusted_case_for_parents(&self, tag: &str) -> Result<Option<String>> {
-        if let Some(parent_tag) = self.first_existing_parent_tag(tag)? {
-            let child_split: Vec<_> = tag.split("::").collect();
-            let parent_count = parent_tag.matches("::").count() + 1;
-            Ok(Some(format!(
-                "{}::{}",
-                parent_tag,
-                child_split[parent_count..].join("::")
-            )))
-        } else {
-            Ok(None)
-        }
+        let Some(parent_tag) = self.first_existing_parent_tag(tag)? else {
+            return Ok(None);
+        };
+        let child_split: Vec<_> = tag.split("::").collect();
+        let parent_count = parent_tag.matches("::").count() + 1;
+        Ok(Some(format!(
+            "{parent_tag}::{}",
+            child_split[parent_count..].join("::")
+        )))
     }
 
     fn first_existing_parent_tag(&self, mut tag: &str) -> Result<Option<String>> {
@@ -178,18 +165,14 @@ pub(super) fn normalize_tag_name(name: &str) -> Result<Cow<'_, str>> {
         let comps: Vec<_> = name
             .split("::")
             .map(normalized_tag_name_component)
-            .collect::<Vec<_>>();
+            .collect();
         comps.join("::").into()
     } else {
         // no changes required
         name.into()
     };
-    if normalized_name.is_empty() {
-        // this should not be possible
-        invalid_input!("blank tag");
-    } else {
-        Ok(normalized_name)
-    }
+    require!(!normalized_name.is_empty(), "blank tag");
+    Ok(normalized_name)
 }
 
 #[cfg(test)]

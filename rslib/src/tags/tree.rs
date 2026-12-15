@@ -13,10 +13,7 @@ use crate::prelude::*;
 
 impl Collection {
     pub fn tag_tree(&mut self) -> Result<TagTreeNode> {
-        let tags = self.storage.all_tags()?;
-        let tree = tags_to_tree(tags);
-
-        Ok(tree)
+        Ok(tags_to_tree(self.storage.all_tags()?))
     }
 
     pub fn set_tag_collapsed(&mut self, tag: &str, collapsed: bool) -> Result<OpOutput<()>> {
@@ -32,14 +29,10 @@ impl Collection {
         if let Some(mut tag) = self.storage.get_tag(name)? {
             let original = tag.clone();
             tag.expanded = !collapsed;
-            self.update_tag_inner(&mut tag, original, usn)?;
+            tag.set_modified(usn);
+            self.update_tag_undoable(&tag, original)?;
         }
         Ok(())
-    }
-
-    fn update_tag_inner(&mut self, tag: &mut Tag, original: Tag, usn: Usn) -> Result<()> {
-        tag.set_modified(usn);
-        self.update_tag_undoable(tag, original)
     }
 }
 
@@ -47,14 +40,14 @@ impl Collection {
 fn add_missing_parents(tags: &mut Vec<Tag>) {
     let mut all_names: HashSet<UniCase<&str>> = HashSet::new();
     let mut missing = vec![];
-    for tag in &*tags {
-        add_tag_and_missing_parents(&mut all_names, &mut missing, UniCase::new(&tag.name))
+    for tag in tags.iter() {
+        add_tag_and_missing_parents(&mut all_names, &mut missing, UniCase::new(&tag.name));
     }
-    let mut missing: Vec<_> = missing
+    let missing: Vec<_> = missing
         .into_iter()
-        .map(|n| Tag::new(n.to_string(), Usn(0)))
+        .map(|name| Tag::new(name.to_string(), Usn(0)))
         .collect();
-    tags.append(&mut missing);
+    tags.extend(missing);
 }
 
 fn tags_to_tree(mut tags: Vec<Tag>) -> TagTreeNode {
@@ -72,31 +65,26 @@ fn tags_to_tree(mut tags: Vec<Tag>) -> TagTreeNode {
 
 fn add_child_nodes(tags: &mut Peekable<impl Iterator<Item = Tag>>, parent: &mut TagTreeNode) {
     while let Some(tag) = tags.peek() {
-        let split_name: Vec<_> = tag.name.split('\x1f').collect();
-        match split_name.len() as u32 {
-            l if l <= parent.level => {
-                // next item is at a higher level
-                return;
-            }
-            l if l == parent.level + 1 => {
-                // next item is an immediate descendent of parent
-                parent.children.push(TagTreeNode {
-                    name: (*split_name.last().unwrap()).into(),
-                    children: vec![],
-                    level: parent.level + 1,
-                    collapsed: !tag.expanded,
-                });
-                tags.next();
-            }
-            _ => {
-                // next item is at a lower level
-                if let Some(last_child) = parent.children.last_mut() {
-                    add_child_nodes(tags, last_child)
-                } else {
-                    // immediate parent is missing
-                    tags.next();
-                }
-            }
+        let level = tag.name.split('\x1f').count() as u32;
+        if level <= parent.level {
+            // next item is at a higher level
+            return;
+        }
+        if level == parent.level + 1 {
+            // next item is an immediate descendant of parent
+            parent.children.push(TagTreeNode {
+                name: tag.name.rsplit('\x1f').next().unwrap().into(),
+                children: vec![],
+                level: parent.level + 1,
+                collapsed: !tag.expanded,
+            });
+            tags.next();
+        } else if let Some(last_child) = parent.children.last_mut() {
+            // next item is at a lower level
+            add_child_nodes(tags, last_child);
+        } else {
+            // immediate parent is missing
+            tags.next();
         }
     }
 }
@@ -106,10 +94,10 @@ fn add_child_nodes(tags: &mut Peekable<impl Iterator<Item = Tag>>, parent: &mut 
 /// If the immediate parent is missing, check and add any missing parents.
 /// This should ensure that if an immediate parent is found, all ancestors
 /// are guaranteed to already exist.
-fn add_tag_and_missing_parents<'a, 'b>(
-    all: &'a mut HashSet<UniCase<&'b str>>,
-    missing: &'a mut Vec<UniCase<&'b str>>,
-    tag_name: UniCase<&'b str>,
+fn add_tag_and_missing_parents<'a>(
+    all: &mut HashSet<UniCase<&'a str>>,
+    missing: &mut Vec<UniCase<&'a str>>,
+    tag_name: UniCase<&'a str>,
 ) {
     if let Some(parent) = immediate_parent_name_unicase(tag_name) {
         if !all.contains(&parent) {
