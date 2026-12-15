@@ -7,10 +7,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { directionKey } from "@tslib/context-keys";
     import { on } from "@tslib/events";
     import { getPlatformString } from "@tslib/shortcuts";
-    import type { Callback } from "@tslib/typing";
     import { singleCallback } from "@tslib/typing";
-    import { getContext, onDestroy, onMount } from "svelte";
-    import { writable, type Readable } from "svelte/store";
+    import { getContext, onMount } from "svelte";
+    import { get, writable, type Readable } from "svelte/store";
 
     import DropdownItem from "$lib/components/DropdownItem.svelte";
     import Icon from "$lib/components/Icon.svelte";
@@ -32,10 +31,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         saveNeededStore,
         opacityStateStore,
     } from "./store";
-    import { get } from "svelte/store";
     import { drawEllipse, drawPolygon, drawRectangle, drawText } from "./tools/index";
-    import { makeMaskTransparent, SHAPE_MASK_COLOR } from "./tools/lib";
-    import { enableSelectable, stopDraw } from "./tools/lib";
+    import {
+        enableSelectable,
+        makeMaskTransparent,
+        SHAPE_MASK_COLOR,
+        stopDraw,
+    } from "./tools/lib";
     import {
         alignTools,
         deleteDuplicateTools,
@@ -74,7 +76,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     const spaceKey = " ";
     const controlKey = "Control";
     const shiftKey = "Shift";
-    let removeHandlers: Callback;
+    const heldKeys = new Set([spaceKey, controlKey, shiftKey]);
     let colourRef: HTMLInputElement | undefined;
     const colour = writable(SHAPE_MASK_COLOR);
 
@@ -103,20 +105,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     function onMouseup() {
-        if (spaceClicked) {
-            spaceClicked = false;
-        }
-        if (move) {
-            move = false;
-        }
+        spaceClicked = false;
+        move = false;
     }
 
     function onKeyup(event: KeyboardEvent) {
-        if (
-            event.key === spaceKey ||
-            event.key === controlKey ||
-            event.key === shiftKey
-        ) {
+        if (heldKeys.has(event.key)) {
             spaceClicked = false;
             controlClicked = false;
             shiftClicked = false;
@@ -228,6 +222,26 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         disablePan(canvas);
     };
 
+    function selectTool(id: ActiveTool): void {
+        activeTool = id;
+        handleToolChanges(activeTool, true);
+    }
+
+    function toggleMaskOpacity(): void {
+        maskOpacity = !maskOpacity;
+        makeMaskTransparent(canvas, maskOpacity);
+    }
+
+    function runModifyTool(tool: { action: (canvas: any) => void }): void {
+        tool.action(canvas);
+        undoStack.onObjectModified();
+    }
+
+    function runModifyShortcut(tool: { action: (canvas: any) => void }): void {
+        tool.action(canvas);
+        saveNeededStore.set(true);
+    }
+
     function changeOcclusionType(occlusionType: "all" | "one"): void {
         $hideAllGuessOne = occlusionType === "all";
         saveNeededStore.set(true);
@@ -235,7 +249,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     onMount(() => {
         maskOpacity = get(opacityStateStore);
-        removeHandlers = singleCallback(
+        loadCustomColours();
+        return singleCallback(
             on(document, "click", onClick),
             on(window, "mousemove", onMousemove),
             on(window, "mouseup", onMouseup),
@@ -245,11 +260,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             on(document, "touchstart", onTouchstart),
             on(document, "mousemove", onMousemoveDocument),
         );
-        loadCustomColours();
-    });
-
-    onDestroy(() => {
-        removeHandlers();
     });
 </script>
 
@@ -278,20 +288,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             iconSize={iconSize * (tool["iconSizeMult"] ?? 1)}
             tooltip="{tool.tooltip()} ({getPlatformString(tool.shortcut)})"
             {active}
-            on:click={() => {
-                activeTool = tool.id;
-                handleToolChanges(activeTool, true);
-            }}
+            on:click={() => selectTool(tool.id)}
         >
             <Icon icon={tool.icon} />
         </IconButton>
         {#if $ioMaskEditorVisible && !$textEditingState}
             <Shortcut
                 keyCombination={tool.shortcut}
-                on:action={() => {
-                    activeTool = tool.id;
-                    handleToolChanges(activeTool, true);
-                }}
+                on:action={() => selectTool(tool.id)}
             />
         {/if}
     {/each}
@@ -365,18 +369,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         : ''} {tool.name === 'zoomReset' ? 'right-border-radius' : ''}"
                     {iconSize}
                     tooltip="{tool.tooltip()} ({getPlatformString(tool.shortcut)})"
-                    on:click={() => {
-                        tool.action(canvas);
-                    }}
+                    on:click={() => tool.action(canvas)}
                 >
                     <Icon icon={tool.icon} />
                 </IconButton>
                 {#if $ioMaskEditorVisible && !$textEditingState}
                     <Shortcut
                         keyCombination={tool.shortcut}
-                        on:action={() => {
-                            tool.action(canvas);
-                        }}
+                        on:action={() => tool.action(canvas)}
                     />
                 {/if}
             {/each}
@@ -390,20 +390,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 tooltip="{tr.editingImageOcclusionToggleTranslucent()} ({getPlatformString(
                     toggleTranslucentKeyCombination,
                 )})"
-                on:click={() => {
-                    maskOpacity = !maskOpacity;
-                    makeMaskTransparent(canvas, maskOpacity);
-                }}
+                on:click={toggleMaskOpacity}
             >
                 <Icon icon={mdiEye} />
             </IconButton>
             {#if $ioMaskEditorVisible && !$textEditingState}
                 <Shortcut
                     keyCombination={toggleTranslucentKeyCombination}
-                    on:action={() => {
-                        maskOpacity = !maskOpacity;
-                        makeMaskTransparent(canvas, maskOpacity);
-                    }}
+                    on:action={toggleMaskOpacity}
                 />
             {/if}
 
@@ -415,20 +409,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         : ''}"
                     {iconSize}
                     tooltip="{tool.tooltip()} ({getPlatformString(tool.shortcut)})"
-                    on:click={() => {
-                        tool.action(canvas);
-                        undoStack.onObjectModified();
-                    }}
+                    on:click={() => runModifyTool(tool)}
                 >
                     <Icon icon={tool.icon} />
                 </IconButton>
                 {#if $ioMaskEditorVisible && !$textEditingState}
                     <Shortcut
                         keyCombination={tool.shortcut}
-                        on:action={() => {
-                            tool.action(canvas);
-                            saveNeededStore.set(true);
-                        }}
+                        on:action={() => runModifyShortcut(tool)}
                     />
                 {/if}
             {/each}
@@ -443,20 +431,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         : ''}"
                     {iconSize}
                     tooltip="{tool.tooltip()} ({getPlatformString(tool.shortcut)})"
-                    on:click={() => {
-                        tool.action(canvas);
-                        undoStack.onObjectModified();
-                    }}
+                    on:click={() => runModifyTool(tool)}
                 >
                     <Icon icon={tool.icon} />
                 </IconButton>
                 {#if $ioMaskEditorVisible && !$textEditingState}
                     <Shortcut
                         keyCombination={tool.shortcut}
-                        on:action={() => {
-                            tool.action(canvas);
-                            saveNeededStore.set(true);
-                        }}
+                        on:action={() => runModifyShortcut(tool)}
                     />
                 {/if}
             {/each}
@@ -483,19 +465,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 tooltip="{alignTool.tooltip()} ({getPlatformString(
                     alignTool.shortcut,
                 )})"
-                on:click={() => {
-                    alignTool.action(canvas);
-                    undoStack.onObjectModified();
-                }}
+                on:click={() => runModifyTool(alignTool)}
             >
                 <Icon icon={alignTool.icon} />
             </IconButton>
             {#if $ioMaskEditorVisible && !$textEditingState}
                 <Shortcut
                     keyCombination={alignTool.shortcut}
-                    on:action={() => {
-                        alignTool.action(canvas);
-                    }}
+                    on:action={() => alignTool.action(canvas)}
                 />
             {/if}
         {/each}

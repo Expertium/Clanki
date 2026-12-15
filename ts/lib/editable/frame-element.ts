@@ -11,6 +11,10 @@ import { placeCaretAfter, placeCaretBefore } from "$lib/domlib/place-caret";
 import type { FrameHandle } from "./frame-handle";
 import { checkHandles, frameElementTagName, FrameEnd, FrameStart, isFrameHandle } from "./frame-handle";
 
+function isInlineNode(node: Node): boolean {
+    return nodeIsText(node) || (nodeIsElement(node) && !elementIsBlock(node));
+}
+
 function restoreFrameHandles(mutations: MutationRecord[]): void {
     let referenceNode: Node | null = null;
 
@@ -62,7 +66,6 @@ function restoreFrameHandles(mutations: MutationRecord[]): void {
 
             if (frameElement.isConnected) {
                 frameElement.refreshHandles();
-                continue;
             }
         }
     }
@@ -103,20 +106,15 @@ export class FrameElement extends HTMLElement {
             return;
         }
 
-        switch (name) {
-            case "data-frames":
-                this.frames = newValue;
+        if (name === "data-frames") {
+            this.frames = newValue;
 
-                if (!this.framedElement) {
-                    this.remove();
-                    return;
-                }
-                break;
-
-            case "block":
-                this.block = newValue !== "false";
-                this.refreshHandles();
-                break;
+            if (!this.framedElement) {
+                this.remove();
+            }
+        } else if (name === "block") {
+            this.block = newValue !== "false";
+            this.refreshHandles();
         }
     }
 
@@ -151,17 +149,8 @@ export class FrameElement extends HTMLElement {
     removeEnd?: () => void;
 
     addEventListeners(): void {
-        this.removeStart = on(
-            this,
-            "moveinstart" as keyof HTMLElementEventMap,
-            () => this.framedElement?.dispatchEvent(new Event("moveinstart")),
-        );
-
-        this.removeEnd = on(
-            this,
-            "moveinend" as keyof HTMLElementEventMap,
-            () => this.framedElement?.dispatchEvent(new Event("moveinend")),
-        );
+        this.removeStart = this.forwardMoveIn("moveinstart");
+        this.removeEnd = this.forwardMoveIn("moveinend");
     }
 
     removeEventListeners(): void {
@@ -170,6 +159,14 @@ export class FrameElement extends HTMLElement {
 
         this.removeEnd?.();
         this.removeEnd = undefined;
+    }
+
+    private forwardMoveIn(type: "moveinstart" | "moveinend"): () => void {
+        return on(
+            this,
+            type as keyof HTMLElementEventMap,
+            () => this.framedElement?.dispatchEvent(new Event(type)),
+        );
     }
 
     connectedCallback(): void {
@@ -183,13 +180,9 @@ export class FrameElement extends HTMLElement {
     }
 
     insertLineBreak(offset: number): void {
-        const lineBreak = document.createElement("br");
-
         if (offset === 0) {
             const previous = this.previousSibling;
-            const focus = previous
-                    && (nodeIsText(previous)
-                        || (nodeIsElement(previous) && !elementIsBlock(previous)))
+            const focus = previous && isInlineNode(previous)
                 ? previous
                 : this.insertAdjacentElement(
                     "beforebegin",
@@ -199,11 +192,9 @@ export class FrameElement extends HTMLElement {
             placeCaretAfter(focus ?? this);
         } else if (offset === 1) {
             const next = this.nextSibling;
-
-            const focus = next
-                    && (nodeIsText(next) || (nodeIsElement(next) && !elementIsBlock(next)))
+            const focus = next && isInlineNode(next)
                 ? next
-                : this.insertAdjacentElement("afterend", lineBreak);
+                : this.insertAdjacentElement("afterend", document.createElement("br"));
 
             placeCaretBefore(focus ?? this);
         }

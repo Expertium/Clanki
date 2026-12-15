@@ -63,7 +63,7 @@ export class ImportCsvState {
         this.metadata.subscribe(this.onMetadataChanged.bind(this));
 
         const globalNotetype = getGlobalNotetype(metadata);
-        this.lastGlobalNotetype = cloneDeep(getGlobalNotetype(metadata));
+        this.lastGlobalNotetype = cloneDeep(globalNotetype);
         this.globalNotetype = writable(cloneDeep(globalNotetype));
         this.globalNotetype.subscribe(this.onGlobalNotetypeChanged.bind(this));
 
@@ -163,13 +163,8 @@ export class ImportCsvState {
         this.lastDeckId = deckId;
         if (deckId !== null) {
             this.metadata.update((metadata) => {
-                if (deckId !== 0n) {
-                    metadata.deck.case = "deckId";
-                    metadata.deck.value = deckId;
-                } else {
-                    metadata.deck.case = "deckName";
-                    metadata.deck.value = this.newDeckName!;
-                }
+                metadata.deck.case = deckId !== 0n ? "deckId" : "deckName";
+                metadata.deck.value = deckId !== 0n ? deckId : this.newDeckName!;
                 return metadata;
             });
         }
@@ -183,17 +178,17 @@ function getColumnOptions(
     const deckColumn = getDeckColumn(metadata);
     return [{ label: tr.changeNotetypeNothing(), value: 0, disabled: false }].concat(
         metadata.columnLabels.map((label, index) => {
-            index += 1;
-            if (index === notetypeColumn) {
-                return columnOption(tr.notetypesNotetype(), true, index);
-            } else if (index === deckColumn) {
-                return columnOption(tr.decksDeck(), true, index);
-            } else if (index === metadata.guidColumn) {
-                return columnOption("GUID", true, index);
+            const columnIndex = index + 1;
+            if (columnIndex === notetypeColumn) {
+                return columnOption(tr.notetypesNotetype(), true, columnIndex);
+            } else if (columnIndex === deckColumn) {
+                return columnOption(tr.decksDeck(), true, columnIndex);
+            } else if (columnIndex === metadata.guidColumn) {
+                return columnOption("GUID", true, columnIndex);
             } else if (label === "") {
-                return columnOption(metadata.preview[0].vals[index - 1], false, index, true);
+                return columnOption(metadata.preview[0].vals[index], false, columnIndex, true);
             } else {
-                return columnOption(label, false, index);
+                return columnOption(label, false, columnIndex);
             }
         }),
     );

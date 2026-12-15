@@ -32,14 +32,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let maxWidth: number;
     export let maxHeight: number;
 
-    (<[string, number][]>[
-        ["--editor-shrink-max-width", maxWidth],
-        ["--editor-shrink-max-height", maxHeight],
-        ["--editor-default-max-width", maxWidth],
-        ["--editor-default-max-height", maxHeight],
-    ]).forEach(([prop, value]) =>
-        document.documentElement.style.setProperty(prop, `${value}px`),
-    );
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--editor-shrink-max-width", `${maxWidth}px`);
+    rootStyle.setProperty("--editor-shrink-max-height", `${maxHeight}px`);
+    rootStyle.setProperty("--editor-default-max-width", `${maxWidth}px`);
+    rootStyle.setProperty("--editor-default-max-height", `${maxHeight}px`);
 
     $: document.documentElement.classList.toggle(
         "shrink-image",
@@ -64,25 +61,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let activeImage: HTMLImageElement | null = null;
 
-    /**
-     * Returns the value if set, otherwise null.
-     */
-    function getBooleanDatasetAttribute(
-        element: HTMLElement | SVGElement,
-        attribute: string,
-    ): boolean | null {
-        return attribute in element.dataset
-            ? element.dataset[attribute] !== "false"
-            : null;
-    }
-
     let isSizeConstrained = false;
-    $: {
-        if (activeImage) {
-            isSizeConstrained =
-                getBooleanDatasetAttribute(activeImage, "editorShrink") ??
-                $shrinkImagesByDefault;
-        }
+    $: if (activeImage) {
+        const shrink = activeImage.dataset.editorShrink;
+        isSizeConstrained =
+            shrink === undefined ? $shrinkImagesByDefault : shrink !== "false";
     }
 
     async function resetHandle(): Promise<void> {
@@ -97,19 +80,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     function updateDimensions() {
         /* we do not want the actual width, but rather the intended display width */
         const widthAttribute = activeImage!.getAttribute("width");
-        customDimensions = false;
-
-        if (widthAttribute) {
-            actualWidth = widthAttribute;
-            customDimensions = true;
-        } else {
-            actualWidth = String(naturalWidth);
-        }
-
         const heightAttribute = activeImage!.getAttribute("height");
+        customDimensions = Boolean(widthAttribute || heightAttribute);
+        actualWidth = widthAttribute || String(naturalWidth);
+
         if (heightAttribute) {
             actualHeight = heightAttribute;
-            customDimensions = true;
         } else if (customDimensions) {
             actualHeight = String(Math.trunc(Number(actualWidth) / aspectRatio));
         } else {
@@ -117,21 +93,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    async function maybeShowHandle(event: Event): Promise<void> {
-        if (event.target instanceof HTMLImageElement) {
-            const image = event.target;
-
-            if (!image.dataset.anki) {
-                activeImage = image;
-
-                naturalWidth = activeImage?.naturalWidth;
-                naturalHeight = activeImage?.naturalHeight;
-                aspectRatio =
-                    naturalWidth && naturalHeight ? naturalWidth / naturalHeight : NaN;
-
-                updateDimensions();
-            }
+    function maybeShowHandle(event: Event): void {
+        if (!(event.target instanceof HTMLImageElement) || event.target.dataset.anki) {
+            return;
         }
+
+        const image = event.target;
+        activeImage = image;
+        naturalWidth = image.naturalWidth;
+        naturalHeight = image.naturalHeight;
+        aspectRatio =
+            naturalWidth && naturalHeight ? naturalWidth / naturalHeight : NaN;
+        updateDimensions();
     }
 
     let customDimensions: boolean = false;
@@ -150,18 +123,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             return;
         }
 
-        const imageRect = activeImage!.getBoundingClientRect();
-
-        const imageLeft = imageRect!.left;
-        const imageRight = imageRect!.right;
-        const [multX, imageX] = detail.west ? [-1, imageRight] : [1, -imageLeft];
+        const { left, right, top, bottom } = activeImage!.getBoundingClientRect();
+        const [multX, imageX] = detail.west ? [-1, right] : [1, -left];
+        const [multY, imageY] = detail.north ? [-1, bottom] : [1, -top];
 
         getDragWidth = ({ clientX }) => multX * clientX + imageX;
-
-        const imageTop = imageRect!.top;
-        const imageBottom = imageRect!.bottom;
-        const [multY, imageY] = detail.north ? [-1, imageBottom] : [1, -imageTop];
-
         getDragHeight = ({ clientY }) => multY * clientY + imageY;
 
         const target = detail.originalEvent.target as Element;
@@ -206,12 +172,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     function toggleActualSize(): void {
-        if (isSizeConstrained) {
-            activeImage!.dataset.editorShrink = "false";
-        } else {
-            activeImage!.dataset.editorShrink = "true";
-        }
-
+        activeImage!.dataset.editorShrink = isSizeConstrained ? "false" : "true";
         isSizeConstrained = !isSizeConstrained;
     }
 
@@ -250,18 +211,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 inline
                 hideIfReferenceHidden
                 portalTarget={document.body}
-                on:close={async ({ detail }) => {
-                    const { reason, originalEvent } = detail;
-
-                    if (reason === "outsideClick") {
-                        // If the click is still in the overlay, we do not want
-                        // to reset the handle either
-                        if (!originalEvent?.composedPath().includes(imageOverlay)) {
-                            await resetHandle();
-                        }
-                    } else {
-                        await resetHandle();
+                on:close={async ({ detail: { reason, originalEvent } }) => {
+                    // If the click is still in the overlay, we do not want
+                    // to reset the handle either
+                    if (
+                        reason === "outsideClick" &&
+                        originalEvent?.composedPath().includes(imageOverlay)
+                    ) {
+                        return;
                     }
+                    await resetHandle();
                 }}
             >
                 <Popover slot="floating" let:position={positionFloating}>
@@ -325,9 +284,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                             setPointerCapture(event);
                         }
                     }}
-                    on:pointermove={(event) => {
-                        resize(event);
-                    }}
+                    on:pointermove={resize}
                 />
             </svelte:fragment>
         </WithOverlay>
