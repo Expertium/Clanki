@@ -86,13 +86,32 @@ use crate::scheduler::rwkv::rwkv_sorted_review_ids;
 use crate::scheduler::rwkv::RwkvReviewRescheduleItem;
 use crate::scheduler::rwkv::RWKV_FINGERPRINT_PART_ROWS;
 use crate::scheduler::rwkv_inputs::rwkv_historical_review_inputs;
+use crate::scheduler::states::steps::LearningSteps;
 use crate::scheduler::states::CardState;
 use crate::scheduler::states::LearnState;
+use crate::scheduler::states::NormalState;
 use crate::scheduler::states::SchedulingStates;
+use crate::scheduler::states::StateContext;
 use crate::search::SortMode;
 use crate::stats::studied_today;
 use crate::storage::RwkvReviewRetrievabilityCacheRow;
 use crate::storage::RwkvReviewRetrievabilitySampleRole;
+
+fn require_unit_interval(value: f32, error: &str) -> Result<()> {
+    require!(value.is_finite() && (0.0..=1.0).contains(&value), "{error}");
+    Ok(())
+}
+
+fn require_optional_unit_interval(value: Option<f32>, error: &str) -> Result<()> {
+    if let Some(value) = value {
+        require_unit_interval(value, error)?;
+    }
+    Ok(())
+}
+
+fn flatten_rows(rows: &[[f32; 4]]) -> Vec<f32> {
+    rows.iter().flatten().copied().collect()
+}
 
 fn rwkv_score_entries(
     scores: Vec<scheduler::rwkv_review_queue_scores_request::Score>,
@@ -107,16 +126,8 @@ fn rwkv_score_entries(
 fn rwkv_score_entry(
     score: scheduler::rwkv_review_queue_scores_request::Score,
 ) -> Result<RwkvReviewQueueScoreEntry> {
-    require!(
-        score.retrievability.is_finite() && (0.0..=1.0).contains(&score.retrievability),
-        "invalid RWKV retrievability"
-    );
-    if let Some(target_retention) = score.target_retention {
-        require!(
-            target_retention.is_finite() && (0.0..=1.0).contains(&target_retention),
-            "invalid RWKV target retention"
-        );
-    }
+    require_unit_interval(score.retrievability, "invalid RWKV retrievability")?;
+    require_optional_unit_interval(score.target_retention, "invalid RWKV target retention")?;
     Ok(RwkvReviewQueueScoreEntry {
         retrievability: score.retrievability,
         intervening_reviews: score.intervening_reviews,
@@ -297,20 +308,19 @@ impl crate::services::SchedulerService for Collection {
         input: scheduler::SortCardsRequest,
     ) -> Result<anki_proto::collection::OpChangesWithCount> {
         let cids = input.card_ids.into_newtype(CardId);
-        let (start, step, random, shift) = (
-            input.starting_from,
-            input.step_size,
-            input.randomize,
-            input.shift_existing,
-        );
-        let order = if random {
+        let order = if input.randomize {
             NewCardDueOrder::Random
         } else {
             NewCardDueOrder::Preserve
         };
-
-        self.sort_cards(&cids, start, step, order, shift)
-            .map(Into::into)
+        self.sort_cards(
+            &cids,
+            input.starting_from,
+            input.step_size,
+            order,
+            input.shift_existing,
+        )
+        .map(Into::into)
     }
 
     fn reposition_defaults(&mut self) -> Result<scheduler::RepositionDefaultsResponse> {
@@ -556,7 +566,7 @@ impl crate::services::SchedulerService for Collection {
         let review_fuzz_config = self.review_fuzz_config();
         let make_ctx = |memory_state: Option<fsrs::MemoryState>,
                         days_elapsed: f32|
-         -> Result<crate::scheduler::states::StateContext<'_>> {
+         -> Result<StateContext<'_>> {
             let fsrs_next_states = fsrs.next_states_with_elapsed_days(
                 memory_state,
                 config.inner.desired_retention,
@@ -564,15 +574,13 @@ impl crate::services::SchedulerService for Collection {
             )?;
             let fsrs_next_s90 = Some(fsrs_next_states_s90(&fsrs, &fsrs_next_states));
 
-            Ok(crate::scheduler::states::StateContext {
+            Ok(StateContext {
                 fuzz_factor: None,
                 fsrs_next_states: Some(fsrs_next_states),
                 fsrs_short_term_with_steps_enabled,
                 same_day_review_limit_reached,
                 fsrs_allow_short_term,
-                steps: crate::scheduler::states::steps::LearningSteps::new(
-                    &config.inner.learn_steps,
-                ),
+                steps: LearningSteps::new(&config.inner.learn_steps),
                 graduating_interval_good: config.inner.graduating_interval_good,
                 graduating_interval_easy: config.inner.graduating_interval_easy,
                 initial_ease_factor: config.inner.initial_ease,
@@ -586,52 +594,40 @@ impl crate::services::SchedulerService for Collection {
                 leech_only_if_young: config.inner.leech_only_if_young,
                 fsrs_next_s90,
                 load_balancer_ctx: None,
-                relearn_steps: crate::scheduler::states::steps::LearningSteps::new(
-                    &config.inner.relearn_steps,
-                ),
+                relearn_steps: LearningSteps::new(&config.inner.relearn_steps),
                 lapse_multiplier: config.inner.lapse_multiplier,
                 minimum_lapse_interval: config.inner.minimum_lapse_interval,
                 in_filtered_deck: false,
                 preview_delays: PreviewDelays::default(),
             })
         };
-        let next_followup_states =
-            |state: &crate::scheduler::states::CardState| -> Result<SchedulingStates> {
-                let (memory_state, days_elapsed) = match state {
-                    crate::scheduler::states::CardState::Normal(
-                        crate::scheduler::states::NormalState::Learning(state),
-                    ) => (
-                        state.memory_state.map(Into::into),
-                        if state.scheduled_secs == 0 {
-                            0.0
-                        } else {
-                            state.scheduled_secs as f32 / 86_400.0
-                        },
-                    ),
-                    crate::scheduler::states::CardState::Normal(
-                        crate::scheduler::states::NormalState::Review(state),
-                    ) => (
-                        state.memory_state.map(Into::into),
-                        state.scheduled_days as f32,
-                    ),
-                    crate::scheduler::states::CardState::Normal(
-                        crate::scheduler::states::NormalState::Relearning(state),
-                    ) => (
-                        state.learning.memory_state.map(Into::into),
-                        if state.learning.scheduled_secs == 0 {
-                            state.review.scheduled_days as f32
-                        } else {
-                            state.learning.scheduled_secs as f32 / 86_400.0
-                        },
-                    ),
-                    crate::scheduler::states::CardState::Normal(
-                        crate::scheduler::states::NormalState::New(_),
-                    )
-                    | crate::scheduler::states::CardState::Filtered(_) => (None, 0.0),
-                };
-                let ctx = make_ctx(memory_state, days_elapsed)?;
-                Ok(state.next_states(&ctx))
+        let next_followup_states = |state: &CardState| -> Result<SchedulingStates> {
+            let (memory_state, days_elapsed) = match state {
+                CardState::Normal(NormalState::Learning(state)) => (
+                    state.memory_state.map(Into::into),
+                    if state.scheduled_secs == 0 {
+                        0.0
+                    } else {
+                        state.scheduled_secs as f32 / 86_400.0
+                    },
+                ),
+                CardState::Normal(NormalState::Review(state)) => (
+                    state.memory_state.map(Into::into),
+                    state.scheduled_days as f32,
+                ),
+                CardState::Normal(NormalState::Relearning(state)) => (
+                    state.learning.memory_state.map(Into::into),
+                    if state.learning.scheduled_secs == 0 {
+                        state.review.scheduled_days as f32
+                    } else {
+                        state.learning.scheduled_secs as f32 / 86_400.0
+                    },
+                ),
+                CardState::Normal(NormalState::New(_)) | CardState::Filtered(_) => (None, 0.0),
             };
+            let ctx = make_ctx(memory_state, days_elapsed)?;
+            Ok(state.next_states(&ctx))
+        };
         let ctx = make_ctx(None, 0.0)?;
         let states = LearnState {
             remaining_steps: u32::from(!config.inner.learn_steps.is_empty()),
@@ -714,24 +710,11 @@ impl crate::services::SchedulerService for Collection {
             loss_aversion: 1.0,
             learn_limit: simulator_config.learn_limit as u32,
             review_limit: simulator_config.review_limit as u32,
-            learning_step_transitions: simulator_config
-                .learning_step_transitions
-                .iter()
-                .flatten()
-                .cloned()
-                .collect(),
-            relearning_step_transitions: simulator_config
-                .relearning_step_transitions
-                .iter()
-                .flatten()
-                .cloned()
-                .collect(),
-            state_rating_costs: simulator_config
-                .state_rating_costs
-                .iter()
-                .flatten()
-                .cloned()
-                .collect(),
+            learning_step_transitions: flatten_rows(&simulator_config.learning_step_transitions),
+            relearning_step_transitions: flatten_rows(
+                &simulator_config.relearning_step_transitions,
+            ),
+            state_rating_costs: flatten_rows(&simulator_config.state_rating_costs),
             learning_step_count: simulator_config.learning_step_count as u32,
             relearning_step_count: simulator_config.relearning_step_count as u32,
         })
@@ -1005,24 +988,15 @@ impl crate::services::SchedulerService for Collection {
     fn set_rwkv_stats_graph_scores(&mut self, input: RwkvStatsGraphScoresRequest) -> Result<()> {
         let mut scores = HashMap::with_capacity(input.scores.len());
         for score in input.scores {
-            if let Some(retrievability) = score.retrievability {
-                require!(
-                    retrievability.is_finite() && (0.0..=1.0).contains(&retrievability),
-                    "invalid RWKV retrievability"
-                );
-            }
-            if let Some(target_retention) = score.target_retention {
-                require!(
-                    target_retention.is_finite() && (0.0..=1.0).contains(&target_retention),
-                    "invalid RWKV target retention"
-                );
-            }
-            if let Some(curve_retrievability) = score.curve_retrievability {
-                require!(
-                    curve_retrievability.is_finite() && (0.0..=1.0).contains(&curve_retrievability),
-                    "invalid RWKV-Curve retrievability"
-                );
-            }
+            require_optional_unit_interval(score.retrievability, "invalid RWKV retrievability")?;
+            require_optional_unit_interval(
+                score.target_retention,
+                "invalid RWKV target retention",
+            )?;
+            require_optional_unit_interval(
+                score.curve_retrievability,
+                "invalid RWKV-Curve retrievability",
+            )?;
             scores.insert(
                 score.card_id.into(),
                 RwkvStatsGraphScoreEntry {
@@ -1038,18 +1012,11 @@ impl crate::services::SchedulerService for Collection {
     }
 
     fn set_rwkv_card_info_score(&mut self, input: RwkvCardInfoScoreRequest) -> Result<()> {
-        if let Some(retrievability) = input.retrievability {
-            require!(
-                retrievability.is_finite() && (0.0..=1.0).contains(&retrievability),
-                "invalid RWKV retrievability"
-            );
-        }
-        if let Some(curve_retrievability) = input.curve_retrievability {
-            require!(
-                curve_retrievability.is_finite() && (0.0..=1.0).contains(&curve_retrievability),
-                "invalid RWKV-Curve retrievability"
-            );
-        }
+        require_optional_unit_interval(input.retrievability, "invalid RWKV retrievability")?;
+        require_optional_unit_interval(
+            input.curve_retrievability,
+            "invalid RWKV-Curve retrievability",
+        )?;
         self.set_rwkv_card_info_scores(
             input.card_id.into(),
             input.retrievability,
@@ -1107,10 +1074,7 @@ impl crate::services::SchedulerService for Collection {
         let mut rows = Vec::with_capacity(input.rows.len());
         for row in input.rows {
             require!(row.revlog_id > 0, "invalid review id");
-            require!(
-                row.prediction.is_finite() && (0.0..=1.0).contains(&row.prediction),
-                "invalid prediction"
-            );
+            require_unit_interval(row.prediction, "invalid prediction")?;
             // the role must be one this algorithm's own contract allows,
             // rather than one a shared list allows
             let Some(sample_role) = contract
@@ -1144,10 +1108,7 @@ impl crate::services::SchedulerService for Collection {
         let mut rows = Vec::with_capacity(input.rows.len());
         for row in input.rows {
             require!(row.revlog_id > 0, "invalid RWKV review id");
-            require!(
-                row.prediction.is_finite() && (0.0..=1.0).contains(&row.prediction),
-                "invalid RWKV retrievability"
-            );
+            require_unit_interval(row.prediction, "invalid RWKV retrievability")?;
             let Some(sample_role) = RwkvReviewRetrievabilitySampleRole::from_str(&row.sample_role)
             else {
                 invalid_input!("invalid RWKV retrievability sample role");
@@ -1208,12 +1169,15 @@ impl crate::services::SchedulerService for Collection {
         &mut self,
         input: cards::CardIds,
     ) -> Result<FsrsPresetIdsForCardsResponse> {
-        let mut cards = Vec::with_capacity(input.cids.len());
-        for cid in input.cids {
-            let card_id = CardId(cid);
-            cards.push(self.storage.get_card(card_id)?.or_not_found(card_id)?);
-        }
-
+        let cards: Vec<_> = input
+            .cids
+            .into_iter()
+            .map(|cid| {
+                self.storage
+                    .get_card(CardId(cid))?
+                    .or_not_found(CardId(cid))
+            })
+            .collect::<Result<_>>()?;
         let presets = self.fsrs_presets_for_cards(&cards)?;
         let items = cards
             .into_iter()
