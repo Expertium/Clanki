@@ -133,7 +133,7 @@ class ModelManager(DeprecatedNamesMixin):
     def have(self, id: NotetypeId) -> bool:
         if isinstance(id, str):
             id = int(id)
-        return any(True for e in self.all_names_and_ids() if e.id == id)
+        return any(e.id == id for e in self.all_names_and_ids())
 
     # Current note type
     #############################################################
@@ -143,9 +143,7 @@ class ModelManager(DeprecatedNamesMixin):
         notetype = self.get(self.col.decks.current().get("mid"))
         if not for_deck or not notetype:
             notetype = self.get(self.col.conf["curModel"])
-        if notetype:
-            return notetype
-        return self.get(NotetypeId(self.all_names_and_ids()[0].id))
+        return notetype or self.get(NotetypeId(self.all_names_and_ids()[0].id))
 
     # Retrieving and creating models
     #############################################################
@@ -171,9 +169,9 @@ class ModelManager(DeprecatedNamesMixin):
         if not notetype:
             try:
                 notetype = from_json_bytes(self.col._backend.get_notetype_legacy(id))
-                self._update_cache(notetype)
             except NotFoundError:
                 return None
+            self._update_cache(notetype)
         return notetype
 
     def all(self) -> list[NotetypeDict]:
@@ -182,18 +180,19 @@ class ModelManager(DeprecatedNamesMixin):
 
     def by_name(self, name: str) -> NotetypeDict | None:
         "Get model with NAME."
-        id = self.id_for_name(name)
-        if id:
+        if id := self.id_for_name(name):
             return self.get(id)
-        else:
-            return None
+        return None
+
+    def _stock_basic_notetype(self) -> NotetypeDict:
+        return from_json_bytes(
+            self.col._backend.get_stock_notetype_legacy(StockNotetypeKind.KIND_BASIC)
+        )
 
     def new(self, name: str) -> NotetypeDict:
         "Create a new model, and return it."
         # caller should call save() after modifying
-        notetype = from_json_bytes(
-            self.col._backend.get_stock_notetype_legacy(StockNotetypeKind.KIND_BASIC)
-        )
+        notetype = self._stock_basic_notetype()
         notetype["flds"] = []
         notetype["tmpls"] = []
         notetype["name"] = name
@@ -313,10 +312,7 @@ class ModelManager(DeprecatedNamesMixin):
 
     def new_field(self, name: str) -> FieldDict:
         assert isinstance(name, str)
-        notetype = from_json_bytes(
-            self.col._backend.get_stock_notetype_legacy(StockNotetypeKind.KIND_BASIC)
-        )
-        field = notetype["flds"][0]
+        field = self._stock_basic_notetype()["flds"][0]
         field["name"] = name
         field["ord"] = None
         return field
@@ -333,12 +329,7 @@ class ModelManager(DeprecatedNamesMixin):
         self, notetype: NotetypeDict, field: FieldDict, idx: int
     ) -> None:
         "Modifies schema."
-        oldidx = notetype["flds"].index(field)
-        if oldidx == idx:
-            return
-
-        notetype["flds"].remove(field)
-        notetype["flds"].insert(idx, field)
+        self._reposition(notetype["flds"], field, idx)
 
     def rename_field(
         self, notetype: NotetypeDict, field: FieldDict, new_name: str
@@ -357,10 +348,7 @@ class ModelManager(DeprecatedNamesMixin):
     ##################################################
 
     def new_template(self, name: str) -> TemplateDict:
-        notetype = from_json_bytes(
-            self.col._backend.get_stock_notetype_legacy(StockNotetypeKind.KIND_BASIC)
-        )
-        template = notetype["tmpls"][0]
+        template = self._stock_basic_notetype()["tmpls"][0]
         template["name"] = name
         template["qfmt"] = ""
         template["afmt"] = ""
@@ -373,7 +361,7 @@ class ModelManager(DeprecatedNamesMixin):
 
     def remove_template(self, notetype: NotetypeDict, template: TemplateDict) -> None:
         "Modifies schema."
-        if not len(notetype["tmpls"]) > 1:
+        if len(notetype["tmpls"]) <= 1:
             raise Exception("must have 1 template")
         notetype["tmpls"].remove(template)
 
@@ -381,12 +369,14 @@ class ModelManager(DeprecatedNamesMixin):
         self, notetype: NotetypeDict, template: TemplateDict, idx: int
     ) -> None:
         "Modifies schema."
-        oldidx = notetype["tmpls"].index(template)
-        if oldidx == idx:
-            return
+        self._reposition(notetype["tmpls"], template, idx)
 
-        notetype["tmpls"].remove(template)
-        notetype["tmpls"].insert(idx, template)
+    @staticmethod
+    def _reposition(items: list[Any], item: Any, idx: int) -> None:
+        if items.index(item) == idx:
+            return
+        items.remove(item)
+        items.insert(idx, item)
 
     def template_use_count(self, ntid: NotetypeId, ord: int) -> int:
         return self.col.db.scalar(
@@ -476,26 +466,15 @@ and notes.mid = ? and cards.ord = ?""",
     ) -> list[int]:
         "Convert old->new map to list of old indexes"
         new_to_old = {v: k for k, v in old_to_new.items() if v is not None}
-        out = []
-        for idx in range(new_count):
-            try:
-                val = new_to_old[idx]
-            except KeyError:
-                val = -1
-
-            out.append(val)
-        return out
+        return [new_to_old.get(idx, -1) for idx in range(new_count)]
 
     # Schema hash
     ##########################################################################
 
     def scmhash(self, notetype: NotetypeDict) -> str:
         "Return a hash of the schema, to see if models are compatible."
-        buf = ""
-        for field in notetype["flds"]:
-            buf += field["name"]
-        for template in notetype["tmpls"]:
-            buf += template["name"]
+        buf = "".join(f["name"] for f in notetype["flds"])
+        buf += "".join(t["name"] for t in notetype["tmpls"])
         return checksum(buf)
 
     # Legacy

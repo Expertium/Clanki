@@ -285,25 +285,20 @@ class Collection(DeprecatedNamesMixin):
         Use the separate v3_scheduler() method to check if it is active."""
         # for backwards compatibility, v3 is represented as 2
         ver = self.conf.get("schedVer", 1)
-        if ver in self._supported_scheduler_versions:
-            return ver
-        else:
+        if ver not in self._supported_scheduler_versions:
             raise Exception("Unsupported scheduler version")
+        return ver
 
     def _load_scheduler(self) -> None:
-        ver = self.sched_ver()
-        if ver == 1:
+        if self.sched_ver() == 1 or not self.v3_scheduler():
             self.sched = DummyScheduler(self)
-        elif ver == 2:
-            if self.v3_scheduler():
-                self.sched = V3Scheduler(self)
-                # enable new timezone if not already enabled
-                if self.conf.get("creationOffset") is None:
-                    prefs = self._backend.get_preferences()
-                    prefs.scheduling.new_timezone = True
-                    self._backend.set_preferences(prefs)
-            else:
-                self.sched = DummyScheduler(self)
+            return
+        self.sched = V3Scheduler(self)
+        # enable new timezone if not already enabled
+        if self.conf.get("creationOffset") is None:
+            prefs = self._backend.get_preferences()
+            prefs.scheduling.new_timezone = True
+            self._backend.set_preferences(prefs)
 
     def upgrade_to_v2_scheduler(self) -> None:
         self._backend.upgrade_scheduler()
@@ -369,7 +364,7 @@ class Collection(DeprecatedNamesMixin):
         if self.db:
             raise Exception("reopen() called with open db")
 
-        (media_dir, media_db) = media_paths_from_col_path(self.path)
+        media_dir, media_db = media_paths_from_col_path(self.path)
 
         # connect
         if not after_full_sync:
@@ -387,9 +382,12 @@ class Collection(DeprecatedNamesMixin):
 
     def mod_schema(self, check: bool) -> None:
         "Mark schema modified. GUI catches this and will ask user if required."
-        if not self.schema_changed():
-            if check and not hooks.schema_will_change(proceed=True):
-                raise AbortSchemaModification()
+        if (
+            not self.schema_changed()
+            and check
+            and not hooks.schema_will_change(proceed=True)
+        ):
+            raise AbortSchemaModification()
         self.set_schema_modified()
 
     def schema_changed(self) -> bool:
@@ -397,10 +395,7 @@ class Collection(DeprecatedNamesMixin):
         return self.db.scalar("select scm > ls from col")
 
     def usn(self) -> int:
-        if self.server:
-            return self.db.scalar("select usn from col")
-        else:
-            return -1
+        return self.db.scalar("select usn from col") if self.server else -1
 
     # Import/export
     ##########################################################################
@@ -422,12 +417,11 @@ class Collection(DeprecatedNamesMixin):
         awaited.
         """
         # ensure any pending transaction from legacy code/add-ons has been committed
-        created = self._backend.create_backup(
+        return self._backend.create_backup(
             backup_folder=backup_folder,
             force=force,
             wait_for_completion=wait_for_completion,
         )
-        return created
 
     def await_backup_completion(self) -> None:
         "Throws if backup creation failed."
@@ -444,8 +438,9 @@ class Collection(DeprecatedNamesMixin):
     def import_anki_package(
         self, request: ImportAnkiPackageRequest
     ) -> ImportLogWithChanges:
-        log = self._backend.import_anki_package_raw(request.SerializeToString())
-        return ImportLogWithChanges.FromString(log)
+        return ImportLogWithChanges.FromString(
+            self._backend.import_anki_package_raw(request.SerializeToString())
+        )
 
     def export_anki_package(
         self, *, out_path: str, options: ExportAnkiPackageOptions, limit: ExportLimit
@@ -461,8 +456,9 @@ class Collection(DeprecatedNamesMixin):
         return self._backend.get_csv_metadata(request)
 
     def import_csv(self, request: ImportCsvRequest) -> ImportLogWithChanges:
-        log = self._backend.import_csv_raw(request.SerializeToString())
-        return ImportLogWithChanges.FromString(log)
+        return ImportLogWithChanges.FromString(
+            self._backend.import_csv_raw(request.SerializeToString())
+        )
 
     def export_note_csv(
         self,
@@ -655,11 +651,9 @@ class Collection(DeprecatedNamesMixin):
         An option in the preferences controls whether this will be based on the current deck
         or current notetype.
         """
-        if card := current_review_card:
-            home_deck = card.current_deck_id()
-        else:
-            home_deck = DeckId(0)
-
+        home_deck = (
+            current_review_card.current_deck_id() if current_review_card else DeckId(0)
+        )
         return self._backend.defaults_for_adding(
             home_deck_of_current_review_card=home_deck,
         )
@@ -840,10 +834,7 @@ class Collection(DeprecatedNamesMixin):
             f"select id, mid, flds from notes where id in {ids2str(nids)}"
         ):
             flds = split_fields(flds)
-            ord = ord_for_mid(mid)
-            if ord is None:
-                continue
-            val = flds[ord]
+            val = flds[ord_for_mid(mid)]
             val = strip_html_media(val)
             # empty does not count as duplicate
             if not val:
@@ -910,13 +901,11 @@ class Collection(DeprecatedNamesMixin):
         Used by the Browse screen to avoid adding extra brackets when joining.
         If you're building a search query yourself, you probably don't need this.
         """
-        search_string = self._backend.join_search_nodes(
+        return self._backend.join_search_nodes(
             joiner=self._pb_search_separator(operator),
             existing_node=existing_node,
             additional_node=additional_node,
         )
-
-        return search_string
 
     def replace_in_search_node(
         self, existing_node: SearchNode, replacement_node: SearchNode
@@ -932,8 +921,7 @@ class Collection(DeprecatedNamesMixin):
     def _pb_search_separator(self, operator: SearchJoiner) -> SearchNode.Group.Joiner.V:
         if operator == "AND":
             return SearchNode.Group.Joiner.AND
-        else:
-            return SearchNode.Group.Joiner.OR
+        return SearchNode.Group.Joiner.OR
 
     # Browser Table
     ##########################################################################
@@ -1184,19 +1172,15 @@ class Collection(DeprecatedNamesMixin):
 
     def op_made_changes(self, changes: OpChanges) -> bool:
         for field in changes.DESCRIPTOR.fields:
-            if field.name != "kind":
-                if getattr(changes, field.name, False):
-                    return True
+            if field.name != "kind" and getattr(changes, field.name, False):
+                return True
         return False
 
     def _check_backend_undo_status(self) -> UndoStatus | None:
         """Return undo status if undo available on backend.
         If backend has undo available, clear the Python undo state."""
         status = self._backend.get_undo_status()
-        if status.undo or status.redo:
-            return status
-        else:
-            return None
+        return status if status.undo or status.redo else None
 
     # DB maintenance
     ##########################################################################
@@ -1296,24 +1280,24 @@ class Collection(DeprecatedNamesMixin):
 
     def compute_memory_state(self, card_id: CardId) -> ComputedMemoryState:
         resp = self._backend.compute_memory_state(card_id)
-        if resp.HasField("state"):
-            stability_internal = (
-                resp.state.stability_internal
-                if resp.state.HasField("stability_internal")
-                else resp.state.stability
-            )
-            return ComputedMemoryState(
-                desired_retention=resp.desired_retention,
-                stability=resp.state.stability,
-                stability_internal=stability_internal,
-                difficulty=resp.state.difficulty,
-                decay=resp.decay,
-            )
-        else:
+        if not resp.HasField("state"):
             return ComputedMemoryState(
                 desired_retention=resp.desired_retention,
                 decay=resp.decay,
             )
+        state = resp.state
+        stability_internal = (
+            state.stability_internal
+            if state.HasField("stability_internal")
+            else state.stability
+        )
+        return ComputedMemoryState(
+            desired_retention=resp.desired_retention,
+            stability=state.stability,
+            stability_internal=stability_internal,
+            difficulty=state.difficulty,
+            decay=resp.decay,
+        )
 
     def fuzz_delta(self, card_id: CardId, interval: int) -> int:
         "The delta days of fuzz applied if reviewing the card in v3."

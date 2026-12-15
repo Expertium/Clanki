@@ -95,7 +95,6 @@ class DeckManager(DeprecatedNamesMixin):
         # deck conf?
         if "maxTaken" in deck_or_config:
             self.update_config(deck_or_config)
-            return
         else:
             self.update(deck_or_config, preserve_usn=False)
 
@@ -106,14 +105,13 @@ class DeckManager(DeprecatedNamesMixin):
         "If deck exists, return existing id."
         if id := self.col.decks.id_for_name(name):
             return OpChangesWithId(id=id)
-        else:
-            deck = self.col.decks.new_deck()
-            deck.name = name
-            return self.add_deck(deck)
+        deck = self.col.decks.new_deck()
+        deck.name = name
+        return self.add_deck(deck)
 
     def add_deck_legacy(self, deck: DeckDict) -> OpChangesWithId:
         "Add a deck created with new_deck_legacy(). Must have id of 0."
-        if not deck["id"] == 0:
+        if deck["id"] != 0:
             raise Exception("id should be 0")
         return self.col._backend.add_deck_legacy(to_json_bytes(deck))
 
@@ -124,12 +122,10 @@ class DeckManager(DeprecatedNamesMixin):
         type: DeckConfigId = DeckConfigId(0),
     ) -> DeckId | None:
         "Add a deck with NAME. Reuse deck if already exists. Return id as int."
-        id = self.id_for_name(name)
-        if id:
+        if id := self.id_for_name(name):
             return id
-        elif not create:
+        if not create:
             return None
-
         deck = self.new_deck_legacy(bool(type))
         deck["name"] = name
         out = self.add_deck_legacy(deck)
@@ -217,8 +213,7 @@ class DeckManager(DeprecatedNamesMixin):
 
     def collapse_browser(self, did: DeckId) -> None:
         deck = self.get(did)
-        collapsed = deck.get("browserCollapsed", False)
-        deck["browserCollapsed"] = not collapsed
+        deck["browserCollapsed"] = not deck.get("browserCollapsed", False)
         self.save(deck)
 
     def count(self) -> int:
@@ -227,10 +222,7 @@ class DeckManager(DeprecatedNamesMixin):
     def card_count(
         self, dids: DeckId | Iterable[DeckId], include_subdecks: bool
     ) -> Any:
-        if isinstance(dids, int):
-            dids = {dids}
-        else:
-            dids = set(dids)
+        dids = {dids} if isinstance(dids, int) else set(dids)
         if include_subdecks:
             dids.update([child[1] for did in dids for child in self.children(did)])
         str_ids = ids2str(dids)
@@ -241,23 +233,15 @@ class DeckManager(DeprecatedNamesMixin):
 
     def get(self, did: DeckId | str, default: bool = True) -> DeckDict | None:
         if not did:
-            if default:
-                return self.get_legacy(DEFAULT_DECK_ID)
-            else:
-                return None
-        id = DeckId(int(did))
-        deck = self.get_legacy(id)
+            return self.get_legacy(DEFAULT_DECK_ID) if default else None
+        deck = self.get_legacy(DeckId(int(did)))
         if deck:
             return deck
-        elif default:
-            return self.get_legacy(DEFAULT_DECK_ID)
-        else:
-            return None
+        return self.get_legacy(DEFAULT_DECK_ID) if default else None
 
     def by_name(self, name: str) -> DeckDict | None:
         """Get deck with NAME, ignoring case."""
-        id = self.id_for_name(name)
-        if id:
+        if id := self.id_for_name(name):
             return self.get_legacy(id)
         return None
 
@@ -272,10 +256,7 @@ class DeckManager(DeprecatedNamesMixin):
 
     def rename(self, deck: DeckDict | DeckId, new_name: str) -> OpChanges:
         "Rename deck prefix to NAME if not exists. Updates children."
-        if isinstance(deck, int):
-            deck_id = deck
-        else:
-            deck_id = deck["id"]
+        deck_id = deck if isinstance(deck, int) else deck["id"]
         return self.col._backend.rename_deck(deck_id=deck_id, new_name=new_name)
 
     # Drag/drop
@@ -364,11 +345,11 @@ class DeckManager(DeprecatedNamesMixin):
         self.save(deck)
 
     def decks_using_config(self, conf: DeckConfigDict) -> list[DeckId]:
-        dids = []
-        for deck in self.all():
-            if "conf" in deck and deck["conf"] == conf["id"]:
-                dids.append(deck["id"])
-        return dids
+        return [
+            deck["id"]
+            for deck in self.all()
+            if "conf" in deck and deck["conf"] == conf["id"]
+        ]
 
     def restore_to_default(self, conf: DeckConfigDict) -> None:
         old_order = conf["new"]["order"]
@@ -384,23 +365,19 @@ class DeckManager(DeprecatedNamesMixin):
     #############################################################
 
     def name(self, did: DeckId, default: bool = False) -> str:
-        deck = self.get(did, default=default)
-        if deck:
+        if deck := self.get(did, default=default):
             return deck["name"]
         return self.col.tr.decks_no_deck()
 
     def name_if_exists(self, did: DeckId) -> str | None:
-        deck = self.get(did, default=False)
-        if deck:
+        if deck := self.get(did, default=False):
             return deck["name"]
         return None
 
     def cids(self, did: DeckId, children: bool = False) -> list[anki.cards.CardId]:
         if not children:
             return self.col.db.list("select id from cards where did=?", did)
-        dids = [did]
-        for name, id in self.children(did):
-            dids.append(id)
+        dids = [did] + [child_id for _, child_id in self.children(did)]
         return self.col.db.list(f"select id from cards where did in {ids2str(dids)}")
 
     def for_card_ids(self, cids: list[anki.cards.CardId]) -> list[DeckId]:
@@ -477,10 +454,7 @@ class DeckManager(DeprecatedNamesMixin):
         return (name_id[1] for name_id in self.children(parent_id))
 
     def deck_and_child_ids(self, deck_id: DeckId) -> list[DeckId]:
-        return [
-            DeckId(entry.id)
-            for entry in self.col._backend.get_deck_and_child_names(deck_id)
-        ]
+        return [did for _, did in self.deck_and_child_name_ids(deck_id)]
 
     def parents(
         self, did: DeckId, name_map: dict[str, DeckDict] | None = None
@@ -489,19 +463,14 @@ class DeckManager(DeprecatedNamesMixin):
         # get parent and grandparent names
         parents_names: list[str] = []
         for part in self.immediate_parent_path(self.get(did)["name"]):
-            if not parents_names:
-                parents_names.append(part)
-            else:
-                parents_names.append(f"{parents_names[-1]}::{part}")
-        parents: list[DeckDict] = []
+            parents_names.append(
+                f"{parents_names[-1]}::{part}" if parents_names else part
+            )
         # convert to objects
-        for parent_name in parents_names:
-            if name_map:
-                deck = name_map[parent_name]
-            else:
-                deck = self.get(self.id(parent_name))
-            parents.append(deck)
-        return parents
+        return [
+            name_map[parent_name] if name_map else self.get(self.id(parent_name))
+            for parent_name in parents_names
+        ]
 
     def parents_by_name(self, name: str) -> list[DeckDict]:
         "All existing parents of name"
@@ -510,13 +479,10 @@ class DeckManager(DeprecatedNamesMixin):
         names = self.immediate_parent_path(name)
         head = []
         parents: list[DeckDict] = []
-
         while names:
             head.append(names.pop(0))
-            deck = self.by_name("::".join(head))
-            if deck:
+            if deck := self.by_name("::".join(head)):
                 parents.append(deck)
-
         return parents
 
     # Filtered decks
@@ -545,8 +511,7 @@ class DeckManager(DeprecatedNamesMixin):
         **legacy_args: bool,
     ) -> None:
         "Remove the deck. If cardsToo, delete any cards inside."
-        if isinstance(did, str):
-            did = int(did)
+        did = int(did) if isinstance(did, str) else did
         self.remove([did])
 
     @deprecated(replaced_by=all_names_and_ids)
