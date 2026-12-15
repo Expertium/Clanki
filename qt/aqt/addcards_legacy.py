@@ -219,12 +219,10 @@ class AddCards(QMainWindow):
         note = self._new_note()
         if old_note := sticky_fields_from:
             flds = note.note_type()["flds"]
-            # copy fields from old note
-            if old_note:
-                for n in range(min(len(note.fields), len(old_note.fields))):
-                    if flds[n]["sticky"]:
-                        note.fields[n] = old_note.fields[n]
-            # and tags
+            # copy sticky fields and tags from old note
+            for n in range(min(len(note.fields), len(old_note.fields))):
+                if flds[n]["sticky"]:
+                    note.fields[n] = old_note.fields[n]
             note.tags = old_note.tags
         self.setAndFocusNote(note)
 
@@ -232,14 +230,10 @@ class AddCards(QMainWindow):
         self, changes: OpChanges, handler: object | None
     ) -> None:
         if (changes.notetype or changes.deck) and handler is not self.editor:
-            self.on_notetype_change(
-                NotetypeId(
-                    self.col.defaults_for_adding(
-                        current_review_card=self.mw.reviewer.card
-                    ).notetype_id
-                ),
-                update_deck=False,
+            defaults = self.col.defaults_for_adding(
+                current_review_card=self.mw.reviewer.card
             )
+            self.on_notetype_change(NotetypeId(defaults.notetype_id), update_deck=False)
 
     def _new_note(self) -> Note:
         return self.col.new_note(
@@ -256,8 +250,7 @@ class AddCards(QMainWindow):
         for nid in self.history:
             if self.col.find_notes(self.col.build_search_string(SearchNode(nid=nid))):
                 note = self.col.get_note(nid)
-                fields = note.fields
-                txt = html_to_text_line(", ".join(fields))
+                txt = html_to_text_line(", ".join(note.fields))
                 if len(txt) > 30:
                     txt = f"{txt[:30]}..."
                 line = tr.adding_edit(val=txt)
