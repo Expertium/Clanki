@@ -10,10 +10,10 @@ import * as tr from "@generated/ftl";
 import { localizedNumber } from "@tslib/i18n";
 import { dayLabel } from "@tslib/time";
 import type { Bin } from "d3";
-import { bin, extent, interpolateGreens, scaleLinear, scaleSequential, sum } from "d3";
+import { bin, extent, interpolateGreens, scaleLinear, scaleSequential } from "d3";
 
-import type { SearchDispatch, TableDatum } from "./graph-helpers";
-import { getNumericMapBinValue, GraphRange, numericMap } from "./graph-helpers";
+import type { GraphRange, SearchDispatch, TableDatum } from "./graph-helpers";
+import { getNumericMapBinValue } from "./graph-helpers";
 import type { HistogramData } from "./histogram-graph";
 
 export interface GraphData {
@@ -25,19 +25,25 @@ export interface GraphData {
 
 export function gatherData(data: GraphsResponse): GraphData {
     const msg = data.futureDue!;
-    const dueCounts = numericMap(msg.futureDue);
-    return {
-        dueCounts,
-        haveBacklog: msg.haveBacklog,
-        backlogCount: backlogCount(dueCounts),
-        dailyLoad: msg.dailyLoad,
-    };
+    const dueCounts = new Map<number, number>();
+    let backlog = 0;
+    for (const key of Object.keys(msg.futureDue)) {
+        const day = Number(key);
+        const count = msg.futureDue[key];
+        dueCounts.set(day, count);
+        if (day < 0) {
+            backlog += +count || 0;
+        }
+    }
+    return { dueCounts, haveBacklog: msg.haveBacklog, backlogCount: backlog, dailyLoad: msg.dailyLoad };
 }
 
 export interface FutureDueResponse {
     histogramData: HistogramData | null;
     tableData: TableDatum[];
 }
+
+const RANGE_MAX_DAYS = [31, 90, 365];
 
 function makeQuery(start: number, end: number): string {
     if (start === end) {
@@ -49,18 +55,14 @@ function makeQuery(start: number, end: number): string {
     }
 }
 
-function withoutBacklog(data: Map<number, number>): Map<number, number> {
-    const map = new Map();
-    for (const [day, count] of data.entries()) {
-        if (day >= 0) {
-            map.set(day, count);
+export function backlogCount(data: Map<number, number>): number {
+    let total = 0;
+    for (const [day, count] of data) {
+        if (day < 0) {
+            total += +count || 0;
         }
     }
-    return map;
-}
-
-export function backlogCount(data: Map<number, number>): number {
-    return sum([...data.entries()].filter(([day]) => day < 0), ([, count]) => count);
+    return total;
 }
 
 export function buildHistogram(
@@ -72,32 +74,20 @@ export function buildHistogram(
 ): FutureDueResponse {
     const output = { histogramData: null, tableData: [] };
     // get min/max
-    const data = includeBacklog ? sourceData.dueCounts : withoutBacklog(sourceData.dueCounts);
+    const data = sourceData.dueCounts;
     if (!data) {
         return output;
     }
-
-    const [xMinOrig, origXMax] = extent<number>(data.keys());
-    let xMin = xMinOrig;
-    if (!includeBacklog) {
-        xMin = 0;
+    const entries: [number, number][] = [];
+    for (const entry of data) {
+        if (includeBacklog || entry[0] >= 0) {
+            entries.push(entry);
+        }
     }
-    let xMax = origXMax;
-
+    const [xMinOrig, origXMax] = extent(entries, (entry) => entry[0]);
+    const xMin = includeBacklog ? xMinOrig : 0;
     // cap max to selected range
-    switch (range) {
-        case GraphRange.Month:
-            xMax = 31;
-            break;
-        case GraphRange.ThreeMonths:
-            xMax = 90;
-            break;
-        case GraphRange.Year:
-            xMax = 365;
-            break;
-        case GraphRange.AllTime:
-            break;
-    }
+    const xMax = RANGE_MAX_DAYS[range] ?? origXMax;
     // cap bars to available range
     const desiredBars = Math.min(70, xMax! - xMin!);
 
@@ -107,18 +97,22 @@ export function buildHistogram(
             return m[0];
         })
         .domain(x.domain() as any)
-        .thresholds(x.ticks(desiredBars))(data.entries() as any);
+        .thresholds(x.ticks(desiredBars))(entries as any);
 
+    let count = 0;
+    let total = 0;
+    for (const bin of bins) {
+        count += bin.length;
+        total += getNumericMapBinValue(bin as any) || 0;
+    }
     // empty graph?
-    if (!sum(bins, (bin) => bin.length)) {
+    if (!count) {
         return output;
     }
 
     const xTickFormat = (n: number): string => localizedNumber(n);
     const adjustedRange = scaleLinear().range([0.7, 0.3]);
     const colourScale = scaleSequential((n) => interpolateGreens(adjustedRange(n)!)).domain([xMin!, xMax!]);
-
-    const total = sum(bins as any, getNumericMapBinValue);
 
     function hoverText(
         bin: Bin<number, number>,
