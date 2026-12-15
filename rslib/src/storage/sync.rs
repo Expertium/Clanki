@@ -10,14 +10,13 @@ use crate::prelude::*;
 
 impl SqliteStorage {
     pub(crate) fn usn(&self, server: bool) -> Result<Usn> {
-        if server {
-            Ok(Usn(self
-                .db
-                .prepare_cached("select usn from col")?
-                .query_row([], |row| row.get(0))?))
-        } else {
-            Ok(Usn(-1))
+        if !server {
+            return Ok(Usn(-1));
         }
+        Ok(Usn(self
+            .db
+            .prepare_cached("select usn from col")?
+            .query_row([], |row| row.get(0))?))
     }
 
     pub(crate) fn set_usn(&self, usn: Usn) -> Result<()> {

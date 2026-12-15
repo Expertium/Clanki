@@ -103,15 +103,14 @@ impl crate::services::BackendStatsService for Backend {
 
 impl From<RevlogReviewKind> for i32 {
     fn from(kind: RevlogReviewKind) -> Self {
+        use anki_proto::stats::revlog_entry::ReviewKind;
         (match kind {
-            RevlogReviewKind::Learning => anki_proto::stats::revlog_entry::ReviewKind::Learning,
-            RevlogReviewKind::Review => anki_proto::stats::revlog_entry::ReviewKind::Review,
-            RevlogReviewKind::Relearning => anki_proto::stats::revlog_entry::ReviewKind::Relearning,
-            RevlogReviewKind::Filtered => anki_proto::stats::revlog_entry::ReviewKind::Filtered,
-            RevlogReviewKind::Manual => anki_proto::stats::revlog_entry::ReviewKind::Manual,
-            RevlogReviewKind::Rescheduled => {
-                anki_proto::stats::revlog_entry::ReviewKind::Rescheduled
-            }
+            RevlogReviewKind::Learning => ReviewKind::Learning,
+            RevlogReviewKind::Review => ReviewKind::Review,
+            RevlogReviewKind::Relearning => ReviewKind::Relearning,
+            RevlogReviewKind::Filtered => ReviewKind::Filtered,
+            RevlogReviewKind::Manual => ReviewKind::Manual,
+            RevlogReviewKind::Rescheduled => ReviewKind::Rescheduled,
         }) as i32
     }
 }

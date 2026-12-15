@@ -44,62 +44,27 @@ impl UndoableChange {
     }
 }
 
-impl From<UndoableCardChange> for UndoableChange {
-    fn from(c: UndoableCardChange) -> Self {
-        UndoableChange::Card(c)
-    }
+macro_rules! impl_from_undoable_change {
+    ($($variant:ident($inner:ty)),+ $(,)?) => {
+        $(
+            impl From<$inner> for UndoableChange {
+                fn from(c: $inner) -> Self {
+                    UndoableChange::$variant(c)
+                }
+            }
+        )+
+    };
 }
 
-impl From<UndoableNoteChange> for UndoableChange {
-    fn from(c: UndoableNoteChange) -> Self {
-        UndoableChange::Note(c)
-    }
-}
-
-impl From<UndoableDeckChange> for UndoableChange {
-    fn from(c: UndoableDeckChange) -> Self {
-        UndoableChange::Deck(c)
-    }
-}
-
-impl From<UndoableDeckConfigChange> for UndoableChange {
-    fn from(c: UndoableDeckConfigChange) -> Self {
-        UndoableChange::DeckConfig(c)
-    }
-}
-
-impl From<UndoableTagChange> for UndoableChange {
-    fn from(c: UndoableTagChange) -> Self {
-        UndoableChange::Tag(c)
-    }
-}
-
-impl From<UndoableRevlogChange> for UndoableChange {
-    fn from(c: UndoableRevlogChange) -> Self {
-        UndoableChange::Revlog(c)
-    }
-}
-
-impl From<UndoableQueueChange> for UndoableChange {
-    fn from(c: UndoableQueueChange) -> Self {
-        UndoableChange::Queue(c)
-    }
-}
-
-impl From<UndoableConfigChange> for UndoableChange {
-    fn from(c: UndoableConfigChange) -> Self {
-        UndoableChange::Config(c)
-    }
-}
-
-impl From<UndoableCollectionChange> for UndoableChange {
-    fn from(c: UndoableCollectionChange) -> Self {
-        UndoableChange::Collection(c)
-    }
-}
-
-impl From<UndoableNotetypeChange> for UndoableChange {
-    fn from(c: UndoableNotetypeChange) -> Self {
-        UndoableChange::Notetype(c)
-    }
+impl_from_undoable_change! {
+    Card(UndoableCardChange),
+    Note(UndoableNoteChange),
+    Deck(UndoableDeckChange),
+    DeckConfig(UndoableDeckConfigChange),
+    Tag(UndoableTagChange),
+    Revlog(UndoableRevlogChange),
+    Queue(UndoableQueueChange),
+    Config(UndoableConfigChange),
+    Collection(UndoableCollectionChange),
+    Notetype(UndoableNotetypeChange),
 }

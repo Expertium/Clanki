@@ -21,12 +21,9 @@ impl RevlogEntryPartial {
         ease_factor: f32,
         secs_until_rollover: u32,
     ) -> Self {
-        let next_interval = next.interval_kind().maybe_as_days(secs_until_rollover);
-        let current_interval = current.interval_kind().maybe_as_days(secs_until_rollover);
-
         RevlogEntryPartial {
-            interval: next_interval,
-            last_interval: current_interval,
+            interval: next.interval_kind().maybe_as_days(secs_until_rollover),
+            last_interval: current.interval_kind().maybe_as_days(secs_until_rollover),
             ease_factor,
             review_kind: current.revlog_kind(),
         }

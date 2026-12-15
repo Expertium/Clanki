@@ -64,13 +64,11 @@ where
     D: std::fmt::Display,
     I: IntoIterator<Item = D>,
 {
-    let mut trailing_sep = false;
-    for id in ids {
-        write!(buf, "{id},").unwrap();
-        trailing_sep = true;
-    }
-    if trailing_sep {
-        buf.pop();
+    for (index, id) in ids.into_iter().enumerate() {
+        if index > 0 {
+            buf.push(',');
+        }
+        write!(buf, "{id}").unwrap();
     }
 }
 
