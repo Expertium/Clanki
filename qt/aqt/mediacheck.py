@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import itertools
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
 from typing import TypeVar
 
@@ -43,8 +43,7 @@ def chunked_list(l: Iterable[T], n: int) -> Iterable[list[T]]:
 
 
 def check_media_db(mw: aqt.AnkiQt) -> None:
-    c = MediaChecker(mw)
-    c.check()
+    MediaChecker(mw).check()
 
 
 class MediaChecker:
@@ -66,7 +65,6 @@ class MediaChecker:
             self._progress_timer = None
         if enabled:
             self._progress_timer = timer = QTimer()
-            timer.setSingleShot(False)
             timer.setInterval(100)
             qconnect(timer.timeout, self._on_progress)
             timer.start()
@@ -120,42 +118,35 @@ class MediaChecker:
         box = QDialogButtonBox()
         layout.addWidget(box)
 
-        if output.unused:
-            b = QPushButton(tr.media_check_delete_unused())
+        def add_button(label: str, callback: Callable[[], None]) -> None:
+            b = QPushButton(label)
             b.setAutoDefault(False)
             box.addButton(b, QDialogButtonBox.ButtonRole.RejectRole)
-            qconnect(b.clicked, lambda c: self._on_trash_files(output.unused))
+            qconnect(b.clicked, callback)
+
+        if output.unused:
+            add_button(
+                tr.media_check_delete_unused(),
+                lambda: self._on_trash_files(output.unused),
+            )
 
         if output.missing:
-            b = QPushButton(tr.media_check_add_tag())
-            b.setAutoDefault(False)
-            box.addButton(b, QDialogButtonBox.ButtonRole.RejectRole)
-            qconnect(
-                b.clicked,
+            add_button(
+                tr.media_check_add_tag(),
                 lambda: add_missing_media_tag(self.mw, output.missing_media_notes),
             )
 
-            if any(map(lambda x: x.startswith("latex-"), output.missing)):
-                b = QPushButton(tr.media_check_render_latex())
-                b.setAutoDefault(False)
-                box.addButton(b, QDialogButtonBox.ButtonRole.RejectRole)
-                qconnect(b.clicked, self._on_render_latex)
+            if any(x.startswith("latex-") for x in output.missing):
+                add_button(tr.media_check_render_latex(), self._on_render_latex)
 
         if output.have_trash:
-            b = QPushButton(tr.media_check_empty_trash())
-            b.setAutoDefault(False)
-            box.addButton(b, QDialogButtonBox.ButtonRole.RejectRole)
-            qconnect(b.clicked, lambda c: self._on_empty_trash())
-
-            b = QPushButton(tr.media_check_restore_trash())
-            b.setAutoDefault(False)
-            box.addButton(b, QDialogButtonBox.ButtonRole.RejectRole)
-            qconnect(b.clicked, lambda c: self._on_restore_trash())
+            add_button(tr.media_check_empty_trash(), self._on_empty_trash)
+            add_button(tr.media_check_restore_trash(), self._on_restore_trash)
 
         b = QPushButton(tr.addons_view_files())
         b.setAutoDefault(False)
         box.addButton(b, QDialogButtonBox.ButtonRole.ActionRole)
-        qconnect(b.clicked, lambda c: self._on_view_files())
+        qconnect(b.clicked, self._on_view_files)
 
         qconnect(box.rejected, diag.reject)
         diag.setMinimumHeight(400)
@@ -221,39 +212,33 @@ class MediaChecker:
             ),
         ).with_progress().run_in_background()
 
-    def _on_empty_trash(self) -> None:
+    def _run_media_op(
+        self, operation: Callable[[], None], done_text: Callable[[], str]
+    ) -> None:
         self.progress_dialog = self.mw.progress.start()
         self._set_progress_enabled(True)
 
+        def on_done(fut: Future) -> None:
+            self.mw.progress.finish()
+            self._set_progress_enabled(False)
+            # check for errors
+            fut.result()
+
+            tooltip(done_text())
+
+        self.mw.taskman.run_in_background(operation, on_done)
+
+    def _on_empty_trash(self) -> None:
         def empty_trash() -> None:
             self.mw.col.media.empty_trash()
 
-        def on_done(fut: Future) -> None:
-            self.mw.progress.finish()
-            self._set_progress_enabled(False)
-            # check for errors
-            fut.result()
-
-            tooltip(tr.media_check_trash_emptied())
-
-        self.mw.taskman.run_in_background(empty_trash, on_done)
+        self._run_media_op(empty_trash, tr.media_check_trash_emptied)
 
     def _on_restore_trash(self) -> None:
-        self.progress_dialog = self.mw.progress.start()
-        self._set_progress_enabled(True)
-
         def restore_trash() -> None:
             self.mw.col.media.restore_trash()
 
-        def on_done(fut: Future) -> None:
-            self.mw.progress.finish()
-            self._set_progress_enabled(False)
-            # check for errors
-            fut.result()
-
-            tooltip(tr.media_check_trash_restored())
-
-        self.mw.taskman.run_in_background(restore_trash, on_done)
+        self._run_media_op(restore_trash, tr.media_check_trash_restored)
 
     def _on_view_files(self) -> None:
         openFolder(self.mw.col.media.dir())

@@ -125,10 +125,7 @@ class TTSProcessPlayer(SimpleProcessPlayer, TTSPlayer):
             return None
 
         match = self.voice_for_tag(tag)
-        if match:
-            return match.rank
-        else:
-            return None
+        return match.rank if match else None
 
 
 # tts-voices filter
@@ -179,6 +176,9 @@ class MacTTSPlayer(TTSProcessPlayer):
     VOICE_HELP_LINE_RE = re.compile(r"^(.+)\s+(\S+)\s+#.*$")
 
     def _play(self, tag: AVTag) -> None:
+        self._say(tag)
+
+    def _say(self, tag: AVTag, extra_args: list[str] | None = None) -> None:
         assert isinstance(tag, TTSTag)
         match = self.voice_for_tag(tag)
         assert match
@@ -187,9 +187,11 @@ class MacTTSPlayer(TTSProcessPlayer):
 
         default_wpm = 170
         words_per_min = str(int(default_wpm * tag.speed))
-
+        args = ["say", "-v", voice.original_name, "-r", words_per_min, "-f", "-"]
+        if extra_args:
+            args += extra_args
         self._process = subprocess.Popen(
-            ["say", "-v", voice.original_name, "-r", words_per_min, "-f", "-"],
+            args,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -228,36 +230,7 @@ class MacTTSFilePlayer(MacTTSPlayer):
     tmppath = os.path.join(tmpdir(), "tts.aiff")
 
     def _play(self, tag: AVTag) -> None:
-        assert isinstance(tag, TTSTag)
-        match = self.voice_for_tag(tag)
-        assert match
-        voice = match.voice
-        assert isinstance(voice, MacVoice)
-
-        default_wpm = 170
-        words_per_min = str(int(default_wpm * tag.speed))
-
-        self._process = subprocess.Popen(
-            [
-                "say",
-                "-v",
-                voice.original_name,
-                "-r",
-                words_per_min,
-                "-f",
-                "-",
-                "-o",
-                self.tmppath,
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        # write the input text to stdin
-        assert self._process.stdin is not None
-        self._process.stdin.write(tag.field_text.encode("utf8"))
-        self._process.stdin.close()
-        self._wait_for_termination(tag)
+        self._say(tag, ["-o", self.tmppath])
 
     def _on_done(self, ret: Future, cb: OnDoneCallback) -> None:
         ret.result()
