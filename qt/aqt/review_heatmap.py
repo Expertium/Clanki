@@ -84,6 +84,15 @@ class HeatmapView(Enum):
     stats = "stats"
 
 
+def _valid_setting_value(default: object, value: object) -> bool:
+    """Whether a stored setting has the type and range of its default."""
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, int):
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return isinstance(value, str)
+
+
 # Settings
 ######################################################################
 
@@ -137,17 +146,7 @@ class HeatmapSettings:
                         if isinstance(did, int) and not isinstance(did, bool)
                     )
                 continue
-            if isinstance(default_value, bool):
-                if isinstance(value, bool):
-                    values[name] = value
-            elif isinstance(default_value, int):
-                if (
-                    isinstance(value, int)
-                    and not isinstance(value, bool)
-                    and value >= 0
-                ):
-                    values[name] = value
-            elif isinstance(value, str):
+            if _valid_setting_value(default_value, value):
                 values[name] = value
         settings = replace(default, **values)
         if settings.colors not in COLOR_SCHEMES:
@@ -263,9 +262,8 @@ def compute_activity(
     total = 0
     idx = 0
 
-    for idx, item in enumerate(history):
+    for idx, (timestamp, count) in enumerate(history):
         current += 1
-        timestamp, count = item
         next_timestamp = history[idx + 1][0] if idx + 1 < len(history) else None
         if next_timestamp is None:
             streak_last = current
@@ -590,11 +588,8 @@ class ActivityReporter:
             return None
         excluded: set[int] = set()
         for did in self._settings.excluded_decks:
-            if decks.name_if_exists(DeckId(did)) is None:
-                continue
-            excluded.update(
-                int(child) for child in decks.deck_and_child_ids(DeckId(did))
-            )
+            if decks.name_if_exists(DeckId(did)) is not None:
+                excluded.update(map(int, decks.deck_and_child_ids(DeckId(did))))
         return [
             int(deck.id)
             for deck in decks.all_names_and_ids()
@@ -618,6 +613,16 @@ class ActivityReporter:
         return [
             (day, days[day]) for day in sorted(days) if start is None or day >= start
         ]
+
+    def _cards_by_deck(
+        self, cutoff: int, dids: list[int] | None = None
+    ) -> dict[int, tuple[int, float]]:
+        condition = "id < ?" if dids is None else f"id < ? AND did IN {ids2str(dids)}"
+        rows = self._col.db.all(
+            f"SELECT did, count(), total(id) FROM cards WHERE {condition} GROUP BY did",
+            cutoff,
+        )
+        return {did: (count, total) for did, count, total in rows}
 
     def _review_days(self, dids: list[int] | None, condition: str) -> dict[int, int]:
         """Reviews per day of the reviews that meet `condition`, a condition
@@ -819,14 +824,7 @@ FROM checked)"""
     ) -> _OlderReviews | None:
         # read before the check: a change in between fails the next check
         key = self._older_key(dids, by_deck.cutoff)
-        cards_now = {
-            did: (count, total)
-            for did, count, total in self._col.db.all(
-                "SELECT did, count(), total(id) FROM cards WHERE id < ? AND did IN "
-                f"{ids2str(dids)} GROUP BY did",
-                by_deck.cutoff,
-            )
-        }
+        cards_now = self._cards_by_deck(by_deck.cutoff, dids)
         cards_then = {did: by_deck.cards[did] for did in dids if did in by_deck.cards}
         if key[:-1] != by_deck.key or cards_now != cards_then:
             return None
@@ -851,13 +849,7 @@ FROM checked)"""
         # the key and the cards are read before the reviews: a change in
         # between makes the next call count again, never the reverse
         key = self._older_review_log_key(cutoff)
-        cards = {
-            did: (count, total)
-            for did, count, total in self._col.db.all(
-                "SELECT did, count(), total(id) FROM cards WHERE id < ? GROUP BY did",
-                cutoff,
-            )
-        }
+        cards = self._cards_by_deck(cutoff)
         days = self._review_days_by_deck(cutoff)
         by_deck = _OlderReviewsByDeck(key, cutoff, cards, days)
         self._older_reviews[_BY_DECK] = by_deck
@@ -1223,6 +1215,15 @@ class ReviewHeatmap:
         pm = getattr(self.mw, "pm", None)
         return load_settings(col, getattr(pm, "profile", None))
 
+    def _visible_settings(self, view: HeatmapView) -> HeatmapSettings | None:
+        """The settings if the heatmap is drawn for `view`, or None."""
+        if not self.enabled():
+            return None
+        settings = self.settings()
+        if not settings.shows(view) and not settings.streak_stats_always:
+            return None
+        return settings
+
     def render(
         self,
         view: HeatmapView,
@@ -1231,10 +1232,8 @@ class ReviewHeatmap:
         forecast_days: int | None = None,
     ) -> str:
         col = self.mw.col
-        if col is None or not self.enabled():
-            return ""
-        settings = self.settings()
-        if not settings.shows(view) and not settings.streak_stats_always:
+        settings = self._visible_settings(view) if col is not None else None
+        if col is None or settings is None:
             return ""
         reporter = self._reporter(col, settings)
         place = (view, current_deck_only, history_days, forecast_days)
@@ -1255,10 +1254,8 @@ class ReviewHeatmap:
         where nothing is drawn, the cached HTML where it is still current,
         and None where the report has to be computed first."""
         col = self.mw.col
-        if col is None or not self.enabled():
-            return ""
-        settings = self.settings()
-        if not settings.shows(view) and not settings.streak_stats_always:
+        settings = self._visible_settings(view) if col is not None else None
+        if col is None or settings is None:
             return ""
         place = (view, current_deck_only, None, None)
         cached = self._cache.get(place)
@@ -1282,12 +1279,9 @@ class ReviewHeatmap:
         if col is None:
             return
         try:
-            if not self.enabled():
-                return
-            settings = self.settings()
-            if not settings.shows(view) and not settings.streak_stats_always:
-                return
-            if (view, current_deck_only, None, None) not in self._cache:
+            place = (view, current_deck_only, None, None)
+            settings = self._visible_settings(view)
+            if settings is None or place not in self._cache:
                 return
             ActivityReporter(
                 col, settings, None, self._contents
@@ -1319,6 +1313,14 @@ class ReviewHeatmap:
         self._schedule_fill_in(view, current_deck_only)
         return ""
 
+    def _compute_report(self, view: HeatmapView, current_deck_only: bool) -> bool:
+        try:
+            self.render(view, current_deck_only)
+        except Exception:
+            logger.debug("the heatmap report failed", exc_info=True)
+            return False
+        return True
+
     def _schedule_fill_in(self, view: HeatmapView, current_deck_only: bool) -> None:
         from aqt.operations import QueryOp
 
@@ -1335,12 +1337,7 @@ class ReviewHeatmap:
         state = getattr(self.mw, "state", None)
 
         def compute(_col: Collection) -> bool:
-            try:
-                self.render(view, current_deck_only)
-            except Exception:
-                logger.debug("the heatmap report failed", exc_info=True)
-                return False
-            return True
+            return self._compute_report(view, current_deck_only)
 
         def drawn(computed: bool) -> None:
             self._filling.discard(place)
@@ -1392,12 +1389,7 @@ class ReviewHeatmap:
         early = EarlyReport(col, getattr(self.mw, "state", None))
 
         def compute(_col: Collection) -> bool:
-            try:
-                self.render(view, current_deck_only)
-            except Exception:
-                logger.debug("the heatmap report failed", exc_info=True)
-                return False
-            return True
+            return self._compute_report(view, current_deck_only)
 
         def finished(computed: bool) -> None:
             early.finished = True
@@ -1617,7 +1609,7 @@ def disable_review_heatmap_addon(addon_manager: object) -> list[str]:
     all_addons = getattr(addon_manager, "allAddons", None)
     is_enabled = getattr(addon_manager, "isEnabled", None)
     toggle = getattr(addon_manager, "toggleEnabled", None)
-    if not (callable(all_addons) and callable(is_enabled) and callable(toggle)):
+    if not all(callable(f) for f in (all_addons, is_enabled, toggle)):
         return []
     disabled = []
     for folder in all_addons():
