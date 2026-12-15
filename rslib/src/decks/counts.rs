@@ -209,12 +209,8 @@ impl Collection {
             }
         }
 
-        let mut minimums = LimitTreeMap::build(
-            &scope_decks,
-            context.configs,
-            context.timing.days_elapsed,
-            false,
-        );
+        let mut minimums =
+            LimitTreeMap::build(&scope_decks, context.configs, context.timing.days_elapsed);
         for &(original_deck_id, count) in context.filtered_review_counts {
             minimums.reserve_rwkv_reviews_if_present(original_deck_id, count);
         }

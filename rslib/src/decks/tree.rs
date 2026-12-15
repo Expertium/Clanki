@@ -295,8 +295,6 @@ impl Collection {
             let timing_at_stamp = self.timing_for_timestamp(timestamp)?;
             let days_elapsed = timing_at_stamp.days_elapsed;
             let learn_cutoff = (timestamp.0 as u32) + self.learn_ahead_secs();
-            let new_cards_ignore_review_limit =
-                self.get_config_bool(BoolKey::NewCardsIgnoreReviewLimit);
             let parent_limits = self
                 .get_config_bool(BoolKey::ApplyAllParentLimits)
                 .then(Default::default);
@@ -304,12 +302,7 @@ impl Collection {
             let mut counts = self.due_counts(days_elapsed, learn_cutoff)?;
             self.apply_rwkv_review_queue_counts(&mut counts, &decks_map, &dconf, timing_at_stamp)?;
             add_counts(&mut tree, &counts);
-            let limits = remaining_limits_map(
-                decks_map.values(),
-                &dconf,
-                days_elapsed,
-                new_cards_ignore_review_limit,
-            );
+            let limits = remaining_limits_map(decks_map.values(), &dconf, days_elapsed);
             sum_counts_and_apply_limits_v3(&mut tree, &limits, parent_limits);
         }
 
@@ -352,19 +345,12 @@ impl Collection {
             get_deck_in_tree(self.deck_tree(Some(timestamp))?, deck_id)
         } else {
             let learn_cutoff = (timestamp.0 as u32) + self.learn_ahead_secs();
-            let new_cards_ignore_review_limit =
-                self.get_config_bool(BoolKey::NewCardsIgnoreReviewLimit);
             let mut parent_limits = self
                 .get_config_bool(BoolKey::ApplyAllParentLimits)
                 .then(Default::default);
             let decks_map = self.storage.get_decks_map()?;
             let dconf = self.storage.get_deck_config_map()?;
-            let limits = remaining_limits_map(
-                decks_map.values(),
-                &dconf,
-                days_elapsed,
-                new_cards_ignore_review_limit,
-            );
+            let limits = remaining_limits_map(decks_map.values(), &dconf, days_elapsed);
             let limits_of = |id| limits.get(&id).copied().unwrap_or_default();
             // the limits sum_counts_and_apply_limits_v3() passes down to the deck
             for &ancestor in &path[..path.len() - 1] {
