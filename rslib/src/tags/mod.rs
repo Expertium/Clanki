@@ -45,10 +45,9 @@ pub(crate) fn split_tags(tags: &str) -> impl Iterator<Item = &str> {
 
 pub(crate) fn join_tags(tags: &[String]) -> String {
     if tags.is_empty() {
-        "".into()
-    } else {
-        format!(" {} ", tags.join(" "))
+        return String::new();
     }
+    format!(" {} ", tags.join(" "))
 }
 
 fn is_tag_separator(c: char) -> bool {
@@ -56,9 +55,9 @@ fn is_tag_separator(c: char) -> bool {
 }
 
 pub(crate) fn immediate_parent_name_unicase(tag_name: UniCase<&str>) -> Option<UniCase<&str>> {
-    tag_name.rsplit_once("::").map(|t| t.0).map(UniCase::new)
+    tag_name.rsplit_once("::").map(|(t, _)| UniCase::new(t))
 }
 
 fn immediate_parent_name_str(tag_name: &str) -> Option<&str> {
-    tag_name.rsplit_once("::").map(|t| t.0)
+    tag_name.rsplit_once("::").map(|(parent, _)| parent)
 }

@@ -8,7 +8,6 @@ use std::sync::LazyLock;
 
 use anki_i18n::without_unicode_isolation;
 use regex::Captures;
-use regex::Match;
 use regex::Regex;
 
 use super::CardTemplate;
@@ -52,25 +51,20 @@ fn media_field_referencing_templates<'a>(
 }
 
 fn references_media_field(format: &str) -> bool {
-    for regex in [&*HTML_MEDIA_TAGS, &*SOUND_TAG, &*LATEX] {
-        if regex
-            .captures_iter(format)
-            .any(captures_contain_field_replacement)
-        {
-            return true;
-        }
-    }
-    false
+    [&*HTML_MEDIA_TAGS, &*SOUND_TAG, &*LATEX]
+        .into_iter()
+        .any(|regex| {
+            regex
+                .captures_iter(format)
+                .any(captures_contain_field_replacement)
+        })
 }
 
 fn captures_contain_field_replacement(caps: Captures) -> bool {
     caps.iter()
         .skip(1)
-        .any(|opt| opt.is_some_and(match_contains_field_replacement))
-}
-
-fn match_contains_field_replacement(m: Match) -> bool {
-    FIELD_REPLACEMENT.is_match(m.as_str())
+        .flatten()
+        .any(|m| FIELD_REPLACEMENT.is_match(m.as_str()))
 }
 
 fn write_template_report(buf: &mut String, templates: &[Template], tr: &I18n) {

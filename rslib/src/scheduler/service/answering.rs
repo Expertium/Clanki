@@ -3,9 +3,13 @@
 
 use std::mem;
 
+use anki_proto::scheduler::card_answer::Rating as ProtoRating;
+use anki_proto::scheduler::queued_cards::Queue as ProtoQueue;
+
 use crate::prelude::*;
 use crate::scheduler::answering::CardAnswer;
 use crate::scheduler::answering::Rating;
+use crate::scheduler::queue::QueueEntryKind;
 use crate::scheduler::queue::QueuedCard;
 use crate::scheduler::queue::QueuedCards;
 
@@ -30,13 +34,13 @@ impl From<anki_proto::scheduler::CardAnswer> for CardAnswer {
     }
 }
 
-impl From<anki_proto::scheduler::card_answer::Rating> for Rating {
-    fn from(rating: anki_proto::scheduler::card_answer::Rating) -> Self {
+impl From<ProtoRating> for Rating {
+    fn from(rating: ProtoRating) -> Self {
         match rating {
-            anki_proto::scheduler::card_answer::Rating::Again => Rating::Again,
-            anki_proto::scheduler::card_answer::Rating::Hard => Rating::Hard,
-            anki_proto::scheduler::card_answer::Rating::Good => Rating::Good,
-            anki_proto::scheduler::card_answer::Rating::Easy => Rating::Easy,
+            ProtoRating::Again => Rating::Again,
+            ProtoRating::Hard => Rating::Hard,
+            ProtoRating::Good => Rating::Good,
+            ProtoRating::Easy => Rating::Easy,
         }
     }
 }
@@ -48,15 +52,9 @@ impl From<QueuedCard> for anki_proto::scheduler::queued_cards::QueuedCard {
             states: queued_card.states.map(Into::into),
             context: Some(queued_card.context),
             queue: match queued_card.kind {
-                crate::scheduler::queue::QueueEntryKind::New => {
-                    anki_proto::scheduler::queued_cards::Queue::New
-                }
-                crate::scheduler::queue::QueueEntryKind::Review => {
-                    anki_proto::scheduler::queued_cards::Queue::Review
-                }
-                crate::scheduler::queue::QueueEntryKind::Learning => {
-                    anki_proto::scheduler::queued_cards::Queue::Learning
-                }
+                QueueEntryKind::New => ProtoQueue::New,
+                QueueEntryKind::Review => ProtoQueue::Review,
+                QueueEntryKind::Learning => ProtoQueue::Learning,
             } as i32,
         }
     }

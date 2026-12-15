@@ -6,10 +6,6 @@
 pub(crate) struct SizedChain<I, I2> {
     one: I,
     two: I2,
-    one_idx: usize,
-    two_idx: usize,
-    one_len: usize,
-    two_len: usize,
 }
 
 impl<I, I2> SizedChain<I, I2>
@@ -18,16 +14,7 @@ where
     I2: ExactSizeIterator<Item = I::Item>,
 {
     pub fn new(one: I, two: I2) -> Self {
-        let one_len = one.len();
-        let two_len = two.len();
-        SizedChain {
-            one,
-            two,
-            one_idx: 0,
-            two_idx: 0,
-            one_len,
-            two_len,
-        }
+        SizedChain { one, two }
     }
 }
 
@@ -39,11 +26,9 @@ where
     type Item = I::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.one_idx < self.one_len {
-            self.one_idx += 1;
+        if self.one.len() > 0 {
             self.one.next()
-        } else if self.two_idx < self.two_len {
-            self.two_idx += 1;
+        } else if self.two.len() > 0 {
             self.two.next()
         } else {
             None
@@ -51,7 +36,7 @@ where
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = (self.one_len + self.two_len) - (self.one_idx + self.two_idx);
+        let remaining = self.one.len() + self.two.len();
         (remaining, Some(remaining))
     }
 }

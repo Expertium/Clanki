@@ -95,18 +95,11 @@ pub fn anki_directive_benchmark() {
 
 #[cfg(test)]
 mod test {
-    use super::*;
+    use anki_proto::card_rendering::av_tag::Value;
+    use anki_proto::card_rendering::AvTag;
+    use anki_proto::card_rendering::TtsTag;
 
-    /// Strip av tags and assert equality with input or separately passed
-    /// output.
-    macro_rules! assert_av_stripped {
-        ($input:expr) => {
-            assert_eq!($input, strip_av_tags($input));
-        };
-        ($input:expr, $output:expr) => {
-            assert_eq!(strip_av_tags($input), $output);
-        };
-    }
+    use super::*;
 
     #[test]
     fn plain_text_without_brackets_is_returned_unchanged() {
@@ -117,9 +110,10 @@ mod test {
 
     #[test]
     fn av_stripping() {
-        assert_av_stripped!("foo [sound:bar] baz", "foo  baz");
-        assert_av_stripped!("[anki:tts bar=baz]spam[/anki:tts]", "");
-        assert_av_stripped!("[anki:foo bar=baz]spam[/anki:foo]");
+        assert_eq!(strip_av_tags("foo [sound:bar] baz"), "foo  baz");
+        assert_eq!(strip_av_tags("[anki:tts bar=baz]spam[/anki:tts]"), "");
+        let foo = "[anki:foo bar=baz]spam[/anki:foo]";
+        assert_eq!(strip_av_tags(foo), foo);
     }
 
     #[test]
@@ -135,21 +129,17 @@ mod test {
             (
                 "foo [anki:play:q:0] baz [anki:play:q:1]",
                 vec![
-                    anki_proto::card_rendering::AvTag {
-                        value: Some(anki_proto::card_rendering::av_tag::Value::SoundOrVideo(
-                            "bar.mp3".to_string()
-                        ))
+                    AvTag {
+                        value: Some(Value::SoundOrVideo("bar.mp3".to_string()))
                     },
-                    anki_proto::card_rendering::AvTag {
-                        value: Some(anki_proto::card_rendering::av_tag::Value::Tts(
-                            anki_proto::card_rendering::TtsTag {
-                                field_text: tr.card_templates_blank().to_string(),
-                                lang: "en_US".to_string(),
-                                voices: vec![],
-                                speed: 1.0,
-                                other_args: vec![],
-                            }
-                        ))
+                    AvTag {
+                        value: Some(Value::Tts(TtsTag {
+                            field_text: tr.card_templates_blank().to_string(),
+                            lang: "en_US".to_string(),
+                            voices: vec![],
+                            speed: 1.0,
+                            other_args: vec![],
+                        }))
                     }
                 ],
             ),

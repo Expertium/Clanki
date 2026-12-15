@@ -10,12 +10,7 @@ impl Collection {
             for did in dids {
                 if let Some(deck) = col.storage.get_deck(*did)? {
                     let child_decks = col.storage.child_decks(&deck)?;
-
-                    // top level
-                    card_count += col.remove_single_deck(&deck, usn)?;
-
-                    // remove children
-                    for deck in child_decks {
+                    for deck in std::iter::once(deck).chain(child_decks) {
                         card_count += col.remove_single_deck(&deck, usn)?;
                     }
                 }

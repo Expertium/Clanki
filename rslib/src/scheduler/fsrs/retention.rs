@@ -7,6 +7,7 @@ use fsrs::SimulatorConfig;
 
 use crate::prelude::*;
 use crate::revlog::RevlogEntry;
+use crate::revlog::RevlogReviewKind;
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct ComputeRetentionProgress {
@@ -43,28 +44,26 @@ impl Collection {
         &mut self,
         revlogs: Vec<RevlogEntry>,
     ) -> Result<SimulatorConfig> {
-        let fsrs_revlog: Vec<fsrs::RevlogEntry> = revlogs.into_iter().map(|r| r.into()).collect();
-        let params =
-            extract_simulator_config(fsrs_revlog, self.timing_today()?.next_day_at.into(), true);
-        Ok(params)
+        let fsrs_revlog = revlogs.into_iter().map(Into::into).collect();
+        let next_day = self.timing_today()?.next_day_at;
+        Ok(extract_simulator_config(fsrs_revlog, next_day.into(), true))
     }
 }
 
-impl From<crate::revlog::RevlogReviewKind> for fsrs::RevlogReviewKind {
-    fn from(kind: crate::revlog::RevlogReviewKind) -> Self {
+impl From<RevlogReviewKind> for fsrs::RevlogReviewKind {
+    fn from(kind: RevlogReviewKind) -> Self {
         match kind {
-            crate::revlog::RevlogReviewKind::Learning => fsrs::RevlogReviewKind::Learning,
-            crate::revlog::RevlogReviewKind::Review => fsrs::RevlogReviewKind::Review,
-            crate::revlog::RevlogReviewKind::Relearning => fsrs::RevlogReviewKind::Relearning,
-            crate::revlog::RevlogReviewKind::Filtered => fsrs::RevlogReviewKind::Filtered,
-            crate::revlog::RevlogReviewKind::Manual
-            | crate::revlog::RevlogReviewKind::Rescheduled => fsrs::RevlogReviewKind::Manual,
+            RevlogReviewKind::Learning => Self::Learning,
+            RevlogReviewKind::Review => Self::Review,
+            RevlogReviewKind::Relearning => Self::Relearning,
+            RevlogReviewKind::Filtered => Self::Filtered,
+            RevlogReviewKind::Manual | RevlogReviewKind::Rescheduled => Self::Manual,
         }
     }
 }
 
-impl From<crate::revlog::RevlogEntry> for fsrs::RevlogEntry {
-    fn from(entry: crate::revlog::RevlogEntry) -> Self {
+impl From<RevlogEntry> for fsrs::RevlogEntry {
+    fn from(entry: RevlogEntry) -> Self {
         fsrs::RevlogEntry {
             id: entry.id.into(),
             cid: entry.cid.into(),
