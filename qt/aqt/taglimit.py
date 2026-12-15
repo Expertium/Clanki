@@ -28,18 +28,13 @@ class TagLimit(QDialog):
         self.form.setupUi(self)
         self.on_success = on_success
         disable_help_button(self)
-        s = QShortcut(
-            QKeySequence("ctrl+d"),
-            self.form.activeList,
-            context=Qt.ShortcutContext.WidgetShortcut,
-        )
-        qconnect(s.activated, self.form.activeList.clearSelection)
-        s = QShortcut(
-            QKeySequence("ctrl+d"),
-            self.form.inactiveList,
-            context=Qt.ShortcutContext.WidgetShortcut,
-        )
-        qconnect(s.activated, self.form.inactiveList.clearSelection)
+        for tag_list in (self.form.activeList, self.form.inactiveList):
+            shortcut = QShortcut(
+                QKeySequence("ctrl+d"),
+                tag_list,
+                context=Qt.ShortcutContext.WidgetShortcut,
+            )
+            qconnect(shortcut.activated, tag_list.clearSelection)
         self.build_tag_lists()
         restoreGeom(self, "tagLimit")
         self.open()
@@ -74,21 +69,13 @@ class TagLimit(QDialog):
         include_tags = []
         exclude_tags = []
         want_active = self.form.activeCheck.isChecked()
-        for c, tag in enumerate(self.tags):
-            # active
-            if want_active:
-                item = self.form.activeList.item(c)
-                idx = self.form.activeList.indexFromItem(item)
-                active_list_selection_model = self.form.activeList.selectionModel()
-                assert active_list_selection_model is not None
-                if active_list_selection_model.isSelected(idx):
-                    include_tags.append(tag.name)
-            # inactive
-            item = self.form.inactiveList.item(c)
-            idx = self.form.inactiveList.indexFromItem(item)
-            inactive_list_selection_model = self.form.inactiveList.selectionModel()
-            assert inactive_list_selection_model is not None
-            if inactive_list_selection_model.isSelected(idx):
+        for row, tag in enumerate(self.tags):
+            active_item = self.form.activeList.item(row)
+            inactive_item = self.form.inactiveList.item(row)
+            assert active_item is not None and inactive_item is not None
+            if want_active and active_item.isSelected():
+                include_tags.append(tag.name)
+            if inactive_item.isSelected():
                 exclude_tags.append(tag.name)
 
         if (len(include_tags) + len(exclude_tags)) > 100:

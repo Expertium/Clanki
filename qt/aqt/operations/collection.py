@@ -55,23 +55,21 @@ def undo(*, parent: QWidget) -> None:
     def on_success(out: OpChangesAfterUndo) -> None:
         from aqt import rwkv_scheduler
 
-        unblock_after_success = True
+        unblock = True
         try:
-            queued_restored_card = False
             if reviewer is not None:
                 rwkv_scheduler.queue_reviewer_undo_card_ids(reviewer, restored_card_ids)
                 if restored_card_ids:
-                    queued_restored_card = True
                     out.changes.study_queues = True
-            unblock_after_success = not queued_restored_card
+                    unblock = False
             gui_hooks.state_did_undo(out)
             _write_stale_fsrs_predictions_again(out)
             tooltip(tr.undo_action_undone(action=out.operation), parent=parent)
             if callable(finish_undo):
                 finish_undo(out.changes)
-                unblock_after_success = False
+                unblock = False
         finally:
-            if unblock_after_success:
+            if unblock:
                 unblock_review_actions()
 
     def on_failure(exc: Exception) -> None:

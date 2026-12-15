@@ -89,8 +89,7 @@ class TaskManager(QObject):
             print("bug: run_in_background not called from main thread")
             traceback.print_stack()
 
-        if args is None:
-            args = {}
+        args = args or {}
 
         if uses_collection:
             self.collection_use_started()

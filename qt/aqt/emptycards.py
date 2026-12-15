@@ -26,8 +26,7 @@ def show_empty_cards(mw: aqt.main.AnkiQt) -> None:
         if not report.notes:
             tooltip(tr.empty_cards_not_found())
             return
-        diag = EmptyCardsDialog(mw, report)
-        diag.show()
+        EmptyCardsDialog(mw, report).show()
 
     mw.taskman.run_in_background(mw.col.get_empty_cards, on_done)
 
@@ -95,13 +94,10 @@ class EmptyCardsDialog(QDialog):
 
     def _delete_cards(self, keep_notes: bool) -> int:
         to_delete: list[CardId] = []
-        note: EmptyCardsReport.NoteWithEmptyCards
         for note in self.report.notes:
-            if keep_notes and note.will_delete_note:
-                # leave first card
-                to_delete.extend([CardId(id) for id in note.card_ids[1:]])
-            else:
-                to_delete.extend([CardId(id) for id in note.card_ids])
+            leave_first = keep_notes and note.will_delete_note
+            card_ids = note.card_ids[1:] if leave_first else note.card_ids
+            to_delete.extend(CardId(id) for id in card_ids)
 
         self.mw.col.remove_cards_and_orphaned_notes(to_delete)
         return len(to_delete)

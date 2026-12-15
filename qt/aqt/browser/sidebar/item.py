@@ -149,27 +149,21 @@ class SidebarItem:
 
     def has_same_id(self, other: SidebarItem) -> bool:
         "True if `other` is same type, with same id/name."
-        if other.item_type == self.item_type:
-            if self.item_type == SidebarItemType.TAG:
-                return self.full_name == other.full_name
-            elif self.item_type in (
-                SidebarItemType.SAVED_SEARCH,
-                SidebarItemType.TODAY,
-                SidebarItemType.CARD_STATE,
-            ):
-                return self.name == other.name
-            elif self.item_type in [
-                SidebarItemType.NOTETYPE_TEMPLATE,
-                SidebarItemType.NOTETYPE_FIELD,
-            ]:
-                assert other._parent_item is not None
-                assert self._parent_item is not None
-
-                return (
-                    other.id == self.id
-                    and other._parent_item.id == self._parent_item.id
-                )
-            else:
-                return other.id == self.id
-
-        return False
+        if other.item_type != self.item_type:
+            return False
+        if self.item_type == SidebarItemType.TAG:
+            return self.full_name == other.full_name
+        if self.item_type in (
+            SidebarItemType.SAVED_SEARCH,
+            SidebarItemType.TODAY,
+            SidebarItemType.CARD_STATE,
+        ):
+            return self.name == other.name
+        if self.item_type in [
+            SidebarItemType.NOTETYPE_TEMPLATE,
+            SidebarItemType.NOTETYPE_FIELD,
+        ]:
+            assert other._parent_item is not None
+            assert self._parent_item is not None
+            return other.id == self.id and other._parent_item.id == self._parent_item.id
+        return other.id == self.id

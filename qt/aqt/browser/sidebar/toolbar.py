@@ -45,18 +45,15 @@ class SidebarToolbar(QToolBar):
         aqt.gui_hooks.theme_did_change.append(self._update_icons)
 
     def _setup_tools(self) -> None:
-        for row, tool in enumerate(self._tools):
-            action = self.addAction(
-                theme_manager.icon_from_resources(tool[1]), tool[2]()
-            )
+        for row, (_, icon, label) in enumerate(self._tools):
+            action = self.addAction(theme_manager.icon_from_resources(icon), label())
             assert action is not None
             action.setCheckable(True)
             action.setShortcut(f"Alt+{row + 1}")
             self._action_group.addAction(action)
         # always start with first tool
-        active = 0
-        self._action_group.actions()[active].setChecked(True)
-        self.sidebar.tool = self._tools[active][0]
+        self._action_group.actions()[0].setChecked(True)
+        self.sidebar.tool = self._tools[0][0]
 
     def _on_action_group_triggered(self, action: QAction) -> None:
         index = self._action_group.actions().index(action)
@@ -79,5 +76,5 @@ class SidebarToolbar(QToolBar):
         aqt.gui_hooks.theme_did_change.remove(self._update_icons)
 
     def _update_icons(self) -> None:
-        for idx, action in enumerate(self._action_group.actions()):
-            action.setIcon(theme_manager.icon_from_resources(self._tools[idx][1]))
+        for action, (_, icon, _) in zip(self._action_group.actions(), self._tools):
+            action.setIcon(theme_manager.icon_from_resources(icon))
