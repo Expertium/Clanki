@@ -13,7 +13,7 @@ import sys
 import traceback
 import zipfile
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime
@@ -142,20 +142,15 @@ class AddonMeta:
         return self.provided_name or self.dir_name
 
     def ankiweb_id(self) -> int | None:
-        m = ANKIWEB_ID_RE.match(self.dir_name)
-        if m:
+        if m := ANKIWEB_ID_RE.match(self.dir_name):
             return int(m.group(0))
-        else:
-            return None
+        return None
 
     def compatible(self) -> bool:
-        min = self.min_version
-        if min is not None and _current_version < min:
+        if self.min_version is not None and _current_version < self.min_version:
             return False
         max = self.max_version
-        if max is not None and max < 0 and _current_version > abs(max):
-            return False
-        return True
+        return not (max is not None and max < 0 and _current_version > -max)
 
     def is_latest(self, server_update_time: int) -> bool:
         return self.installed_at >= server_update_time
@@ -184,15 +179,11 @@ class AddonMeta:
 
 def package_name_valid(name: str) -> bool:
     # embedded /?
-    base = os.path.basename(name)
-    if base != name:
+    if os.path.basename(name) != name:
         return False
     # tries to escape to parent?
     root = os.getcwd()
-    subfolder = os.path.abspath(os.path.join(root, name))
-    if root.startswith(subfolder):
-        return False
-    return True
+    return not root.startswith(os.path.abspath(os.path.join(root, name)))
 
 
 # fixme: this class should not have any GUI code in it
@@ -266,15 +257,12 @@ class AddonManager:
 
     # in new code, you may want all_addon_meta() instead
     def allAddons(self) -> list[str]:
-        l = []
-        for d in os.listdir(self.addonsFolder()):
-            path = self.addonsFolder(d)
-            if not os.path.exists(os.path.join(path, "__init__.py")):
-                continue
-            l.append(d)
-        l.sort()
-        if os.getenv("ANKIREVADDONS", ""):
-            l = list(reversed(l))
+        l = [
+            d
+            for d in os.listdir(self.addonsFolder())
+            if os.path.exists(os.path.join(self.addonsFolder(d), "__init__.py"))
+        ]
+        l.sort(reverse=bool(os.getenv("ANKIREVADDONS", "")))
         return l
 
     def all_addon_meta(self) -> Iterable[AddonMeta]:
@@ -282,9 +270,7 @@ class AddonManager:
 
     def addonsFolder(self, module: str | None = None) -> str:
         root = self.mw.pm.addonFolder()
-        if module is None:
-            return root
-        return os.path.join(root, module)
+        return root if module is None else os.path.join(root, module)
 
     def loadAddons(self) -> None:
         from aqt import mw
@@ -292,9 +278,7 @@ class AddonManager:
         broken: list[str] = []
         error_text = ""
         for addon in self.all_addon_meta():
-            if not addon.enabled:
-                continue
-            if not addon.compatible():
+            if not (addon.enabled and addon.compatible()):
                 continue
             self.dirty = True
             try:
@@ -304,10 +288,7 @@ class AddonManager:
             except Exception:
                 name = html.escape(addon.human_name())
                 page = addon.page()
-                if page:
-                    broken.append(f"<a href={page}>{name}</a>")
-                else:
-                    broken.append(name)
+                broken.append(f"<a href={page}>{name}</a>" if page else name)
                 tb = traceback.format_exc()
                 print(tb)
                 error_text += f"When loading {name}:\n{tb}\n"
@@ -395,10 +376,10 @@ class AddonManager:
                 return json.load(f)
         except json.JSONDecodeError as e:
             print(f"json error in add-on {module}:\n{e}")
-            return dict()
+            return {}
         except Exception:
             # missing meta file, etc
-            return dict()
+            return {}
 
     # in new code, use write_addon_meta() instead
     def writeAddonMeta(self, module: str, meta: dict[str, Any]) -> None:
@@ -441,11 +422,11 @@ class AddonManager:
         self.write_addon_meta(addon)
 
     def ankiweb_addons(self) -> list[int]:
-        ids = []
-        for meta in self.all_addon_meta():
-            if meta.ankiweb_id() is not None:
-                ids.append(meta.ankiweb_id())
-        return ids
+        return [
+            addon_id
+            for meta in self.all_addon_meta()
+            if (addon_id := meta.ankiweb_id()) is not None
+        ]
 
     # Legacy helpers
     ######################################################################
@@ -532,11 +513,9 @@ class AddonManager:
         with zfile:
             file_manifest = self.readManifestFile(zfile)
             packaged_name = file_manifest.get("name")
-            if manifest:
-                file_manifest.update(manifest)
+            manifest = file_manifest | (manifest or {})
             if packaged_name:
-                file_manifest["name"] = packaged_name
-            manifest = file_manifest
+                manifest["name"] = packaged_name
             if not manifest:
                 return InstallError(errmsg="manifest")
             package = manifest["package"]
@@ -579,10 +558,10 @@ class AddonManager:
 
         self.writeAddonMeta(package, meta)
 
-        meta2 = self.addon_meta(package)
-
         return InstallOk(
-            name=meta["name"], conflicts=found_conflicts, compatible=meta2.compatible()
+            name=meta["name"],
+            conflicts=found_conflicts,
+            compatible=self.addon_meta(package).compatible(),
         )
 
     def _install(self, module: str, zfile: ZipFile) -> None:
@@ -662,11 +641,8 @@ class AddonManager:
         msg = messages.get(result.errmsg, tr.addons_unknown_error(val=result.errmsg))
 
         if mode == "download":
-            template = tr.addons_error_downloading_ids_errors(id=base, error=msg)
-        else:
-            template = tr.addons_error_installing_bases_errors(base=base, error=msg)
-
-        return [template]
+            return [tr.addons_error_downloading_ids_errors(id=base, error=msg)]
+        return [tr.addons_error_installing_bases_errors(base=base, error=msg)]
 
     def _installationSuccessReport(
         self, result: InstallOk, base: str, mode: str = "download"
@@ -680,10 +656,9 @@ class AddonManager:
         strings = [template]
 
         if result.conflicts:
+            conflicting = ", ".join(self.addonName(f) for f in result.conflicts)
             strings.append(
-                tr.addons_the_following_conflicting_addons_were_disabled()
-                + " "
-                + ", ".join(self.addonName(f) for f in result.conflicts)
+                f"{tr.addons_the_following_conflicting_addons_were_disabled()} {conflicting}"
             )
 
         if not result.compatible:
@@ -706,32 +681,26 @@ class AddonManager:
 
         for item in items:
             addon = self.addon_meta(str(item.id))
-            updated = False
-
-            if addon.max_version != item.max_version:
-                addon.max_version = item.max_version
-                updated = True
-            if addon.min_version != item.min_version:
-                addon.min_version = item.min_version
-                updated = True
-
-            if updated:
-                self.write_addon_meta(addon)
+            if (
+                addon.max_version == item.max_version
+                and addon.min_version == item.min_version
+            ):
+                continue
+            addon.max_version = item.max_version
+            addon.min_version = item.min_version
+            self.write_addon_meta(addon)
 
     def get_updated_addons(self, items: list[AddonInfo]) -> list[AddonInfo]:
         """Return ids of add-ons requiring an update."""
         need_update = []
         for item in items:
             addon = self.addon_meta(str(item.id))
-            # update if server mtime is newer
-            if not addon.is_latest(item.modified):
+            # Update if the server mtime is newer, or the add-on is currently
+            # disabled and a suitable branch was found on the server. In the
+            # latter case, ignore our stored mtime (which may have been set
+            # incorrectly in the past).
+            if not addon.is_latest(item.modified) or not addon.compatible():
                 need_update.append(item)
-            elif not addon.compatible():
-                # Addon is currently disabled, and a suitable branch was found on the
-                # server. Ignore our stored mtime (which may have been set incorrectly
-                # in the past) and require an update.
-                need_update.append(item)
-
         return need_update
 
     # Add-on Config
@@ -755,15 +724,14 @@ class AddonManager:
         self._config_help_actions[addon] = action
 
     def addonConfigHelp(self, module: str) -> str:
-        if action := self._config_help_actions.get(module, None):
+        if action := self._config_help_actions.get(module):
             contents = action()
         else:
             path = os.path.join(self.addonsFolder(module), "config.md")
-            if os.path.exists(path):
-                with open(path, encoding="utf-8") as f:
-                    contents = f.read()
-            else:
+            if not os.path.exists(path):
                 return ""
+            with open(path, encoding="utf-8") as f:
+                contents = f.read()
 
         import markdown
         from markdown.extensions import md_in_html
@@ -806,14 +774,11 @@ class AddonManager:
 
     def getConfig(self, module: str) -> dict[str, Any] | None:
         addon = self.addonFromModule(module)
-        # get default config
         config = self.addonConfigDefaults(addon)
         if config is None:
             return None
         # merge in user's keys
-        meta = self.addonMeta(addon)
-        userConf = meta.get("config", {})
-        config.update(userConf)
+        config.update(self.addonMeta(addon).get("config", {}))
         return config
 
     def setConfigAction(self, module: str, fn: Callable[[], bool | None]) -> None:
@@ -849,9 +814,8 @@ class AddonManager:
         p = self._userFilesPath(sid)
         bp = self._userFilesBackupPath()
         # did we back up userFiles?
-        if not os.path.exists(bp):
-            return
-        os.rename(bp, p)
+        if os.path.exists(bp):
+            os.rename(bp, p)
 
     # Web Exports
     ######################################################################
@@ -883,9 +847,8 @@ class AddonManager:
         return find_addon_logger(self.addon_from_module(module)) is not None
 
     def is_debug_logging_enabled(self, module: str) -> bool:
-        if not (logger := find_addon_logger(self.addon_from_module(module))):
-            return False
-        return logger.isEnabledFor(logging.DEBUG)
+        logger = find_addon_logger(self.addon_from_module(module))
+        return logger is not None and logger.isEnabledFor(logging.DEBUG)
 
     def toggle_debug_logging(self, module: str, enable: bool) -> None:
         if not (logger := find_addon_logger(self.addon_from_module(module))):
@@ -936,19 +899,16 @@ class AddonsDialog(QDialog):
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         mime = event.mimeData()
-        if not mime.hasUrls():
-            return None
-        urls = mime.urls()
         exts = self.mgr.exts
-        if all(any(url.toLocalFile().endswith(ext) for ext in exts) for url in urls):
+        if mime.hasUrls() and all(
+            any(url.toLocalFile().endswith(ext) for ext in exts) for url in mime.urls()
+        ):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
-        mime = event.mimeData()
         paths = []
-        for url in mime.urls():
-            path = url.toLocalFile()
-            if os.path.exists(path):
+        for url in event.mimeData().urls():
+            if os.path.exists(path := url.toLocalFile()):
                 paths.append(path)
         self.onInstallFiles(paths)
 
@@ -975,19 +935,13 @@ class AddonsDialog(QDialog):
     def compatible_string(self, addon: AddonMeta) -> str:
         min = addon.min_version
         if min is not None and min > _current_version:
-            ver = int_version_to_str(min)
-            return f"Anki >= {ver}"
-        else:
-            max = abs(addon.max_version)
-            ver = int_version_to_str(max)
-            return f"Anki <= {ver}"
+            return f"Anki >= {int_version_to_str(min)}"
+        return f"Anki <= {int_version_to_str(abs(addon.max_version))}"
 
     def should_grey(self, addon: AddonMeta) -> bool:
         return not addon.enabled or not addon.compatible()
 
-    def redrawAddons(
-        self,
-    ) -> None:
+    def redrawAddons(self) -> None:
         addonList = self.form.addonList
         mgr = self.mgr
 
@@ -1034,18 +988,14 @@ class AddonsDialog(QDialog):
         except IndexError:
             return
         gui_hooks.addons_dialog_did_change_selected_addon(self, addon)
-        return
 
     def selectedAddons(self) -> list[str]:
         idxs = [x.row() for x in self.form.addonList.selectedIndexes()]
         return [self.addons[idx].dir_name for idx in idxs]
 
     def onlyOneSelected(self) -> str | None:
-        dirs = self.selectedAddons()
-        if len(dirs) != 1:
-            show_info(tr.addons_please_select_a_single_addon_first())
-            return None
-        return dirs[0]
+        addon = self.selected_addon_meta()
+        return addon.dir_name if addon else None
 
     def selected_addon_meta(self) -> AddonMeta | None:
         idxs = [x.row() for x in self.form.addonList.selectedIndexes()]
@@ -1118,13 +1068,13 @@ class AddonsDialog(QDialog):
 
     def onInstallFiles(self, paths: list[str] | None = None) -> bool | None:
         if not paths:
-            filter = f"{tr.addons_packaged_anki_addon()} " + "({})".format(
-                " ".join(f"*{ext}" for ext in self.mgr.exts)
+            filter = (
+                f"{tr.addons_packaged_anki_addon()} "
+                f"({' '.join(f'*{ext}' for ext in self.mgr.exts)})"
             )
-            paths_ = getFile(
+            paths = getFile(
                 self, tr.addons_install_addons(), None, filter, key="addons", multi=True
-            )
-            paths = paths_  # type: ignore
+            )  # type: ignore
             if not paths:
                 return False
 
@@ -1187,17 +1137,13 @@ class GetAddons(QDialog):
     def accept(self) -> None:
         # get codes
         try:
-            sids = self.form.code.text().split()
-            sids = [
-                re.sub(r"^https://ankiweb.net/shared/info/(\d+)$", r"\1", id_)
-                for id_ in sids
+            self.ids = [
+                int(re.sub(r"^https://ankiweb.net/shared/info/(\d+)$", r"\1", id_))
+                for id_ in self.form.code.text().split()
             ]
-            ids = [int(id_) for id_ in sids]
         except ValueError:
             showWarning(tr.addons_invalid_code())
             return
-
-        self.ids = ids
         QDialog.accept(self)
 
 
@@ -1246,20 +1192,13 @@ class ExtractedDownloadMeta:
 
 
 def extract_meta_from_download_url(url: str) -> ExtractedDownloadMeta:
-    urlobj = urlparse(url)
-    query = parse_qs(urlobj.query)
-
-    def get_first_element(elements: list[str]) -> int:
-        return int(elements[0])
-
-    meta = ExtractedDownloadMeta(
-        mod_time=get_first_element(query["t"]),
-        min_point_version=get_first_element(query["minpt"]),
-        max_point_version=get_first_element(query["maxpt"]),
-        branch_index=get_first_element(query["bidx"]),
+    query = parse_qs(urlparse(url).query)
+    return ExtractedDownloadMeta(
+        mod_time=int(query["t"][0]),
+        min_point_version=int(query["minpt"][0]),
+        max_point_version=int(query["maxpt"][0]),
+        branch_index=int(query["bidx"][0]),
     )
-
-    return meta
 
 
 def download_log_to_html(log: list[DownloadLogEntry]) -> str:
@@ -1271,17 +1210,16 @@ def describe_log_entry(id_and_entry: DownloadLogEntry) -> str:
     buf = f"{id}: "
 
     if isinstance(entry, DownloadError):
-        if entry.status_code is not None:
-            if entry.status_code in (403, 404):
-                buf += tr.addons_invalid_code_or_addon_not_available()
-            else:
-                buf += tr.qt_misc_unexpected_response_code(val=entry.status_code)
-        else:
+        if entry.status_code is None:
             buf += (
                 tr.addons_please_check_your_internet_connection()
                 + "\n\n"
                 + str(entry.exception)
             )
+        elif entry.status_code in (403, 404):
+            buf += tr.addons_invalid_code_or_addon_not_available()
+        else:
+            buf += tr.qt_misc_unexpected_response_code(val=entry.status_code)
     elif isinstance(entry, InstallError):
         buf += entry.errmsg
     else:
@@ -1347,8 +1285,6 @@ class DownloaderInstaller(QObject):
         self.log: list[DownloadLogEntry] = []
 
         self.dl_bytes = 0
-        self.last_tooltip = 0
-
         self.on_done = on_done
 
         parent = self.parent()
@@ -1450,25 +1386,18 @@ class ChooseAddonsToUpdateList(QListWidget):
             addon_meta = self.mgr.addon_meta(str(addon_id))
             update_enabled = addon_meta.update_enabled
             addon_name = addon_meta.human_name()
-            update_timestamp = update_info.modified
-            update_time = datetime.fromtimestamp(update_timestamp)
+            update_time = datetime.fromtimestamp(update_info.modified)
 
             addon_label = f"{update_time:%Y-%m-%d}   {addon_name}"
             item = QListWidgetItem(addon_label, self)
             # Not user checkable because it overlaps with itemClicked signal
             item.setFlags(Qt.ItemFlag(Qt.ItemFlag.ItemIsEnabled))
-            if update_enabled:
-                item.setCheckState(Qt.CheckState.Checked)
-            else:
-                item.setCheckState(Qt.CheckState.Unchecked)
+            item.setCheckState(self.bool_to_check(update_enabled))
             item.setData(self.ADDON_ID_ROLE, addon_id)
         self.refresh_header_check_state()
 
     def bool_to_check(self, check_bool: bool) -> Qt.CheckState:
-        if check_bool:
-            return Qt.CheckState.Checked
-        else:
-            return Qt.CheckState.Unchecked
+        return Qt.CheckState.Checked if check_bool else Qt.CheckState.Unchecked
 
     def checked(self, item: QListWidgetItem) -> bool:
         return item.checkState() == Qt.CheckState.Checked
@@ -1488,9 +1417,9 @@ class ChooseAddonsToUpdateList(QListWidget):
 
     def on_double_click(self, item: QListWidgetItem) -> None:
         if item == self.header_item:
-            checked = self.checked(item)
-            self.check_item(self.header_item, self.bool_to_check(not checked))
-            self.header_checked(self.bool_to_check(not checked))
+            check = self.bool_to_check(not self.checked(item))
+            self.check_item(self.header_item, check)
+            self.header_checked(check)
 
     def on_context_menu(self, point: QPoint) -> None:
         if not (item := self.itemAt(point)):
@@ -1512,27 +1441,20 @@ class ChooseAddonsToUpdateList(QListWidget):
             self.check_item(self.item(i), check)
 
     def refresh_header_check_state(self) -> None:
-        for i in range(1, self.count()):
-            item = self.item(i)
-            if not self.checked(item):
-                self.check_item(self.header_item, Qt.CheckState.Unchecked)
-                return
-        self.check_item(self.header_item, Qt.CheckState.Checked)
+        all_checked = all(self.checked(self.item(i)) for i in range(1, self.count()))
+        self.check_item(self.header_item, self.bool_to_check(all_checked))
 
     def get_selected_addon_ids(self) -> list[int]:
         addon_ids = []
         for i in range(1, self.count()):
-            item = self.item(i)
-            if self.checked(item):
-                addon_id = item.data(self.ADDON_ID_ROLE)
-                addon_ids.append(addon_id)
+            if self.checked(item := self.item(i)):
+                addon_ids.append(item.data(self.ADDON_ID_ROLE))
         return addon_ids
 
     def save_check_state(self) -> None:
         for i in range(1, self.count()):
             item = self.item(i)
-            addon_id = item.data(self.ADDON_ID_ROLE)
-            addon_meta = self.mgr.addon_meta(str(addon_id))
+            addon_meta = self.mgr.addon_meta(str(item.data(self.ADDON_ID_ROLE)))
             addon_meta.update_enabled = self.checked(item)
             self.mgr.write_addon_meta(addon_meta)
 
@@ -1594,16 +1516,13 @@ def fetch_update_info(ids: list[int]) -> list[AddonInfo]:
         chunk = ids[:25]
         del ids[:25]
 
-        batch_results = _fetch_update_info_batch(chunk)
-        all_info.extend(batch_results)
+        all_info.extend(
+            aqt.mw.backend.get_addon_info(
+                client_version=_current_version, addon_ids=chunk
+            )
+        )
 
     return all_info
-
-
-def _fetch_update_info_batch(chunk: Iterable[int]) -> Sequence[AddonInfo]:
-    return aqt.mw.backend.get_addon_info(
-        client_version=_current_version, addon_ids=chunk
-    )
 
 
 def check_and_prompt_for_updates(
@@ -1634,14 +1553,12 @@ def check_for_updates(
             )
             return
 
-        if future.exception():
+        if exception := future.exception():
             # swallow network errors
-            print(str(future.exception()))
-            result = []
-        else:
-            result = future.result()
-
-        on_done(result)
+            print(str(exception))
+            on_done([])
+            return
+        on_done(future.result())
 
     mgr.mw.taskman.run_in_background(check, update_info_received)
 
@@ -1671,13 +1588,10 @@ def prompt_to_update(
     requested_by_user: bool = True,
 ) -> None:
     client = _http_client()
-    if not requested_by_user:
-        prompt_update = False
-        for addon in updated_addons:
-            if mgr.addon_meta(str(addon.id)).update_enabled:
-                prompt_update = True
-        if not prompt_update:
-            return
+    if not requested_by_user and not any(
+        mgr.addon_meta(str(addon.id)).update_enabled for addon in updated_addons
+    ):
+        return
 
     def after_choosing(ids: list[int]) -> None:
         if ids:
@@ -1854,7 +1768,7 @@ def installAddonPackages(
         names = ",<br>".join(f"<b>{os.path.basename(p)}</b>" for p in paths)
         q = tr.addons_important_as_addons_are_programs_downloaded() % dict(names=names)
         if (
-            not showInfo(
+            showInfo(
                 q,
                 parent=parent,
                 title=tr.addons_install_anki_addon(),
@@ -1864,7 +1778,7 @@ def installAddonPackages(
                     QMessageBox.StandardButton.Yes,
                 ],
             )
-            == QMessageBox.StandardButton.Yes
+            != QMessageBox.StandardButton.Yes
         ):
             return False
 
