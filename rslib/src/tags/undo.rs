@@ -2,6 +2,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use super::Tag;
+use crate::notes::NoteTags;
 use crate::prelude::*;
 
 #[derive(Debug)]
@@ -46,5 +47,12 @@ impl Collection {
         self.storage.remove_single_tag(&tag.name)?;
         self.save_undo(UndoableTagChange::Removed(Box::new(tag)));
         Ok(())
+    }
+
+    /// Replace a note's tags, saving the old tags to the undo queue.
+    pub(super) fn apply_note_tags(&mut self, note: NoteTags, tags: String, usn: Usn) -> Result<()> {
+        let mut updated = NoteTags { tags, ..note };
+        updated.set_modified(usn);
+        self.update_note_tags_undoable(&updated, note)
     }
 }

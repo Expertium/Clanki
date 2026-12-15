@@ -10,7 +10,6 @@ use regex::Replacer;
 use super::is_tag_separator;
 use super::join_tags;
 use super::split_tags;
-use crate::notes::NoteTags;
 use crate::prelude::*;
 
 impl Collection {
@@ -39,10 +38,11 @@ impl Collection {
         }
 
         self.transact(Op::UpdateTag, |col| {
+            let pattern = Regex::new(&search)?;
             if regex {
-                col.replace_tags_for_notes_inner(nids, Regex::new(&search)?, replacement)
+                col.replace_tags_for_notes_inner(nids, pattern, replacement)
             } else {
-                col.replace_tags_for_notes_inner(nids, Regex::new(&search)?, NoExpand(replacement))
+                col.replace_tags_for_notes_inner(nids, pattern, NoExpand(replacement))
             }
         })
     }
@@ -64,12 +64,7 @@ impl Collection {
                 let (tags, _) = self.canonify_tags(updated_tags, usn)?;
 
                 match_count += 1;
-                let mut note = NoteTags {
-                    tags: join_tags(&tags),
-                    ..original
-                };
-                note.set_modified(usn);
-                self.update_note_tags_undoable(&note, original)?;
+                self.apply_note_tags(original, join_tags(&tags), usn)?;
             }
         }
 
@@ -87,15 +82,10 @@ where
         .map(|tag| regex.replace_all(tag, repl.by_ref()))
         .collect();
 
-    if maybe_replaced
+    let changed = maybe_replaced
         .iter()
-        .any(|cow| matches!(cow, Cow::Owned(_)))
-    {
-        Some(maybe_replaced.into_iter().map(|s| s.to_string()).collect())
-    } else {
-        // nothing matched
-        None
-    }
+        .any(|cow| matches!(cow, Cow::Owned(_)));
+    changed.then(|| maybe_replaced.into_iter().map(Cow::into_owned).collect())
 }
 
 #[cfg(test)]

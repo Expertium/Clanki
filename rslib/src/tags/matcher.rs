@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use regex::Captures;
 use regex::Regex;
+use regex::Replacer;
 
 use super::join_tags;
 use super::split_tags;
@@ -22,10 +23,10 @@ pub(crate) struct TagMatcher {
 impl TagMatcher {
     pub fn new(space_separated_tags: &str) -> Result<Self> {
         // convert "fo*o bar" into "fo\*o|bar"
-        let tags: Vec<_> = split_tags(space_separated_tags)
+        let tags = split_tags(space_separated_tags)
             .map(regex::escape)
-            .collect();
-        let tags = tags.join("|");
+            .collect::<Vec<_>>()
+            .join("|");
 
         let regex = Regex::new(&format!(
             r#"(?ix)
@@ -55,28 +56,14 @@ impl TagMatcher {
     }
 
     pub fn replace(&mut self, space_separated_tags: &str, replacement: &str) -> String {
-        let tags: Vec<_> = split_tags(space_separated_tags)
-            .map(|tag| {
-                let out = self.regex.replace(tag, |caps: &Captures| {
-                    // if we captured the child separator, add it to the replacement
-                    if caps.get(2).is_some() {
-                        Cow::Owned(format!("{replacement}::"))
-                    } else {
-                        Cow::Borrowed(replacement)
-                    }
-                });
-                if let Cow::Owned(out) = out {
-                    if !self.new_tags.contains(&out) {
-                        self.new_tags.insert(out.clone());
-                    }
-                    out
-                } else {
-                    out.to_string()
-                }
-            })
-            .collect();
-
-        join_tags(tags.as_slice())
+        self.replace_with(space_separated_tags, |caps: &Captures| {
+            // if we captured the child separator, add it to the replacement
+            if caps.get(2).is_some() {
+                Cow::Owned(format!("{replacement}::"))
+            } else {
+                Cow::Borrowed(replacement)
+            }
+        })
     }
 
     /// The `replacement` function should return the text to use as a
@@ -85,29 +72,33 @@ impl TagMatcher {
     where
         F: Fn(&str) -> String,
     {
+        self.replace_with(space_separated_tags, |caps: &Captures| {
+            let replacement = replacer(caps.get(1).unwrap().as_str());
+            // if we captured the child separator, add it to the replacement
+            if caps.get(2).is_some() {
+                format!("{replacement}::")
+            } else {
+                replacement
+            }
+        })
+    }
+
+    fn replace_with<R: Replacer>(&mut self, space_separated_tags: &str, mut replacer: R) -> String {
         let tags: Vec<_> = split_tags(space_separated_tags)
             .map(|tag| {
-                let out = self.regex.replace(tag, |caps: &Captures| {
-                    let replacement = replacer(caps.get(1).unwrap().as_str());
-                    // if we captured the child separator, add it to the replacement
-                    if caps.get(2).is_some() {
-                        format!("{replacement}::")
-                    } else {
-                        replacement
-                    }
-                });
+                let out = self.regex.replace(tag, replacer.by_ref());
                 if let Cow::Owned(out) = out {
                     if !self.new_tags.contains(&out) {
                         self.new_tags.insert(out.clone());
                     }
                     out
                 } else {
-                    out.to_string()
+                    out.into_owned()
                 }
             })
             .collect();
 
-        join_tags(tags.as_slice())
+        join_tags(&tags)
     }
 
     /// Remove any matching tags. Does not update seen_tags.
@@ -117,7 +108,7 @@ impl TagMatcher {
             .map(ToString::to_string)
             .collect();
 
-        join_tags(tags.as_slice())
+        join_tags(&tags)
     }
 
     /// Returns all replaced values that were used, so they can be registered

@@ -55,11 +55,9 @@ impl Collection {
         }
 
         // replace tags
-        for mut note in matched_notes {
-            let original = note.clone();
-            note.tags = re.replace(&note.tags, &new_prefix);
-            note.set_modified(usn);
-            self.update_note_tags_undoable(&note, original)?;
+        for note in matched_notes {
+            let tags = re.replace(&note.tags, &new_prefix);
+            self.apply_note_tags(note, tags, usn)?;
         }
 
         // update tag list

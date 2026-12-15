@@ -46,11 +46,7 @@ impl crate::services::TagsService for Collection {
         input: anki_proto::tags::ReparentTagsRequest,
     ) -> error::Result<anki_proto::collection::OpChangesWithCount> {
         let source_tags = input.tags;
-        let target_tag = if input.new_parent.is_empty() {
-            None
-        } else {
-            Some(input.new_parent)
-        };
+        let target_tag = (!input.new_parent.is_empty()).then_some(input.new_parent);
         self.reparent_tags(&source_tags, target_tag).map(Into::into)
     }
 

@@ -9,7 +9,6 @@ use unicase::UniCase;
 
 use super::join_tags;
 use super::split_tags;
-use crate::notes::NoteTags;
 use crate::prelude::*;
 
 impl Collection {
@@ -31,12 +30,7 @@ impl Collection {
         for original in notes {
             if let Some(updated_tags) = add_missing_tags(&original.tags, &tags_to_add) {
                 match_count += 1;
-                let mut note = NoteTags {
-                    tags: updated_tags,
-                    ..original
-                };
-                note.set_modified(usn);
-                self.update_note_tags_undoable(&note, original)?;
+                self.apply_note_tags(original, updated_tags, usn)?;
             }
         }
 
@@ -46,28 +40,22 @@ impl Collection {
 
 /// Returns the sorted new tag string if any tags were added.
 fn add_missing_tags(note_tags: &str, desired: &[UniCase<String>]) -> Option<String> {
-    let mut note_tags: HashSet<_> = split_tags(note_tags)
-        .map(ToOwned::to_owned)
-        .map(UniCase::new)
+    let mut tags: HashSet<_> = split_tags(note_tags)
+        .map(|tag| UniCase::new(tag.to_string()))
         .collect();
-
-    let mut modified = false;
+    let count = tags.len();
     for tag in desired {
-        if !note_tags.contains(tag) {
-            note_tags.insert(tag.clone());
-            modified = true;
+        if !tags.contains(tag) {
+            tags.insert(tag.clone());
         }
     }
-    if !modified {
+    if tags.len() == count {
         return None;
     }
 
-    // sort
-    let mut tags: Vec<_> = note_tags.into_iter().collect::<Vec<_>>();
+    let mut tags: Vec<_> = tags.into_iter().collect();
     tags.sort_unstable();
-
-    // turn back into a string
-    let tags: Vec<_> = tags.into_iter().map(|s| s.into_inner()).collect();
+    let tags: Vec<_> = tags.into_iter().map(|tag| tag.into_inner()).collect();
     Some(join_tags(&tags))
 }
 

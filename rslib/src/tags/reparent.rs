@@ -62,16 +62,14 @@ impl Collection {
         }
 
         // replace tags
-        for mut note in matched_notes {
-            let original = note.clone();
-            note.tags = matcher.replace_with_fn(&note.tags, |cap| {
+        for note in matched_notes {
+            let tags = matcher.replace_with_fn(&note.tags, |cap| {
                 old_to_new_names
                     .get(&UniCase::new(cap.to_string()))
                     .unwrap()
                     .clone()
             });
-            note.set_modified(usn);
-            self.update_note_tags_undoable(&note, original)?;
+            self.apply_note_tags(note, tags, usn)?;
         }
 
         // update tag list
@@ -102,29 +100,20 @@ fn old_to_new_names(
 fn reparented_name(existing_name: &str, new_parent: Option<&str>) -> Option<String> {
     let existing_base = existing_name.rsplit("::").next().unwrap();
     let existing_root = existing_name.split("::").next().unwrap();
-    if let Some(new_parent) = new_parent {
-        let new_parent_root = new_parent.split("::").next().unwrap();
-        if new_parent.starts_with(existing_name) && new_parent_root == existing_root {
-            // foo onto foo::bar, or foo onto itself -> no-op
-            None
-        } else {
-            // foo::bar onto baz -> baz::bar
-            let new_name = format!("{new_parent}::{existing_base}");
-            if new_name != existing_name {
-                Some(new_name)
-            } else {
-                None
+    let new_name = match new_parent {
+        Some(new_parent) => {
+            let new_parent_root = new_parent.split("::").next().unwrap();
+            if new_parent.starts_with(existing_name) && new_parent_root == existing_root {
+                // foo onto foo::bar, or foo onto itself -> no-op
+                return None;
             }
+            // foo::bar onto baz -> baz::bar
+            format!("{new_parent}::{existing_base}")
         }
-    } else {
         // foo::bar onto top level -> bar
-        let new_name = existing_base.into();
-        if new_name != existing_name {
-            Some(new_name)
-        } else {
-            None
-        }
-    }
+        None => existing_base.to_string(),
+    };
+    (new_name != existing_name).then_some(new_name)
 }
 
 #[cfg(test)]
