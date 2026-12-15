@@ -85,55 +85,43 @@ class CellRow:
         return row
 
 
+_ELIDE_MODES = {
+    BrowserRow.Cell.ElideLeft: aqt.Qt.TextElideMode.ElideLeft,
+    BrowserRow.Cell.ElideMiddle: aqt.Qt.TextElideMode.ElideMiddle,
+    BrowserRow.Cell.ElideNone: aqt.Qt.TextElideMode.ElideNone,
+}
+
+_BROWSER_COLORS = {
+    BrowserRow.COLOR_MARKED: colors.STATE_MARKED,
+    BrowserRow.COLOR_SUSPENDED: colors.STATE_SUSPENDED,
+    BrowserRow.COLOR_BURIED: colors.STATE_BURIED,
+    BrowserRow.COLOR_FLAG_RED: colors.FLAG_1,
+    BrowserRow.COLOR_FLAG_ORANGE: colors.FLAG_2,
+    BrowserRow.COLOR_FLAG_GREEN: colors.FLAG_3,
+    BrowserRow.COLOR_FLAG_BLUE: colors.FLAG_4,
+    BrowserRow.COLOR_FLAG_PINK: colors.FLAG_5,
+    BrowserRow.COLOR_FLAG_TURQUOISE: colors.FLAG_6,
+    BrowserRow.COLOR_FLAG_PURPLE: colors.FLAG_7,
+}
+
+
 def backend_elide_mode_to_aqt_elide_mode(
     elide_mode: BrowserRow.Cell.TextElideMode.V,
 ) -> aqt.Qt.TextElideMode:
-    if elide_mode == BrowserRow.Cell.ElideLeft:
-        return aqt.Qt.TextElideMode.ElideLeft
-    if elide_mode == BrowserRow.Cell.ElideMiddle:
-        return aqt.Qt.TextElideMode.ElideMiddle
-    if elide_mode == BrowserRow.Cell.ElideNone:
-        return aqt.Qt.TextElideMode.ElideNone
-    return aqt.Qt.TextElideMode.ElideRight
+    return _ELIDE_MODES.get(elide_mode, aqt.Qt.TextElideMode.ElideRight)
 
 
 def backend_color_to_aqt_color(color: BrowserRow.Color.V) -> dict[str, str] | None:
-    temp_color = None
-
-    if color == BrowserRow.COLOR_MARKED:
-        temp_color = colors.STATE_MARKED
-    if color == BrowserRow.COLOR_SUSPENDED:
-        temp_color = colors.STATE_SUSPENDED
-    if color == BrowserRow.COLOR_BURIED:
-        temp_color = colors.STATE_BURIED
-    if color == BrowserRow.COLOR_FLAG_RED:
-        temp_color = colors.FLAG_1
-    if color == BrowserRow.COLOR_FLAG_ORANGE:
-        temp_color = colors.FLAG_2
-    if color == BrowserRow.COLOR_FLAG_GREEN:
-        temp_color = colors.FLAG_3
-    if color == BrowserRow.COLOR_FLAG_BLUE:
-        temp_color = colors.FLAG_4
-    if color == BrowserRow.COLOR_FLAG_PINK:
-        temp_color = colors.FLAG_5
-    if color == BrowserRow.COLOR_FLAG_TURQUOISE:
-        temp_color = colors.FLAG_6
-    if color == BrowserRow.COLOR_FLAG_PURPLE:
-        temp_color = colors.FLAG_7
-
-    return adjusted_bg_color(temp_color)
+    return adjusted_bg_color(_BROWSER_COLORS.get(color))
 
 
 def adjusted_bg_color(color: dict[str, str] | None) -> dict[str, str] | None:
-    if color:
-        adjusted_color = copy.copy(color)
-        light = QColor(color["light"]).lighter(150)
-        adjusted_color["light"] = light.name()
-        dark = QColor(color["dark"]).darker(150)
-        adjusted_color["dark"] = dark.name()
-        return adjusted_color
-    else:
+    if not color:
         return None
+    adjusted_color = copy.copy(color)
+    adjusted_color["light"] = QColor(color["light"]).lighter(150).name()
+    adjusted_color["dark"] = QColor(color["dark"]).darker(150).name()
+    return adjusted_color
 
 
 from .model import DataModel

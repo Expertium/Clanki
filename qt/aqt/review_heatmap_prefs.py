@@ -109,16 +109,13 @@ class ReviewHeatmapPreferences(QWidget):
         self.ignore_before = QDateEdit()
         self.ignore_before.setCalendarPopup(True)
         self.ignore_before.setMaximumDate(QDate.currentDate())
-        crt = getattr(mw.col, "crt", 0) or 0
-        if crt:
+        if crt := getattr(mw.col, "crt", 0):
             self.ignore_before.setMinimumDate(QDateTime.fromSecsSinceEpoch(crt).date())
+        date = QDate.currentDate()
         if settings.ignore_before:
-            self.ignore_before_box.setChecked(True)
-            self.ignore_before.setDate(
-                QDateTime.fromSecsSinceEpoch(settings.ignore_before).date()
-            )
-        else:
-            self.ignore_before.setDate(QDate.currentDate())
+            date = QDateTime.fromSecsSinceEpoch(settings.ignore_before).date()
+        self.ignore_before.setDate(date)
+        self.ignore_before_box.setChecked(bool(settings.ignore_before))
         self.ignore_before.setEnabled(self.ignore_before_box.isChecked())
         qconnect(self.ignore_before_box.toggled, self.ignore_before.setEnabled)
         form.addRow(self.ignore_before_box, self.ignore_before)

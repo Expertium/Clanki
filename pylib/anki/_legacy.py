@@ -22,14 +22,11 @@ DeprecatedAliasTarget = Union[Callable, VariableTarget]
 def _target_to_string(target: DeprecatedAliasTarget | None) -> str:
     if target is None:
         return ""
-    if name := getattr(target, "__name__", None):
-        return name
-    return target[1]  # type: ignore
+    return getattr(target, "__name__", None) or target[1]  # type: ignore
 
 
 def partial_path(full_path: str, components: int) -> str:
-    path = pathlib.Path(full_path)
-    return os.path.join(*path.parts[-components:])
+    return os.path.join(*pathlib.Path(full_path).parts[-components:])
 
 
 def print_deprecation_warning(msg: str, frame: int = 1) -> None:
@@ -60,6 +57,14 @@ def _get_remapped_and_replacement(
     if remapped == name:
         raise AttributeError
     return (remapped, remapped)
+
+
+def _attributes_from_kwargs(
+    kwargs: dict[str, tuple[DeprecatedAliasTarget, DeprecatedAliasTarget | None]],
+) -> dict[str, tuple[str, str | None]]:
+    return {
+        k: (_target_to_string(v[0]), _target_to_string(v[1])) for k, v in kwargs.items()
+    }
 
 
 class DeprecatedNamesMixin:
@@ -111,10 +116,7 @@ class DeprecatedNamesMixin:
         rename `oldFunc` to `_legacy_old_func` and call
         `register_deprecated_attributes(oldFunc=(_legacy_old_func, new_func))`.
         """
-        cls._deprecated_attributes = {
-            k: (_target_to_string(v[0]), _target_to_string(v[1]))
-            for k, v in kwargs.items()
-        }
+        cls._deprecated_attributes = _attributes_from_kwargs(kwargs)
 
 
 class DeprecatedNamesMixinForModule:
@@ -160,10 +162,7 @@ class DeprecatedNamesMixinForModule:
         self,
         **kwargs: tuple[DeprecatedAliasTarget, DeprecatedAliasTarget | None],
     ) -> None:
-        self._deprecated_attributes = {
-            k: (_target_to_string(v[0]), _target_to_string(v[1]))
-            for k, v in kwargs.items()
-        }
+        self._deprecated_attributes = _attributes_from_kwargs(kwargs)
 
 
 def deprecated(replaced_by: Callable | None = None, info: str = "") -> Callable:
