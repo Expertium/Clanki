@@ -86,7 +86,7 @@ impl QueueBuilder {
         } else {
             HashMap::new()
         };
-        let priorities = scores
+        let mut ranked_scores: Vec<_> = scores
             .iter()
             .filter_map(|(&card_id, &score)| {
                 if !score.retrievability.is_finite() {
@@ -101,22 +101,14 @@ impl QueueBuilder {
                     ),
                     _ => score.retrievability,
                 };
-                priority.is_finite().then_some((card_id, priority))
-            })
-            .collect::<HashMap<_, _>>();
-        let mut ranked_scores: Vec<_> = scores
-            .iter()
-            .filter_map(|(&card_id, &score)| {
-                priorities
-                    .contains_key(&card_id)
-                    .then_some((card_id, score))
+                priority.is_finite().then_some((card_id, score, priority))
             })
             .collect();
         let compare_scores =
-            |(card_id_a, _): &(CardId, RwkvReviewQueueScoreEntry),
-             (card_id_b, _): &(CardId, RwkvReviewQueueScoreEntry)| {
-                priorities[card_id_a]
-                    .total_cmp(&priorities[card_id_b])
+            |(card_id_a, _, priority_a): &(CardId, RwkvReviewQueueScoreEntry, f32),
+             (card_id_b, _, priority_b): &(CardId, RwkvReviewQueueScoreEntry, f32)| {
+                priority_a
+                    .total_cmp(priority_b)
                     .then_with(|| card_id_a.cmp(card_id_b))
             };
         let mut remaining_scores = ranked_scores.as_mut_slice();
@@ -129,7 +121,8 @@ impl QueueBuilder {
             }
             let (score_chunk, rest) = remaining_scores.split_at_mut(chunk_size);
             score_chunk.sort_unstable_by(compare_scores);
-            let chunk_card_ids: Vec<_> = score_chunk.iter().map(|(card_id, _)| *card_id).collect();
+            let chunk_card_ids: Vec<_> =
+                score_chunk.iter().map(|(card_id, _, _)| *card_id).collect();
             let mut cards_by_id = HashMap::with_capacity(score_chunk.len());
             col.storage
                 .for_each_scored_card_in_active_decks_with_ids(&chunk_card_ids, |card| {
@@ -146,7 +139,7 @@ impl QueueBuilder {
                 &fetched_metadata
             };
 
-            for &(card_id, score) in score_chunk.iter() {
+            for &(card_id, score, _) in score_chunk.iter() {
                 if self.limits.root_limit_reached(LimitKind::Review) {
                     break;
                 }
@@ -197,12 +190,12 @@ impl QueueBuilder {
         if !self.limits.root_limit_reached(LimitKind::Review)
             && self.limits.any_rwkv_review_minimum_remaining()
         {
-            self.gather_rwkv_review_minimum_cards(
-                col,
-                &ranked_scores,
-                relative_overdueness.then_some(&priorities),
-            )?;
+            self.gather_rwkv_review_minimum_cards(col, &ranked_scores, relative_overdueness)?;
         }
+        let priorities: HashMap<CardId, f32> = ranked_scores
+            .iter()
+            .map(|&(card_id, _, priority)| (card_id, priority))
+            .collect();
         self.sort_review_cards_by_rwkv_priority(&priorities);
         Ok(())
     }
@@ -375,28 +368,33 @@ impl QueueBuilder {
     fn gather_rwkv_review_minimum_cards(
         &mut self,
         col: &mut Collection,
-        ranked_scores: &[(CardId, RwkvReviewQueueScoreEntry)],
-        relative_overdueness_priorities: Option<&HashMap<CardId, f32>>,
+        ranked_scores: &[(CardId, RwkvReviewQueueScoreEntry, f32)],
+        relative_overdueness: bool,
     ) -> Result<()> {
         let mut pull_scores = ranked_scores.to_vec();
-        pull_scores.sort_unstable_by(|(card_id_a, score_a), (card_id_b, score_b)| {
-            let priority_a = relative_overdueness_priorities
-                .and_then(|priorities| priorities.get(card_id_a))
-                .copied()
-                .unwrap_or(score_a.retrievability);
-            let priority_b = relative_overdueness_priorities
-                .and_then(|priorities| priorities.get(card_id_b))
-                .copied()
-                .unwrap_or(score_b.retrievability);
-            priority_a
-                .total_cmp(&priority_b)
-                .then_with(|| card_id_a.cmp(card_id_b))
-        });
+        pull_scores.sort_unstable_by(
+            |(card_id_a, score_a, ranked_a), (card_id_b, score_b, ranked_b)| {
+                let priority_a = if relative_overdueness {
+                    *ranked_a
+                } else {
+                    score_a.retrievability
+                };
+                let priority_b = if relative_overdueness {
+                    *ranked_b
+                } else {
+                    score_b.retrievability
+                };
+                priority_a
+                    .total_cmp(&priority_b)
+                    .then_with(|| card_id_a.cmp(card_id_b))
+            },
+        );
         for score_chunk in pull_scores.chunks(RWKV_REVIEW_GATHER_MIN_CHUNK_SIZE) {
             if self.limits.root_limit_reached(LimitKind::Review) {
                 break;
             }
-            let chunk_card_ids: Vec<_> = score_chunk.iter().map(|(card_id, _)| *card_id).collect();
+            let chunk_card_ids: Vec<_> =
+                score_chunk.iter().map(|(card_id, _, _)| *card_id).collect();
             let mut cards_by_id = HashMap::with_capacity(score_chunk.len());
             col.storage
                 .for_each_scored_card_in_active_decks_with_ids(&chunk_card_ids, |card| {
@@ -410,7 +408,7 @@ impl QueueBuilder {
             let metadata =
                 rwkv_review_candidate_metadata(col, &active_card_ids, self.context.timing)?;
 
-            for &(card_id, score) in score_chunk {
+            for &(card_id, score, _) in score_chunk {
                 if self.limits.root_limit_reached(LimitKind::Review) {
                     break;
                 }
