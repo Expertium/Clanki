@@ -39,9 +39,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(0);
     }
 </script>
 
@@ -59,11 +59,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     <DynamicallySlottable slotHost={Item} {api}>
         {#if $shown("burySiblings", "section")}
             <Item>
-                <HideRelatedCardsRow
-                    {config}
-                    {defaults}
-                    onHelp={() => openHelpModal(0)}
-                />
+                <HideRelatedCardsRow {config} {defaults} onHelp={openHelp} />
             </Item>
         {/if}
     </DynamicallySlottable>

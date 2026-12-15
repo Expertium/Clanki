@@ -40,9 +40,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let fsrsOptionsComponent: FsrsOptions | undefined;
     export function onPresetChange() {
-        if (fsrsOptionsComponent) {
-            fsrsOptionsComponent.onPresetChange();
-        }
+        fsrsOptionsComponent?.onPresetChange();
     }
 
     const fsrs = state.fsrs;

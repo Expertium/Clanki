@@ -25,9 +25,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let algorithmRows: AlgorithmRows | undefined;
     export function onPresetChange() {
-        if (algorithmRows) {
-            algorithmRows.onPresetChange();
-        }
+        algorithmRows?.onPresetChange();
     }
 
     const fsrs = state.fsrs;

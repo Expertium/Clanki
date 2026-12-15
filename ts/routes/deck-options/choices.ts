@@ -2,258 +2,126 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import {
-    DeckConfig_Config_AnswerAction,
-    DeckConfig_Config_LeechAction,
-    DeckConfig_Config_NewCardGatherPriority,
-    DeckConfig_Config_NewCardInsertOrder,
-    DeckConfig_Config_NewCardSortOrder,
-    DeckConfig_Config_QuestionAction,
-    DeckConfig_Config_ReviewCardOrder,
-    DeckConfig_Config_ReviewMix,
+    DeckConfig_Config_AnswerAction as AnswerAction,
+    DeckConfig_Config_LeechAction as LeechAction,
+    DeckConfig_Config_NewCardGatherPriority as GatherOrder,
+    DeckConfig_Config_NewCardInsertOrder as InsertOrder,
+    DeckConfig_Config_NewCardSortOrder as SortOrder,
+    DeckConfig_Config_QuestionAction as QuestionAction,
+    DeckConfig_Config_ReviewCardOrder as ReviewCardOrder,
+    DeckConfig_Config_ReviewMix as ReviewMix,
 } from "@generated/anki/deck_config_pb";
 import * as tr from "@generated/ftl";
 import { withoutDifficultyOrdersUnderRwkv, withoutRetrievabilityNewGatherOrders } from "./review-order";
 
 import type { Choice } from "$lib/components/EnumSelector.svelte";
 
-export function newGatherPriorityChoices(): Choice<DeckConfig_Config_NewCardGatherPriority>[] {
-    return withoutRetrievabilityNewGatherOrders(allNewGatherPriorityChoices());
+function choice<Value>(label: string, value: Value): Choice<Value> {
+    return { label, value };
 }
 
-function allNewGatherPriorityChoices(): Choice<DeckConfig_Config_NewCardGatherPriority>[] {
+export function newGatherPriorityChoices(): Choice<GatherOrder>[] {
+    return withoutRetrievabilityNewGatherOrders([
+        choice(tr.deckConfigNewGatherPriorityDeck(), GatherOrder.DECK),
+        choice(tr.deckConfigNewGatherPriorityDeckThenRandomNotes(), GatherOrder.DECK_THEN_RANDOM_NOTES),
+        choice(tr.deckConfigNewGatherPriorityPositionLowestFirst(), GatherOrder.LOWEST_POSITION),
+        choice(tr.deckConfigNewGatherPriorityPositionHighestFirst(), GatherOrder.HIGHEST_POSITION),
+        choice(tr.deckConfigNewGatherPriorityAscendingRetrievability(), GatherOrder.ASCENDING_RETRIEVABILITY),
+        choice(tr.deckConfigNewGatherPriorityDescendingRetrievability(), GatherOrder.DESCENDING_RETRIEVABILITY),
+        choice(tr.deckConfigNewGatherPriorityRandomNotes(), GatherOrder.RANDOM_NOTES),
+        choice(tr.deckConfigNewGatherPriorityRandomCards(), GatherOrder.RANDOM_CARDS),
+    ]);
+}
+
+export function newSortOrderChoices(): Choice<SortOrder>[] {
     return [
-        {
-            label: tr.deckConfigNewGatherPriorityDeck(),
-            value: DeckConfig_Config_NewCardGatherPriority.DECK,
-        },
-        {
-            label: tr.deckConfigNewGatherPriorityDeckThenRandomNotes(),
-            value: DeckConfig_Config_NewCardGatherPriority.DECK_THEN_RANDOM_NOTES,
-        },
-        {
-            label: tr.deckConfigNewGatherPriorityPositionLowestFirst(),
-            value: DeckConfig_Config_NewCardGatherPriority.LOWEST_POSITION,
-        },
-        {
-            label: tr.deckConfigNewGatherPriorityPositionHighestFirst(),
-            value: DeckConfig_Config_NewCardGatherPriority.HIGHEST_POSITION,
-        },
-        {
-            label: tr.deckConfigNewGatherPriorityAscendingRetrievability(),
-            value: DeckConfig_Config_NewCardGatherPriority.ASCENDING_RETRIEVABILITY,
-        },
-        {
-            label: tr.deckConfigNewGatherPriorityDescendingRetrievability(),
-            value: DeckConfig_Config_NewCardGatherPriority.DESCENDING_RETRIEVABILITY,
-        },
-        {
-            label: tr.deckConfigNewGatherPriorityRandomNotes(),
-            value: DeckConfig_Config_NewCardGatherPriority.RANDOM_NOTES,
-        },
-        {
-            label: tr.deckConfigNewGatherPriorityRandomCards(),
-            value: DeckConfig_Config_NewCardGatherPriority.RANDOM_CARDS,
-        },
+        choice(tr.deckConfigSortOrderTemplateThenGather(), SortOrder.TEMPLATE),
+        choice(tr.deckConfigSortOrderGather(), SortOrder.NO_SORT),
+        choice(tr.deckConfigSortOrderCardTemplateThenRandom(), SortOrder.TEMPLATE_THEN_RANDOM),
+        choice(tr.deckConfigSortOrderRandomNoteThenTemplate(), SortOrder.RANDOM_NOTE_THEN_TEMPLATE),
+        choice(tr.deckConfigSortOrderRandom(), SortOrder.RANDOM_CARD),
     ];
 }
 
-export function newSortOrderChoices(): Choice<DeckConfig_Config_NewCardSortOrder>[] {
-    return [
-        {
-            label: tr.deckConfigSortOrderTemplateThenGather(),
-            value: DeckConfig_Config_NewCardSortOrder.TEMPLATE,
-        },
-        {
-            label: tr.deckConfigSortOrderGather(),
-            value: DeckConfig_Config_NewCardSortOrder.NO_SORT,
-        },
-        {
-            label: tr.deckConfigSortOrderCardTemplateThenRandom(),
-            value: DeckConfig_Config_NewCardSortOrder.TEMPLATE_THEN_RANDOM,
-        },
-        {
-            label: tr.deckConfigSortOrderRandomNoteThenTemplate(),
-            value: DeckConfig_Config_NewCardSortOrder.RANDOM_NOTE_THEN_TEMPLATE,
-        },
-        {
-            label: tr.deckConfigSortOrderRandom(),
-            value: DeckConfig_Config_NewCardSortOrder.RANDOM_CARD,
-        },
-    ];
-}
-
-export function reviewOrderChoices(
-    fsrs: boolean,
-    rwkv = false,
-): Choice<DeckConfig_Config_ReviewCardOrder>[] {
+export function reviewOrderChoices(fsrs: boolean, rwkv = false): Choice<ReviewCardOrder>[] {
     // no difficulty orders under RWKV (spec
     // deck-options.no-difficulty-order-under-rwkv)
     return withoutDifficultyOrdersUnderRwkv(
-        allReviewOrderChoices(fsrs),
+        [
+            choice(tr.deckConfigSortOrderDueDateThenRandom(), ReviewCardOrder.DAY),
+            choice(tr.deckConfigSortOrderDueDateThenDeck(), ReviewCardOrder.DAY_THEN_DECK),
+            choice(tr.deckConfigSortOrderDeckThenDueDate(), ReviewCardOrder.DECK_THEN_DAY),
+            choice(tr.deckConfigSortOrderAscendingIntervals(), ReviewCardOrder.INTERVALS_ASCENDING),
+            choice(tr.deckConfigSortOrderDescendingIntervals(), ReviewCardOrder.INTERVALS_DESCENDING),
+            ...difficultyOrders(fsrs),
+            ...retrievabilityOrders(fsrs),
+            choice(tr.decksRelativeOverdueness(), ReviewCardOrder.RELATIVE_OVERDUENESS),
+            choice(tr.deckConfigSortOrderRandom(), ReviewCardOrder.RANDOM),
+            choice(tr.decksOrderAdded(), ReviewCardOrder.ADDED),
+            choice(tr.decksLatestAddedFirst(), ReviewCardOrder.REVERSE_ADDED),
+        ],
         rwkv,
     );
 }
 
-function allReviewOrderChoices(fsrs: boolean): Choice<DeckConfig_Config_ReviewCardOrder>[] {
+export function reviewMixChoices(): Choice<ReviewMix>[] {
     return [
-        ...[
-            {
-                label: tr.deckConfigSortOrderDueDateThenRandom(),
-                value: DeckConfig_Config_ReviewCardOrder.DAY,
-            },
-            {
-                label: tr.deckConfigSortOrderDueDateThenDeck(),
-                value: DeckConfig_Config_ReviewCardOrder.DAY_THEN_DECK,
-            },
-            {
-                label: tr.deckConfigSortOrderDeckThenDueDate(),
-                value: DeckConfig_Config_ReviewCardOrder.DECK_THEN_DAY,
-            },
-            {
-                label: tr.deckConfigSortOrderAscendingIntervals(),
-                value: DeckConfig_Config_ReviewCardOrder.INTERVALS_ASCENDING,
-            },
-            {
-                label: tr.deckConfigSortOrderDescendingIntervals(),
-                value: DeckConfig_Config_ReviewCardOrder.INTERVALS_DESCENDING,
-            },
-        ],
-        ...difficultyOrders(fsrs),
-        ...retrievabilityOrders(fsrs),
-        ...[
-            {
-                label: tr.decksRelativeOverdueness(),
-                value: DeckConfig_Config_ReviewCardOrder.RELATIVE_OVERDUENESS,
-            },
-            {
-                label: tr.deckConfigSortOrderRandom(),
-                value: DeckConfig_Config_ReviewCardOrder.RANDOM,
-            },
-            {
-                label: tr.decksOrderAdded(),
-                value: DeckConfig_Config_ReviewCardOrder.ADDED,
-            },
-            {
-                label: tr.decksLatestAddedFirst(),
-                value: DeckConfig_Config_ReviewCardOrder.REVERSE_ADDED,
-            },
-        ],
+        choice(tr.deckConfigReviewMixMixWithReviews(), ReviewMix.MIX_WITH_REVIEWS),
+        choice(tr.deckConfigReviewMixShowAfterReviews(), ReviewMix.AFTER_REVIEWS),
+        choice(tr.deckConfigReviewMixShowBeforeReviews(), ReviewMix.BEFORE_REVIEWS),
     ];
 }
 
-export function reviewMixChoices(): Choice<DeckConfig_Config_ReviewMix>[] {
+export function leechChoices(): Choice<LeechAction>[] {
     return [
-        {
-            label: tr.deckConfigReviewMixMixWithReviews(),
-            value: DeckConfig_Config_ReviewMix.MIX_WITH_REVIEWS,
-        },
-        {
-            label: tr.deckConfigReviewMixShowAfterReviews(),
-            value: DeckConfig_Config_ReviewMix.AFTER_REVIEWS,
-        },
-        {
-            label: tr.deckConfigReviewMixShowBeforeReviews(),
-            value: DeckConfig_Config_ReviewMix.BEFORE_REVIEWS,
-        },
+        choice(tr.actionsSuspendCard(), LeechAction.SUSPEND),
+        choice(tr.schedulingTagOnly(), LeechAction.TAG_ONLY),
     ];
 }
 
-export function leechChoices(): Choice<DeckConfig_Config_LeechAction>[] {
+export function newInsertOrderChoices(): Choice<InsertOrder>[] {
     return [
-        {
-            label: tr.actionsSuspendCard(),
-            value: DeckConfig_Config_LeechAction.SUSPEND,
-        },
-        {
-            label: tr.schedulingTagOnly(),
-            value: DeckConfig_Config_LeechAction.TAG_ONLY,
-        },
+        choice(tr.deckConfigNewInsertionOrderSequential(), InsertOrder.DUE),
+        choice(tr.deckConfigNewInsertionOrderRandom(), InsertOrder.RANDOM),
     ];
 }
 
-export function newInsertOrderChoices(): Choice<DeckConfig_Config_NewCardInsertOrder>[] {
+export function answerChoices(): Choice<AnswerAction>[] {
     return [
-        {
-            label: tr.deckConfigNewInsertionOrderSequential(),
-            value: DeckConfig_Config_NewCardInsertOrder.DUE,
-        },
-        {
-            label: tr.deckConfigNewInsertionOrderRandom(),
-            value: DeckConfig_Config_NewCardInsertOrder.RANDOM,
-        },
+        choice(tr.studyingBuryCard(), AnswerAction.BURY_CARD),
+        choice(tr.deckConfigAnswerAgain(), AnswerAction.ANSWER_AGAIN),
+        choice(tr.deckConfigAnswerGood(), AnswerAction.ANSWER_GOOD),
+        choice(tr.deckConfigAnswerHard(), AnswerAction.ANSWER_HARD),
+        choice(tr.deckConfigShowReminder(), AnswerAction.SHOW_REMINDER),
     ];
 }
 
-export function answerChoices(): Choice<DeckConfig_Config_AnswerAction>[] {
+export function questionActionChoices(): Choice<QuestionAction>[] {
     return [
-        {
-            label: tr.studyingBuryCard(),
-            value: DeckConfig_Config_AnswerAction.BURY_CARD,
-        },
-        {
-            label: tr.deckConfigAnswerAgain(),
-            value: DeckConfig_Config_AnswerAction.ANSWER_AGAIN,
-        },
-        {
-            label: tr.deckConfigAnswerGood(),
-            value: DeckConfig_Config_AnswerAction.ANSWER_GOOD,
-        },
-        {
-            label: tr.deckConfigAnswerHard(),
-            value: DeckConfig_Config_AnswerAction.ANSWER_HARD,
-        },
-        {
-            label: tr.deckConfigShowReminder(),
-            value: DeckConfig_Config_AnswerAction.SHOW_REMINDER,
-        },
-    ];
-}
-export function questionActionChoices(): Choice<DeckConfig_Config_QuestionAction>[] {
-    return [
-        {
-            label: tr.deckConfigQuestionActionShowAnswer(),
-            value: DeckConfig_Config_QuestionAction.SHOW_ANSWER,
-        },
-        {
-            label: tr.deckConfigQuestionActionShowReminder(),
-            value: DeckConfig_Config_QuestionAction.SHOW_REMINDER,
-        },
+        choice(tr.deckConfigQuestionActionShowAnswer(), QuestionAction.SHOW_ANSWER),
+        choice(tr.deckConfigQuestionActionShowReminder(), QuestionAction.SHOW_REMINDER),
     ];
 }
 
-function difficultyOrders(fsrs: boolean): Choice<DeckConfig_Config_ReviewCardOrder>[] {
-    const order = [
-        {
-            label: fsrs
-                ? tr.deckConfigSortOrderDescendingDifficulty()
-                : tr.deckConfigSortOrderAscendingEase(),
-            value: DeckConfig_Config_ReviewCardOrder.EASE_ASCENDING,
-        },
-        {
-            label: fsrs
-                ? tr.deckConfigSortOrderAscendingDifficulty()
-                : tr.deckConfigSortOrderDescendingEase(),
-            value: DeckConfig_Config_ReviewCardOrder.EASE_DESCENDING,
-        },
-    ];
+function difficultyOrders(fsrs: boolean): Choice<ReviewCardOrder>[] {
     if (fsrs) {
-        order.reverse();
+        return [
+            choice(tr.deckConfigSortOrderAscendingDifficulty(), ReviewCardOrder.EASE_DESCENDING),
+            choice(tr.deckConfigSortOrderDescendingDifficulty(), ReviewCardOrder.EASE_ASCENDING),
+        ];
     }
-    return order;
+    return [
+        choice(tr.deckConfigSortOrderAscendingEase(), ReviewCardOrder.EASE_ASCENDING),
+        choice(tr.deckConfigSortOrderDescendingEase(), ReviewCardOrder.EASE_DESCENDING),
+    ];
 }
 
-function retrievabilityOrders(fsrs: boolean): Choice<DeckConfig_Config_ReviewCardOrder>[] {
+function retrievabilityOrders(fsrs: boolean): Choice<ReviewCardOrder>[] {
     if (!fsrs) {
         return [];
     }
     return [
-        {
-            label: tr.deckConfigSortOrderRetrievabilityAscending(),
-            value: DeckConfig_Config_ReviewCardOrder.RETRIEVABILITY_ASCENDING,
-        },
-        {
-            label: tr.deckConfigSortOrderRetrievabilityDescending(),
-            value: DeckConfig_Config_ReviewCardOrder.RETRIEVABILITY_DESCENDING,
-        },
+        choice(tr.deckConfigSortOrderRetrievabilityAscending(), ReviewCardOrder.RETRIEVABILITY_ASCENDING),
+        choice(tr.deckConfigSortOrderRetrievabilityDescending(), ReviewCardOrder.RETRIEVABILITY_DESCENDING),
     ];
 }

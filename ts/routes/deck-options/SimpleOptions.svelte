@@ -39,12 +39,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let dailyLimitRows: DailyLimitRows | undefined;
     let algorithmRows: AlgorithmRows | undefined;
     export function onPresetChange() {
-        if (dailyLimitRows) {
-            dailyLimitRows.onPresetChange();
-        }
-        if (algorithmRows) {
-            algorithmRows.onPresetChange();
-        }
+        dailyLimitRows?.onPresetChange();
+        algorithmRows?.onPresetChange();
     }
 
     const config = state.currentConfig;
@@ -109,11 +105,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // have no entry here and open nothing.
     function openHelp(key: string): void {
         const index = Object.keys(settings).indexOf(key);
-        if (index < 0) {
-            return;
+        if (index >= 0) {
+            modal.show();
+            carousel.to(index);
         }
-        modal.show();
-        carousel.to(index);
     }
 </script>
 

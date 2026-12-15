@@ -84,9 +84,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(Object.keys(settings).indexOf(key));
     }
 </script>
 
@@ -109,12 +109,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     bind:value={$config.learnSteps}
                     defaultValue={defaults.learnSteps}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("learningSteps"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("learningSteps")}>
                         {settings.learningSteps.title}
                     </SettingTitle>
                 </StepsInputRow>
@@ -125,24 +120,17 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             </Item>
         {/if}
 
-        {#if intervalSettings && $fsrs && maxSameDayReviewsShown($config)}
-            {#if $shown("maxSameDayReviews", "section")}
-                <Item>
-                    <SpinBoxRow
-                        bind:value={maxSameDayReviews}
-                        defaultValue={MAX_SAME_DAY_REVIEWS_NO_LIMIT}
-                    >
-                        <SettingTitle
-                            on:click={() =>
-                                openHelpModal(
-                                    Object.keys(settings).indexOf("maxSameDayReviews"),
-                                )}
-                        >
-                            {settings.maxSameDayReviews.title}
-                        </SettingTitle>
-                    </SpinBoxRow>
-                </Item>
-            {/if}
+        {#if intervalSettings && $fsrs && maxSameDayReviewsShown($config) && $shown("maxSameDayReviews", "section")}
+            <Item>
+                <SpinBoxRow
+                    bind:value={maxSameDayReviews}
+                    defaultValue={MAX_SAME_DAY_REVIEWS_NO_LIMIT}
+                >
+                    <SettingTitle on:click={() => openHelp("maxSameDayReviews")}>
+                        {settings.maxSameDayReviews.title}
+                    </SettingTitle>
+                </SpinBoxRow>
+            </Item>
         {/if}
 
         {#if $shown("insertionOrder", "section")}
@@ -153,12 +141,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     choices={newInsertOrderChoices()}
                     breakpoint={"md"}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("insertionOrder"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("insertionOrder")}>
                         {settings.insertionOrder.title}
                     </SettingTitle>
                 </EnumSelectorRow>

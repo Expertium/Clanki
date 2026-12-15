@@ -79,15 +79,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let simpleOptionsComponent: SimpleOptions | undefined;
 
     function onPresetChange() {
-        if (dailyLimitsComponent) {
-            dailyLimitsComponent.onPresetChange();
-        }
-        if (fsrsOptionsOuterComponent) {
-            fsrsOptionsOuterComponent.onPresetChange();
-        }
-        if (simpleOptionsComponent) {
-            simpleOptionsComponent.onPresetChange();
-        }
+        dailyLimitsComponent?.onPresetChange();
+        fsrsOptionsOuterComponent?.onPresetChange();
+        simpleOptionsComponent?.onPresetChange();
     }
 </script>
 

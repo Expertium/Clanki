@@ -48,9 +48,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(Object.keys(settings).indexOf(key));
     }
 </script>
 
@@ -74,12 +74,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     min={1}
                     max={7200}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("maximumAnswerSecs"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("maximumAnswerSecs")}>
                         {settings.maximumAnswerSecs.title}
                     </SettingTitle>
                 </SpinBoxRow>
@@ -98,12 +93,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         bind:value={$config.showTimer}
                         defaultValue={defaults.showTimer}
                     >
-                        <SettingTitle
-                            on:click={() =>
-                                openHelpModal(
-                                    Object.keys(settings).indexOf("showAnswerTimer"),
-                                )}
-                        >
+                        <SettingTitle on:click={() => openHelp("showAnswerTimer")}>
                             {settings.showAnswerTimer.title}
                         </SettingTitle>
                     </SwitchRow>

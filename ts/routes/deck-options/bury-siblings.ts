@@ -85,9 +85,5 @@ export function hideRelatedCardsTitleParts(): TitleParts {
     if (at < 0) {
         return { before: title, term: "", after: "" };
     }
-    return {
-        before: title.slice(0, at),
-        term: title.slice(at, at + term.length),
-        after: title.slice(at + term.length),
-    };
+    return { before: title.slice(0, at), term, after: title.slice(at + term.length) };
 }

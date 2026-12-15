@@ -27,9 +27,7 @@
 
     let dailyLimitRows: DailyLimitRows | undefined;
     export function onPresetChange() {
-        if (dailyLimitRows) {
-            dailyLimitRows.onPresetChange();
-        }
+        dailyLimitRows?.onPresetChange();
     }
 
     const v3Extra =

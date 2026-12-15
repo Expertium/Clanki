@@ -25,8 +25,7 @@ export function matrixCellValue(
     sIndex: number,
     sBucketCount: number,
 ): number {
-    const idx = matrixCellIndex(rIndex, sIndex, sBucketCount);
-    return values[idx] ?? 0;
+    return values[matrixCellIndex(rIndex, sIndex, sBucketCount)] ?? 0;
 }
 
 export function rBucketLabel(index: number): string {
@@ -44,9 +43,9 @@ export function sBucketBounds(
     const ratioLo = index / sBucketCount;
     const ratioHi = (index + 1) / sBucketCount;
     const logMin = Math.log(min);
-    const logMax = Math.log(max);
-    const lo = Math.exp(logMin + (logMax - logMin) * ratioLo);
-    const hi = Math.exp(logMin + (logMax - logMin) * ratioHi);
+    const logSpan = Math.log(max) - logMin;
+    const lo = Math.exp(logMin + logSpan * ratioLo);
+    const hi = Math.exp(logMin + logSpan * ratioHi);
     return [lo, hi];
 }
 
@@ -63,18 +62,11 @@ export function buildSLineSeries(
     rBucketCount: number,
     sBucketCount: number,
 ): number[][] {
-    const lines = Array.from({ length: sBucketCount }, () => Array.from({ length: rBucketCount }, () => 0));
-    for (let rIndex = 0; rIndex < rBucketCount; rIndex++) {
-        for (let sIndex = 0; sIndex < sBucketCount; sIndex++) {
-            lines[sIndex][rIndex] = matrixCellValue(
-                values,
-                rIndex,
-                sIndex,
-                sBucketCount,
-            );
-        }
-    }
-    return lines;
+    return Array.from(
+        { length: sBucketCount },
+        (_, sIndex) =>
+            Array.from({ length: rBucketCount }, (_, rIndex) => matrixCellValue(values, rIndex, sIndex, sBucketCount)),
+    );
 }
 
 export function buildFailPassRatioSeries(
@@ -83,10 +75,7 @@ export function buildFailPassRatioSeries(
     rBucketCount: number,
     sBucketCount: number,
 ): number[][] {
-    const ratios = failValues.map((failValue, index) => {
-        const passValue = passValues[index] ?? 0;
-        return passValue ? failValue / passValue : 0;
-    });
+    const ratios = failValues.map((failValue, index) => passValues[index] ? failValue / passValues[index] : 0);
     return buildSLineSeries(ratios, rBucketCount, sBucketCount);
 }
 

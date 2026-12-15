@@ -14,10 +14,9 @@ export function buildNextLearnMsg(info: CongratsInfoResponse): string {
 
     const unit = naturalUnit(secsUntil);
     const amount = Math.round(unitAmount(unit, secsUntil));
-    const unitStr = unitName(unit);
     const nextLearnDue = tr.schedulingNextLearnDue({
         amount,
-        unit: unitStr,
+        unit: unitName(unit),
     });
     const remaining = tr.schedulingLearnRemaining({
         remaining: info.learnRemaining,

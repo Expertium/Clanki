@@ -56,9 +56,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(Object.keys(settings).indexOf(key));
     }
 </script>
 
@@ -81,12 +81,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.secondsToShowQuestion}
                     step={0.1}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("secondsToShowQuestion"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("secondsToShowQuestion")}>
                         {settings.secondsToShowQuestion.title}
                     </SettingTitle>
                 </SpinBoxFloatRow>
@@ -100,12 +95,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.secondsToShowAnswer}
                     step={0.1}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("secondsToShowAnswer"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("secondsToShowAnswer")}>
                         {settings.secondsToShowAnswer.title}
                     </SettingTitle>
                 </SpinBoxFloatRow>
@@ -118,12 +108,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     bind:value={$config.waitForAudio}
                     defaultValue={defaults.waitForAudio}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("waitForAudio"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("waitForAudio")}>
                         {settings.waitForAudio.title}
                     </SettingTitle>
                 </SwitchRow>
@@ -137,12 +122,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.questionAction}
                     choices={questionActionChoices()}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("questionAction"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("questionAction")}>
                         {settings.questionAction.title}
                     </SettingTitle>
                 </EnumSelectorRow>
@@ -155,12 +135,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.answerAction}
                     choices={answerChoices()}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("answerAction"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("answerAction")}>
                         {settings.answerAction.title}
                     </SettingTitle>
                 </EnumSelectorRow>

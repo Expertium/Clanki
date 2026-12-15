@@ -45,16 +45,13 @@ function minutesToString(step: number): string {
 
 function stringToMinutes(text: string): number {
     const match = text.match(/(\d+)(.*)/);
-    if (match) {
-        const [_, num, suffix] = match;
-        const unit = suffixToUnit(suffix);
-        const seconds = unitSeconds(unit) * parseInt(num, 10);
-        // should be representable as negative i32 seconds in a revlog
-        const capped_seconds = Math.min(seconds, 2 ** 31);
-        return capped_seconds / 60;
-    } else {
+    if (!match) {
         return 0;
     }
+    const [, num, suffix] = match;
+    const seconds = unitSeconds(suffixToUnit(suffix)) * parseInt(num, 10);
+    // should be representable as negative i32 seconds in a revlog
+    return Math.min(seconds, 2 ** 31) / 60;
 }
 
 export function stepsToString(steps: number[]): string {
@@ -62,11 +59,9 @@ export function stepsToString(steps: number[]): string {
 }
 
 export function stringToSteps(text: string): number[] {
-    return (
-        text
-            .split(" ")
-            .map(stringToMinutes)
-            // remove zeros
-            .filter((e) => e)
-    );
+    return text
+        .split(" ")
+        .map(stringToMinutes)
+        // remove zeros
+        .filter((e) => e);
 }

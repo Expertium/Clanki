@@ -18,16 +18,14 @@ export interface FsrsParamDiagnostics {
 
 export function fsrsParamDiagnostics(params: readonly number[]): FsrsParamDiagnostics {
     const nonFiniteIndexes = params.flatMap((value, index) => Number.isFinite(value) ? [] : [index]);
-    const outdatedFsrs7PreviewParams = params.length === OUTDATED_FSRS7_PREVIEW_PARAM_COUNT;
+    const validCount = VALID_FSRS_PARAM_COUNTS.has(params.length);
 
     return {
         count: params.length,
-        validCount: VALID_FSRS_PARAM_COUNTS.has(params.length),
-        outdatedFsrs7PreviewParams,
+        validCount,
+        outdatedFsrs7PreviewParams: params.length === OUTDATED_FSRS7_PREVIEW_PARAM_COUNT,
         nonFiniteIndexes,
-        nonFiniteValues: nonFiniteIndexes
-            .slice(0, 5)
-            .map((index) => String(params[index])),
-        valid: VALID_FSRS_PARAM_COUNTS.has(params.length) && nonFiniteIndexes.length === 0,
+        nonFiniteValues: nonFiniteIndexes.slice(0, 5).map((index) => String(params[index])),
+        valid: validCount && nonFiniteIndexes.length === 0,
     };
 }

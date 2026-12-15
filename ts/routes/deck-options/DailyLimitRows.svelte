@@ -28,21 +28,27 @@
     /** Where these rows are drawn (ui-split.ts). */
     export let placement: Placement = "section";
 
-    export function onPresetChange() {
-        newTabs[0] = new ValueTab(
-            tr.deckConfigSharedPreset(),
-            $config.newPerDay,
-            (value) => ($config.newPerDay = value!),
-            $config.newPerDay,
-            null,
-        );
-        reviewTabs[0] = new ValueTab(
-            tr.deckConfigSharedPreset(),
+    function presetTab(
+        value: number,
+        setValue: (value: number | null) => void,
+    ): ValueTab {
+        return new ValueTab(tr.deckConfigSharedPreset(), value, setValue, value, null);
+    }
+
+    function newPresetTab(): ValueTab {
+        return presetTab($config.newPerDay, (value) => ($config.newPerDay = value!));
+    }
+
+    function reviewPresetTab(): ValueTab {
+        return presetTab(
             $config.reviewsPerDay,
             (value) => ($config.reviewsPerDay = value!),
-            $config.reviewsPerDay,
-            null,
         );
+    }
+
+    export function onPresetChange() {
+        newTabs[0] = newPresetTab();
+        reviewTabs[0] = reviewPresetTab();
     }
 
     const config = state.currentConfig;
@@ -60,13 +66,7 @@
             : "";
 
     const newTabs: ValueTab[] = [
-        new ValueTab(
-            tr.deckConfigSharedPreset(),
-            $config.newPerDay,
-            (value) => ($config.newPerDay = value!),
-            $config.newPerDay,
-            null,
-        ),
+        newPresetTab(),
         new ValueTab(
             tr.deckConfigDeckOnly(),
             $limits.new ?? null,
@@ -84,13 +84,7 @@
     ];
 
     const reviewTabs: ValueTab[] = [
-        new ValueTab(
-            tr.deckConfigSharedPreset(),
-            $config.reviewsPerDay,
-            (value) => ($config.reviewsPerDay = value!),
-            $config.reviewsPerDay,
-            null,
-        ),
+        reviewPresetTab(),
         new ValueTab(
             tr.deckConfigDeckOnly(),
             $limits.review ?? null,
