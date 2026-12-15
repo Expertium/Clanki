@@ -76,17 +76,15 @@ impl BuildInput {
     pub fn add_to_vec(
         &self,
         vec: &mut Vec<String>,
-        exisiting_outputs: &HashMap<String, Vec<String>>,
+        existing_outputs: &HashMap<String, Vec<String>>,
     ) {
         let mut resolve_and_add = |value: &str| {
             if let Some(stripped) = value.strip_prefix(':') {
-                let files = exisiting_outputs.get(stripped).unwrap_or_else(|| {
-                    println!("{exisiting_outputs:?}");
+                let files = existing_outputs.get(stripped).unwrap_or_else(|| {
+                    println!("{existing_outputs:?}");
                     panic!("input referenced {value}, but rule missing/not processed");
                 });
-                for file in files {
-                    vec.push(file.into())
-                }
+                vec.extend(files.iter().cloned());
             } else {
                 vec.push(value.into());
             }
@@ -106,7 +104,7 @@ impl BuildInput {
             }
             BuildInput::Inputs(inputs) => {
                 for input in inputs {
-                    input.add_to_vec(vec, exisiting_outputs)
+                    input.add_to_vec(vec, existing_outputs)
                 }
             }
             BuildInput::Empty => {}
@@ -122,74 +120,59 @@ pub struct Glob {
 
 static CACHED_FILES: LazyLock<Vec<Utf8PathBuf>> = LazyLock::new(cache_files);
 
-/// Walking the source tree once instead of for each glob yields ~4x speed
-/// improvements.
-fn cache_files() -> Vec<Utf8PathBuf> {
-    let mut files: Vec<Utf8PathBuf> = walkdir::WalkDir::new(".")
+fn walk_source_files(
+    root: &str,
+    ignored_top_level: &[&str],
+    strip_prefix: Option<&str>,
+) -> Vec<Utf8PathBuf> {
+    walkdir::WalkDir::new(root)
         // ensure the output order is predictable
         .sort_by_file_name()
         .into_iter()
-        .filter_entry(move |e| {
-            // don't walk into symlinks, or the top-level out/, or .git
+        .filter_entry(|e| {
+            // don't walk into symlinks, ignored top-level folders, or
+            // __pycache__
             !(e.path_is_symlink()
-                || (e.depth() == 1 && (e.file_name() == "out" || e.file_name() == ".git")))
+                || (e.depth() == 1 && ignored_top_level.iter().any(|name| e.file_name() == *name)))
                 && e.file_name() != "__pycache__"
         })
-        .filter_map(move |e| {
-            let path = e.as_ref().unwrap().path().strip_prefix("./").unwrap();
-            if !path.is_dir() {
-                if path.file_name().is_some_and(|name| name == ".DS_Store")
-                    || path
-                        .extension()
-                        .is_some_and(|extension| extension == "pyc" || extension == "pyo")
-                {
-                    return None;
-                }
-                Some(Utf8PathBuf::from_path_buf(path.to_owned()).unwrap())
-            } else {
-                None
+        .filter_map(|e| {
+            let path = e.as_ref().unwrap().path();
+            let path = match strip_prefix {
+                Some(prefix) => path.strip_prefix(prefix).unwrap(),
+                None => path,
+            };
+            if path.is_dir() {
+                return None;
             }
+            if path.file_name().is_some_and(|name| name == ".DS_Store")
+                || path
+                    .extension()
+                    .is_some_and(|extension| extension == "pyc" || extension == "pyo")
+            {
+                return None;
+            }
+            Some(Utf8PathBuf::from_path_buf(path.to_owned()).unwrap())
         })
-        .collect();
+        .collect()
+}
+
+/// Walking the source tree once instead of for each glob yields ~4x speed
+/// improvements.
+fn cache_files() -> Vec<Utf8PathBuf> {
+    let mut files = walk_source_files(".", &["out", ".git"], Some("./"));
     // If a local `../fsrs-rs` path-dependency checkout is present, index its
     // sources so edits there trigger a rebuild. Upstream builds use a git
     // revision with no sibling directory, so this is a no-op for them and for
     // fresh clones (nothing to walk, and the fsrs glob matches nothing).
     if std::path::Path::new("../fsrs-rs/src").is_dir() {
-        files.extend(cache_local_fsrs_files());
+        files.extend(walk_source_files(
+            "../fsrs-rs",
+            &["out", ".git", "target"],
+            None,
+        ));
     }
     files
-}
-
-/// Index a sibling `../fsrs-rs` path dependency (source + manifest only),
-/// keeping the `../fsrs-rs/...` prefix so ninja can track it as an input.
-fn cache_local_fsrs_files() -> impl Iterator<Item = Utf8PathBuf> {
-    walkdir::WalkDir::new("../fsrs-rs")
-        .sort_by_file_name()
-        .into_iter()
-        .filter_entry(|e| {
-            !(e.path_is_symlink()
-                || (e.depth() == 1
-                    && matches!(e.file_name().to_str(), Some("out" | ".git" | "target"))))
-                && e.file_name() != "__pycache__"
-        })
-        .filter_map(|e| {
-            let path = e.as_ref().unwrap().path();
-            if !path.is_dir() {
-                if path.file_name().is_some_and(|name| name == ".DS_Store")
-                    || path
-                        .extension()
-                        .is_some_and(|extension| extension == "pyc" || extension == "pyo")
-                {
-                    return None;
-                }
-                Some(Utf8PathBuf::from_path_buf(path.to_owned()).unwrap())
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
 }
 
 impl Glob {
@@ -207,16 +190,10 @@ impl Glob {
                 .compile_matcher()
         });
         CACHED_FILES.iter().filter_map(move |path| {
-            if include.is_match(path) {
-                let excluded = exclude
-                    .as_ref()
-                    .map(|exclude| exclude.is_match(path))
-                    .unwrap_or_default();
-                if !excluded {
-                    return Some(path.to_owned());
-                }
+            if !include.is_match(path) || exclude.as_ref().is_some_and(|e| e.is_match(path)) {
+                return None;
             }
-            None
+            Some(path.to_owned())
         })
     }
 }

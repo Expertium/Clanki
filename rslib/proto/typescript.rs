@@ -137,7 +137,6 @@ fn get_op_changes_type(
 ) -> OpChangesType {
     if message.full_name() == "anki.collection.OpChanges" {
         match level {
-            0 => OpChangesType::None,
             1 => OpChangesType::OpChanges,
             2 => OpChangesType::OpChangesOnly,
             3 => OpChangesType::NestedOpChanges,
@@ -165,13 +164,9 @@ fn record_referenced_type(referenced_packages: &mut HashSet<String>, type_name: 
 // e.g. anki.import_export.ImportResponse ->
 // importExport.ImportResponse
 fn full_name_to_imported_reference(name: &str) -> String {
-    let mut name = name.splitn(3, '.');
-    name.next().unwrap();
-    format!(
-        "{}.{}",
-        name.next().unwrap().to_camel_case(),
-        name.next().unwrap().replace('.', "_")
-    )
+    let (_, rest) = name.split_once('.').unwrap();
+    let (module, type_name) = rest.split_once('.').unwrap();
+    format!("{}.{}", module.to_camel_case(), type_name.replace('.', "_"))
 }
 
 #[cfg(test)]

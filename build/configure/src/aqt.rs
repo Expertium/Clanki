@@ -30,8 +30,7 @@ pub fn build_and_check_aqt(build: &mut Build) -> Result<()> {
     build_generated_sources(build)?;
     build_data_folder(build)?;
     build_wheel(build)?;
-    check_python(build)?;
-    Ok(())
+    check_python(build)
 }
 
 fn build_forms(build: &mut Build) -> Result<()> {
@@ -111,8 +110,7 @@ fn build_generated_sources(build: &mut Build) -> Result<()> {
             input: "qt/aqt/rwkv_inference/RWKV_trained_on_5000_10000.bin".into(),
             output: "qt/_aqt/rwkv_inference/RWKV_trained_on_5000_10000.bin",
         },
-    )?;
-    Ok(())
+    )
 }
 
 fn build_data_folder(build: &mut Build) -> Result<()> {
@@ -121,8 +119,7 @@ fn build_data_folder(build: &mut Build) -> Result<()> {
     build_js(build)?;
     build_pages(build)?;
     build_icons(build)?;
-    copy_sveltekit(build)?;
-    Ok(())
+    copy_sveltekit(build)
 }
 
 fn copy_sveltekit(build: &mut Build) -> Result<()> {
@@ -243,8 +240,7 @@ fn build_pages(build: &mut Build) -> Result<()> {
             inputs: inputs![":ts:pages"],
             output_folder: "qt/_aqt/data/web/pages",
         },
-    )?;
-    Ok(())
+    )
 }
 
 fn build_icons(build: &mut Build) -> Result<()> {
@@ -280,8 +276,7 @@ fn build_icons(build: &mut Build) -> Result<()> {
                 "out" => vec!["qt/_aqt/data/qt/icons.qrc"]
             },
         },
-    )?;
-    Ok(())
+    )
 }
 
 fn build_themed_icons(build: &mut Build) -> Result<()> {
@@ -374,6 +369,12 @@ fn check_python(build: &mut Build) -> Result<()> {
 
     python_format(build, "qt", py_inputs.clone())?;
 
+    let base_deps = inputs![":pylib:anki", ":qt:aqt", glob!["qt/tests/**"]];
+    let deps = if build.host_platform == Platform::WindowsX64 {
+        inputs![base_deps, ":qt:mpv_mingw"]
+    } else {
+        base_deps
+    };
     build.add_action(
         "check:pytest:aqt",
         PythonTest {
@@ -386,20 +387,9 @@ fn check_python(build: &mut Build) -> Result<()> {
             ],
             // on Windows x64 the tests check the MinGW mpv the build adds
             // (spec ui.audio-mingw-mpv)
-            deps: if build.host_platform == Platform::WindowsX64 {
-                inputs![
-                    ":pylib:anki",
-                    ":qt:aqt",
-                    ":qt:mpv_mingw",
-                    glob!["qt/tests/**"]
-                ]
-            } else {
-                inputs![":pylib:anki", ":qt:aqt", glob!["qt/tests/**"]]
-            },
+            deps,
         },
     )?;
 
-    check_complexity(build, "qt", "qt", py_inputs)?;
-
-    Ok(())
+    check_complexity(build, "qt", "qt", py_inputs)
 }

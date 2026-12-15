@@ -95,11 +95,10 @@ impl BuildAction for CargoBuild<'_> {
             .release_override
             .unwrap_or_else(|| build.build_profile());
         let release_arg = release_build.as_cargo_arg();
-        let target_arg = if let Some(target) = self.target {
-            format!("--target {target}")
-        } else {
-            "".into()
-        };
+        let target_arg = self
+            .target
+            .map(|target| format!("--target {target}"))
+            .unwrap_or_default();
 
         build.add_inputs("", &self.inputs);
         build.add_inputs(
@@ -128,7 +127,7 @@ impl BuildAction for CargoBuild<'_> {
 }
 
 fn setup_flags(build: &mut Build) -> Result<()> {
-    build.once_only("cargo_flags_and_pool", |build| {
+    build.once_only("cargo_flags", |build| {
         build.variable("cargo_flags", "--locked");
         Ok(())
     })
@@ -211,15 +210,14 @@ impl BuildAction for CargoFormat {
 
     fn files(&mut self, build: &mut impl FilesHandle) {
         build.add_inputs("", &self.inputs);
-        build.add_variable("mode", if self.check_only { "--check" } else { "" });
+        let mode = if self.check_only { "--check" } else { "" };
+        let kind = if self.check_only { "check" } else { "fmt" };
+        build.add_variable("mode", mode);
         if let Some(working_dir) = self.working_dir {
             build.set_working_dir("$working_dir");
             build.add_variable("working_dir", working_dir);
         }
-        build.add_output_stamp(format!(
-            "tests/cargo_format.{}",
-            if self.check_only { "check" } else { "fmt" }
-        ));
+        build.add_output_stamp(format!("tests/cargo_format.{kind}"));
     }
 
     fn on_first_instance(&self, build: &mut Build) -> Result<()> {
@@ -247,26 +245,5 @@ impl BuildAction for CargoInstall {
 
     fn check_output_timestamps(&self) -> bool {
         true
-    }
-}
-
-pub struct CargoRun {
-    pub binary_name: &'static str,
-    pub cargo_args: &'static str,
-    pub bin_args: &'static str,
-    pub deps: BuildInput,
-}
-
-impl BuildAction for CargoRun {
-    fn command(&self) -> &str {
-        "cargo run --bin $binary $cargo_args -- $bin_args"
-    }
-
-    fn files(&mut self, build: &mut impl FilesHandle) {
-        build.add_inputs("", &self.deps);
-        build.add_variable("binary", self.binary_name);
-        build.add_variable("cargo_args", self.cargo_args);
-        build.add_variable("bin_args", self.bin_args);
-        build.add_outputs("", vec![format!("phony-{}", self.binary_name)]);
     }
 }

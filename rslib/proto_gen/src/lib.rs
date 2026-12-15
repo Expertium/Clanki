@@ -66,8 +66,8 @@ pub fn get_services(pool: &DescriptorPool) -> (Vec<CollectionService>, Vec<Backe
             panic!("missing associated service: {}", service.name)
         };
 
-        // add any methods that don't exist in backend trait methods to the delegating
-        // methods
+        // add any methods that don't exist in backend trait methods to the
+        // delegating methods
         service.delegating_methods = col_service
             .trait_methods
             .iter()
@@ -102,7 +102,6 @@ pub struct CollectionService {
     pub name: String,
     pub index: usize,
     pub trait_methods: Vec<Method>,
-    pub proto: ServiceDescriptor,
 }
 
 #[derive(Debug)]
@@ -123,18 +122,17 @@ pub struct Method {
 }
 
 impl CollectionService {
-    pub fn from_proto(service: prost_reflect::ServiceDescriptor) -> Self {
+    pub fn from_proto(service: ServiceDescriptor) -> Self {
         CollectionService {
             name: service.name().to_string(),
             index: service.index(),
             trait_methods: service.methods().map(Method::from_proto).collect(),
-            proto: service,
         }
     }
 }
 
 impl BackendService {
-    pub fn from_proto(service: prost_reflect::ServiceDescriptor) -> Self {
+    pub fn from_proto(service: ServiceDescriptor) -> Self {
         BackendService {
             name: service.name().to_string(),
             index: service.index(),
@@ -146,14 +144,12 @@ impl BackendService {
     }
 
     pub fn all_methods(&self) -> impl Iterator<Item = &Method> {
-        self.trait_methods
-            .iter()
-            .chain(self.delegating_methods.iter())
+        self.trait_methods.iter().chain(&self.delegating_methods)
     }
 }
 
 impl Method {
-    pub fn from_proto(method: prost_reflect::MethodDescriptor) -> Self {
+    pub fn from_proto(method: MethodDescriptor) -> Self {
         Method {
             name: method.name().to_snake_case(),
             index: method.index(),
@@ -211,7 +207,8 @@ impl<'a> MethodComments<'a> {
         self.by_package_and_path
             .get(method.parent_file().package_name())
             .and_then(|by_path| by_path.get(method.path()))
-            .and_then(|s| if s.is_empty() { None } else { Some(s.into()) })
+            .filter(|s| !s.is_empty())
+            .cloned()
     }
 }
 
@@ -265,11 +262,8 @@ where
 pub fn determine_if_message_is_empty(pool: &DescriptorPool, path: &Utf8Path, name: &str) -> bool {
     let package = path.file_stem().unwrap();
     let full_name = format!("{package}.{name}");
-    if let Some(msg) = pool.get_message_by_name(&full_name) {
-        msg.fields().count() == 0
-    } else {
-        false
-    }
+    pool.get_message_by_name(&full_name)
+        .is_some_and(|msg| msg.fields().count() == 0)
 }
 
 /// - When building via a local checkout, the path defined in .cargo/config

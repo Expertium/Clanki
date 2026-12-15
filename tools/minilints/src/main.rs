@@ -43,7 +43,7 @@ const IGNORED_FOLDERS: &[&str] = &[
 
 fn main() -> Result<()> {
     let mut args = env::args();
-    let want_fix = args.nth(1) == Some("fix".to_string());
+    let want_fix = args.nth(1).as_deref() == Some("fix");
     let stamp = args.next().unwrap();
     let mut ctx = LintContext::new(want_fix);
     ctx.check_contributors()?;
@@ -83,11 +83,11 @@ impl LintContext {
             let entry = entry.unwrap();
             let path = Utf8Path::from_path(entry.path()).context("utf8")?;
 
-            let exts: HashSet<_> = ["py", "ts", "rs", "svelte", "mjs"]
-                .into_iter()
-                .map(Some)
-                .collect();
-            if exts.contains(&path.extension()) && !sveltekit_temp_file(path.as_str()) {
+            if matches!(
+                path.extension(),
+                Some("py" | "ts" | "rs" | "svelte" | "mjs")
+            ) && !sveltekit_temp_file(path.as_str())
+            {
                 self.check_copyright(path)?;
                 self.check_triple_slash(path)?;
             }
@@ -100,10 +100,7 @@ impl LintContext {
             return Ok(());
         }
         let head = head_of_file(path)?;
-        if head.is_empty() {
-            return Ok(());
-        }
-        if self.nonstandard_headers.contains(&path) {
+        if head.is_empty() || self.nonstandard_headers.contains(&path) {
             return Ok(());
         }
         let missing = !head.contains("Ankitects Pty Ltd and contributors");
@@ -135,19 +132,8 @@ impl LintContext {
     fn check_contributors(&self) -> Result<()> {
         let antispam = ", at the domain ";
 
-        let last_author = String::from_utf8(
-            Command::new("git")
-                .args(["log", "-1", "--pretty=format:%ae"])
-                .output()?
-                .stdout,
-        )?;
-
-        let all_contributors = String::from_utf8(
-            Command::new("git")
-                .args(["log", "--pretty=format:%ae", "CONTRIBUTORS"])
-                .output()?
-                .stdout,
-        )?;
+        let last_author = git_output(&["log", "-1", "--pretty=format:%ae"])?;
+        let all_contributors = git_output(&["log", "--pretty=format:%ae", "CONTRIBUTORS"])?;
         let all_contributors = all_contributors.lines().collect::<HashSet<&str>>();
         let normalized_contributors: HashSet<&str> = all_contributors
             .iter()
@@ -169,22 +155,19 @@ impl LintContext {
         if let Ok(bypass) = std::env::var("CONTRIBUTORS_BYPASS_EMAILS") {
             if bypass
                 .split(',')
-                .any(|e| noreply_aware_match(e.trim(), &last_author))
+                .any(|e| normalize_email(e.trim()) == normalize_email(&last_author))
             {
                 println!("Author allowlisted via CONTRIBUTORS_BYPASS_EMAILS.");
                 return Ok(());
             }
         }
 
-        println!("All contributors:");
-        println!("{}", {
-            let mut contribs: Vec<_> = all_contributors
-                .iter()
-                .map(|s| s.replace('@', antispam))
-                .collect();
-            contribs.sort();
-            contribs.join("\n")
-        });
+        let mut contribs: Vec<_> = all_contributors
+            .iter()
+            .map(|s| s.replace('@', antispam))
+            .collect();
+        contribs.sort();
+        println!("All contributors:\n{}", contribs.join("\n"));
 
         println!(
             "Author {} NOT found in list",
@@ -218,10 +201,6 @@ impl LintContext {
     }
 }
 
-fn noreply_aware_match(bypass_email: &str, commit_email: &str) -> bool {
-    normalize_email(bypass_email) == normalize_email(commit_email)
-}
-
 /// GitHub noreply emails come in two forms:
 /// - `user@users.noreply.github.com`
 /// - `12345+user@users.noreply.github.com`
@@ -230,8 +209,15 @@ fn noreply_aware_match(bypass_email: &str, commit_email: &str) -> bool {
 fn normalize_email(email: &str) -> &str {
     email
         .strip_suffix("@users.noreply.github.com")
-        .map(|local| local.split('+').next_back().unwrap_or(local))
-        .unwrap_or(email)
+        .map_or(email, |local| {
+            local.rsplit_once('+').map_or(local, |(_, user)| user)
+        })
+}
+
+fn git_output(args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8(
+        Command::new("git").args(args).output()?.stdout,
+    )?)
 }
 
 /// Annoyingly, sveltekit writes temp files into ts/ folder when it's running.
@@ -305,15 +291,12 @@ fn generate_licences() -> Result<String> {
         "rslib/Cargo.toml",
     ])?;
 
-    let licenses: Vec<BTreeMap<String, serde_json::Value>> = serde_json::from_str(&output.stdout)?;
+    let mut licenses: Vec<BTreeMap<String, serde_json::Value>> =
+        serde_json::from_str(&output.stdout)?;
 
-    let filtered: Vec<BTreeMap<String, serde_json::Value>> = licenses
-        .into_iter()
-        .map(|mut entry| {
-            entry.remove("version");
-            entry
-        })
-        .collect();
+    for entry in &mut licenses {
+        entry.remove("version");
+    }
 
-    Ok(serde_json::to_string_pretty(&filtered)?)
+    Ok(serde_json::to_string_pretty(&licenses)?)
 }

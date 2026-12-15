@@ -26,11 +26,8 @@ pub fn setup_pyenv(args: PyenvArgs) {
     // On first run, ninja creates an empty bin/ folder which breaks the initial
     // install. But we don't want to indiscriminately remove the folder, or
     // macOS Gatekeeper needs to rescan the files each time.
-    if pyenv_folder.exists() {
-        let cache_tag = pyenv_folder.join("CACHEDIR.TAG");
-        if !cache_tag.exists() {
-            fs::remove_dir_all(pyenv_folder).expect("Failed to remove existing pyenv folder");
-        }
+    if pyenv_folder.exists() && !pyenv_folder.join("CACHEDIR.TAG").exists() {
+        fs::remove_dir_all(pyenv_folder).expect("Failed to remove existing pyenv folder");
     }
 
     let mut command = Command::new(args.uv_bin);
@@ -42,9 +39,9 @@ pub fn setup_pyenv(args: PyenvArgs) {
         }
     }
 
-    // Never use `--no-config` here: `[tool.uv] exclude-newer` must be read so the
-    // lockfile cutoff matches `uv sync --locked`. UV_* env vars are cleared
-    // above for isolation.
+    // Never use `--no-config` here: `[tool.uv] exclude-newer` must be read so
+    // the lockfile cutoff matches `uv sync --locked`. UV_* env vars are
+    // cleared above for isolation.
     run_command(
         command
             .env("UV_PROJECT_ENVIRONMENT", args.pyenv_folder.clone())
@@ -117,13 +114,11 @@ fn find_anki_audio_dir(pyenv_folder: &Utf8Path) -> std::io::Result<Option<camino
 
 #[cfg(target_os = "macos")]
 fn codesign_anki_audio_files(audio_dir: &Utf8Path) -> std::io::Result<()> {
-    let mut files = vec![];
-    for binary in ["mpv", "lame"] {
-        let path = audio_dir.join(binary);
-        if path.exists() {
-            files.push(path);
-        }
-    }
+    let mut files: Vec<_> = ["mpv", "lame"]
+        .into_iter()
+        .map(|binary| audio_dir.join(binary))
+        .filter(|path| path.exists())
+        .collect();
 
     let libs_dir = audio_dir.join("libs");
     if libs_dir.exists() {

@@ -30,20 +30,18 @@ fn prepare_translations(build: &mut Build) -> Result<()> {
     let offline_build = env::var("OFFLINE_BUILD").is_ok();
 
     // ensure repos are checked out
-    build.add_action(
-        "ftl:repo:core",
-        SyncSubmodule {
-            path: "ftl/core-repo",
-            offline_build,
-        },
-    )?;
-    build.add_action(
-        "ftl:repo:qt",
-        SyncSubmodule {
-            path: "ftl/qt-repo",
-            offline_build,
-        },
-    )?;
+    for (group, path) in [
+        ("ftl:repo:core", "ftl/core-repo"),
+        ("ftl:repo:qt", "ftl/qt-repo"),
+    ] {
+        build.add_action(
+            group,
+            SyncSubmodule {
+                path,
+                offline_build,
+            },
+        )?;
+    }
     // build anki_i18n and spit out strings.json
     build.add_action(
         "rslib:i18n",
@@ -57,9 +55,8 @@ fn prepare_translations(build: &mut Build) -> Result<()> {
                 RustOutput::Data("py", "pylib/anki/_fluent.py"),
                 RustOutput::Data("ts", "ts/lib/generated/ftl.ts"),
             ],
-            target: None,
             extra_args: "-p anki_i18n",
-            release_override: None,
+            ..Default::default()
         },
     )?;
 
@@ -68,14 +65,13 @@ fn prepare_translations(build: &mut Build) -> Result<()> {
         CargoBuild {
             inputs: inputs![glob!["ftl/**"],],
             outputs: &[RustOutput::Binary("ftl")],
-            target: None,
             extra_args: "-p ftl",
-            release_override: None,
+            ..Default::default()
         },
     )?;
 
-    // These don't use :group notation, as it doesn't make sense to invoke multiple
-    // commands as a group.
+    // These don't use :group notation, as it doesn't make sense to invoke
+    // multiple commands as a group.
     build.add_action(
         "ftl-sync",
         FtlCommand {
@@ -90,9 +86,7 @@ fn prepare_translations(build: &mut Build) -> Result<()> {
             args: "deprecate --ftl-roots ftl/core ftl/qt --source-roots pylib qt rslib ts --json-roots ftl/usage",
             deps: inputs!["ftl/core", "ftl/qt", "pylib", "qt", "rslib", "ts"],
         },
-    )?;
-
-    Ok(())
+    )
 }
 
 struct FtlCommand {
@@ -124,12 +118,10 @@ fn build_proto_descriptors_and_interfaces(build: &mut Build) -> Result<()> {
         CargoBuild {
             inputs: inputs![glob!["{proto,rslib/proto}/**"], ":protoc_binary",],
             outputs: &outputs,
-            target: None,
             extra_args: "-p anki_proto",
-            release_override: None,
+            ..Default::default()
         },
-    )?;
-    Ok(())
+    )
 }
 
 fn build_rsbridge(build: &mut Build) -> Result<()> {
@@ -206,9 +198,7 @@ pub fn check_rust(build: &mut Build) -> Result<()> {
             inputs: inputs.clone(),
         },
     )?;
-    build.add_action("check:rust_test", CargoTest { inputs })?;
-
-    Ok(())
+    build.add_action("check:rust_test", CargoTest { inputs })
 }
 
 pub fn check_minilints(build: &mut Build) -> Result<()> {
@@ -268,6 +258,5 @@ pub fn check_minilints(build: &mut Build) -> Result<()> {
             deps: files,
             fix: true,
         },
-    )?;
-    Ok(())
+    )
 }

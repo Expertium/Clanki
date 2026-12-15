@@ -32,9 +32,7 @@ pub fn build_and_check_web(build: &mut Build) -> Result<()> {
     build_and_check_editor(build)?;
     build_and_check_reviewer(build)?;
     build_and_check_mathjax(build)?;
-    check_web(build)?;
-
-    Ok(())
+    check_web(build)
 }
 
 fn build_sveltekit(build: &mut Build) -> Result<()> {
@@ -124,8 +122,7 @@ fn setup_node(build: &mut Build) -> Result<()> {
                 "circle-medium.svg",
             ].iter().map(|file| format!("@mdi/svg/svg/{file}").into()).collect(),
         },
-    )?;
-    Ok(())
+    )
 }
 
 fn build_and_check_tslib(build: &mut Build) -> Result<()> {
@@ -172,8 +169,7 @@ fn declare_and_check_other_libraries(build: &mut Build) -> Result<()> {
         ),
         ("html-filter", inputs![glob!("ts/lib/html-filter/**")]),
     ] {
-        let library_with_ts = format!("ts:{library}");
-        build.add_dependency(&library_with_ts, inputs.clone());
+        build.add_dependency(&format!("ts:{library}"), inputs);
     }
 
     Ok(())
@@ -195,7 +191,7 @@ fn build_and_check_pages(build: &mut Build) -> Result<()> {
                 script: inputs!["ts/bundle_svelte.mjs"],
                 entrypoint: inputs![entrypoint],
                 output_stem: &format!("ts/{name}/{name}"),
-                deps: deps.clone(),
+                deps,
                 extra_exts,
             },
         )?;
@@ -220,9 +216,7 @@ fn build_and_check_pages(build: &mut Build) -> Result<()> {
         "congrats",
         true,
         inputs![":ts:lib", ":ts:components", ":sass", ":sveltekit"],
-    )?;
-
-    Ok(())
+    )
 }
 
 /// Only used for the legacy editor page.
@@ -244,12 +238,10 @@ fn build_and_check_editor(build: &mut Build) -> Result<()> {
             script: "ts/bundle_svelte.mjs".into(),
             entrypoint: "ts/routes/editor/index.ts".into(),
             output_stem: "ts/editor/editor",
-            deps: editor_deps.clone(),
+            deps: editor_deps,
             extra_exts: &["css"],
         },
-    )?;
-
-    Ok(())
+    )
 }
 
 fn build_and_check_reviewer(build: &mut Build) -> Result<()> {
@@ -295,9 +287,7 @@ fn build_and_check_reviewer(build: &mut Build) -> Result<()> {
             deps: inputs!["ts/routes/image-occlusion/review.scss"],
             load_paths: vec!["."],
         },
-    )?;
-
-    Ok(())
+    )
 }
 
 fn check_web(build: &mut Build) -> Result<()> {
@@ -388,21 +378,21 @@ fn check_web(build: &mut Build) -> Result<()> {
 }
 
 pub fn check_sql(build: &mut Build) -> Result<()> {
+    let sql_files = inputs![glob!["rslib/**/*.sql"]];
     build.add_action(
         "check:format:sql",
         SqlFormat {
-            inputs: inputs![glob!["rslib/**/*.sql"]],
+            inputs: sql_files.clone(),
             check_only: true,
         },
     )?;
     build.add_action(
         "format:sql",
         SqlFormat {
-            inputs: inputs![glob!["rslib/**/*.sql"]],
+            inputs: sql_files,
             check_only: false,
         },
-    )?;
-    Ok(())
+    )
 }
 
 fn build_and_check_mathjax(build: &mut Build) -> Result<()> {
@@ -412,7 +402,7 @@ fn build_and_check_mathjax(build: &mut Build) -> Result<()> {
         EsbuildScript {
             script: "ts/transform_ts.mjs".into(),
             entrypoint: "ts/mathjax/index.ts".into(),
-            deps: files.clone(),
+            deps: files,
             output_stem: "ts/mathjax/mathjax",
             extra_exts: &[],
         },
@@ -477,7 +467,5 @@ fn build_sass(build: &mut Build) -> Result<()> {
             deps: inputs![glob!["ts/lib/sass/*"]],
             load_paths: vec![],
         },
-    )?;
-
-    Ok(())
+    )
 }
