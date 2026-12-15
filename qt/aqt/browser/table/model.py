@@ -14,7 +14,6 @@ import aqt.browser
 from anki.cards import Card, CardId
 from anki.collection import BrowserColumns as Columns
 from anki.collection import Collection
-from anki.consts import *
 from anki.errors import BackendError, NotFoundError
 from anki.notes import Note, NoteId
 from aqt import gui_hooks
@@ -76,21 +75,17 @@ class DataModel(QAbstractTableModel):
 
     def get_row(self, index: QModelIndex) -> CellRow:
         item = self.get_item(index)
-        if row := self._rows.get(item):
-            if not self._block_updates and row.is_stale(self._stale_cutoff):
-                # need to refresh
-                return self._with_rwkv_values(
-                    item, self._fetch_row_and_update_cache(index, item, row)
-                )
-            # return row, even if it's stale
-            return self._with_rwkv_values(item, row)
-        if self._block_updates:
-            # blank row until we unblock
-            return CellRow.placeholder(self.len_columns())
-        # missing row, need to build
-        return self._with_rwkv_values(
-            item, self._fetch_row_and_update_cache(index, item, None)
-        )
+        row = self._rows.get(item)
+        if row is None:
+            if self._block_updates:
+                # blank row until we unblock
+                return CellRow.placeholder(self.len_columns())
+            # missing row, need to build
+            row = self._fetch_row_and_update_cache(index, item, None)
+        elif not self._block_updates and row.is_stale(self._stale_cutoff):
+            # need to refresh
+            row = self._fetch_row_and_update_cache(index, item, row)
+        return self._with_rwkv_values(item, row)
 
     def _with_rwkv_values(self, item: ItemId, row: CellRow) -> CellRow:
         """Under RWKV, the row's Retrievability and Stability cells get
@@ -108,12 +103,9 @@ class DataModel(QAbstractTableModel):
         if self.is_empty() or self._state.is_notes_mode():
             return
         columns = [
-            column
-            for column in (
-                self.active_column_index(RETRIEVABILITY),
-                self.active_column_index(STABILITY),
-            )
-            if column is not None
+            index
+            for column in (RETRIEVABILITY, STABILITY)
+            if (index := self.active_column_index(column)) is not None
         ]
         if not columns:
             return
@@ -131,16 +123,14 @@ class DataModel(QAbstractTableModel):
         new_row = self._fetch_row_from_backend(item)
         # row state has changed if existence of cached and fetched counterparts differ
         # if the row was previously uncached, it is assumed to have existed
-        state_change = (
-            new_row.is_disabled
-            if old_row is None
-            else old_row.is_disabled != new_row.is_disabled
-        )
+        restored = not new_row.is_disabled
+        old_enabled = old_row is None or not old_row.is_disabled
+        state_change = old_enabled != restored
         if state_change:
-            self._on_row_state_will_change(index, not new_row.is_disabled)
+            self._on_row_state_will_change(index, restored)
         self._rows[item] = new_row
         if state_change:
-            self._on_row_state_changed(index, not new_row.is_disabled)
+            self._on_row_state_changed(index, restored)
         return self._rows[item]
 
     def _fetch_row_from_backend(self, item: ItemId) -> CellRow:
@@ -186,9 +176,8 @@ class DataModel(QAbstractTableModel):
             enabled = bottom - top + 1
             if disabled:
                 # count the disabled rows with a loop in C
-                enabled -= sum(
-                    map(disabled.__contains__, self._items[top : bottom + 1])
-                )
+                items = self._items[top : bottom + 1]
+                enabled -= sum(map(disabled.__contains__, items))
             cells += enabled * selection_range.width()
         return cells
 
@@ -261,9 +250,8 @@ class DataModel(QAbstractTableModel):
         return self._state.get_note_ids(self.get_items(indices))
 
     def get_note_id(self, index: QModelIndex) -> NoteId | None:
-        if nid_list := self._state.get_note_ids([self.get_item(index)]):
-            return nid_list[0]
-        return None
+        nids = self._state.get_note_ids([self.get_item(index)])
+        return nids[0] if nids else None
 
     # Get row numbers from items
 
@@ -298,9 +286,9 @@ class DataModel(QAbstractTableModel):
         try:
             card = self._state.get_card(self.get_item(index))
             card.note()
+            return card
         except NotFoundError:
             return None
-        return card
 
     def get_note(self, index: QModelIndex) -> Note | None:
         """Try to return the indicated, possibly deleted note."""
@@ -399,18 +387,13 @@ class DataModel(QAbstractTableModel):
         column object if no data is associated with the active column.
         """
         key = self._state.column_key_at(section)
-        try:
-            return self.columns[key]
-        except KeyError:
-            self.columns[key] = addon_column_fillin(key)
-            return self.columns[key]
+        if (column := self.columns.get(key)) is None:
+            column = self.columns[key] = addon_column_fillin(key)
+        return column
 
     def active_column_index(self, column: str) -> int | None:
-        return (
-            self._state.active_columns.index(column)
-            if column in self._state.active_columns
-            else None
-        )
+        columns = self._state.active_columns
+        return columns.index(column) if column in columns else None
 
     def toggle_column(self, column: str) -> None:
         self.begin_reset()
@@ -458,17 +441,16 @@ class DataModel(QAbstractTableModel):
         self, section: int, orientation: Qt.Orientation, role: int = 0
     ) -> str | None:
         if (
-            orientation == Qt.Orientation.Horizontal
-            and role == Qt.ItemDataRole.DisplayRole
+            orientation != Qt.Orientation.Horizontal
+            or role != Qt.ItemDataRole.DisplayRole
         ):
-            return self._state.column_label(self.column_at_section(section))
-        return None
+            return None
+        return self._state.column_label(self.column_at_section(section))
 
     def flags(self, index: QModelIndex) -> Qt.ItemFlag:
         # shortcut for large selections (Ctrl+A) to avoid fetching large numbers of rows at once
-        if row := self.get_cached_row(index):
-            if row.is_disabled:
-                return _NO_FLAGS
+        if (row := self.get_cached_row(index)) and row.is_disabled:
+            return _NO_FLAGS
         return _ENABLED_FLAGS
 
 
