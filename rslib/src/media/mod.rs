@@ -74,9 +74,7 @@ impl MediaManager {
             let existing_entry = db.get_entry(&chosen_fname)?;
             let new_sha1 = Some(data_hash);
 
-            let entry_update_required = existing_entry.map(|e| e.sha1 != new_sha1).unwrap_or(true);
-
-            if entry_update_required {
+            if existing_entry.map_or(true, |e| e.sha1 != new_sha1) {
                 db.set_entry(&MediaEntry {
                     fname: chosen_fname.to_string(),
                     sha1: new_sha1,
@@ -120,9 +118,6 @@ impl MediaManager {
                 // we can keep it in sync
                 meta.folder_mtime = mtime_as_i64(&self.media_folder)?;
                 db.set_meta(&meta)?;
-            } else {
-                // otherwise, leave it alone so that other pending changes
-                // get picked up later
             }
 
             Ok(out)
@@ -156,18 +151,14 @@ impl MediaManager {
 
     pub fn all_checksums_after_checking(
         &self,
-        progress: impl FnMut(usize) -> bool,
+        mut progress: impl FnMut(usize) -> bool,
     ) -> Result<Checksums> {
-        ChangeTracker::new(&self.media_folder, progress).register_changes(&self.db)?;
+        self.register_changes(&mut progress)?;
         self.db.all_registered_checksums()
     }
 
     pub fn checksum_getter(&self) -> impl FnMut(&str) -> Result<Option<Sha1Hash>> + '_ {
-        |fname: &str| {
-            self.db
-                .get_entry(fname)
-                .map(|opt| opt.and_then(|entry| entry.sha1))
-        }
+        |fname: &str| Ok(self.db.get_entry(fname)?.and_then(|entry| entry.sha1))
     }
 
     pub fn register_changes(&self, progress: &mut impl FnMut(usize) -> bool) -> Result<()> {

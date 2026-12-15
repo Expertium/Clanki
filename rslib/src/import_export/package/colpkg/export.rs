@@ -126,12 +126,12 @@ pub(crate) fn export_collection(
     let mut zip = ZipWriter::new(out_file);
 
     zip.start_file("meta", file_options_stored())?;
-    let mut meta_bytes = vec![];
-    meta.encode(&mut meta_bytes)?;
-    zip.write_all(&meta_bytes)?;
+    zip.write_all(&meta.encode_to_vec())?;
     write_collection(&meta, &mut zip, col, col_size)?;
     write_dummy_collection(&mut zip, tr)?;
-    write_media(&meta, &mut zip, media, progress)?;
+    let mut media_entries = vec![];
+    write_media_files(&meta, &mut zip, media, &mut media_entries, progress)?;
+    write_media_map(&meta, media_entries, &mut zip)?;
     zip.finish()?;
 
     Ok(())
@@ -139,10 +139,6 @@ pub(crate) fn export_collection(
 
 fn file_options_stored() -> SimpleFileOptions {
     SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
-}
-
-fn file_options_default() -> SimpleFileOptions {
-    SimpleFileOptions::default()
 }
 
 fn write_collection(
@@ -155,7 +151,7 @@ fn write_collection(
         zip.start_file(meta.collection_filename(), file_options_stored())?;
         zstd_copy(col, zip, size)?;
     } else {
-        zip.start_file(meta.collection_filename(), file_options_default())?;
+        zip.start_file(meta.collection_filename(), SimpleFileOptions::default())?;
         io::copy(col, zip)?;
     }
     Ok(())
@@ -206,25 +202,13 @@ fn zstd_copy(reader: &mut impl Read, writer: &mut impl Write, size: usize) -> Re
     Ok(())
 }
 
-fn write_media(
-    meta: &Meta,
-    zip: &mut ZipWriter<File>,
-    media: MediaIter,
-    progress: &mut ThrottlingProgressHandler<ExportProgress>,
-) -> Result<()> {
-    let mut media_entries = vec![];
-    write_media_files(meta, zip, media, &mut media_entries, progress)?;
-    write_media_map(meta, media_entries, zip)?;
-    Ok(())
-}
-
 fn write_media_map(
     meta: &Meta,
     media_entries: Vec<MediaEntry>,
     zip: &mut ZipWriter<File>,
 ) -> Result<()> {
     zip.start_file("media", file_options_stored())?;
-    let encoded_bytes = if meta.media_list_is_hashmap() {
+    let encoded_bytes = if meta.is_legacy() {
         let map: HashMap<String, &str> = media_entries
             .iter()
             .enumerate()
@@ -232,19 +216,17 @@ fn write_media_map(
             .collect();
         serde_json::to_vec(&map)?
     } else {
-        let mut buf = vec![];
         MediaEntries {
             entries: media_entries,
         }
-        .encode(&mut buf)?;
-        buf
+        .encode_to_vec()
     };
-    let size = encoded_bytes.len();
-    let mut cursor = io::Cursor::new(encoded_bytes);
+    let mut data = encoded_bytes.as_slice();
+    let size = data.len();
     if meta.zstd_compressed() {
-        zstd_copy(&mut cursor, zip, size)?;
+        zstd_copy(&mut data, zip, size)?;
     } else {
-        io::copy(&mut cursor, zip)?;
+        io::copy(&mut data, zip)?;
     }
     Ok(())
 }
@@ -261,9 +243,7 @@ fn write_media_files(
     for (index, res) in media.0.enumerate() {
         incrementor.increment()?;
         let mut entry = res?;
-
         zip.start_file(index.to_string(), file_options_stored())?;
-
         let (size, sha1) = copier.copy(&mut entry.data, zip)?;
         media_entries.push(new_media_entry(entry.nfc_filename, size, sha1));
     }

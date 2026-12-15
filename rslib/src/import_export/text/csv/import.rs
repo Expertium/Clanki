@@ -27,7 +27,7 @@ impl Collection {
     pub fn import_csv(&mut self, path: &str, metadata: CsvMetadata) -> Result<OpOutput<NoteLog>> {
         let progress = self.new_progress_handler();
         let file = open_file(path)?;
-        let mut ctx = ColumnContext::new(&metadata)?;
+        let ctx = ColumnContext::new(&metadata)?;
         let notes = ctx.deserialize_csv(file, metadata.delimiter())?;
         let mut data = ForeignData::from(metadata);
         data.notes = notes;
@@ -40,10 +40,10 @@ impl From<CsvMetadata> for ForeignData {
         ForeignData {
             dupe_resolution: metadata.dupe_resolution(),
             match_scope: metadata.match_scope(),
-            default_deck: metadata.deck().map(|d| d.name_or_id()).unwrap_or_default(),
+            default_deck: metadata.deck().map(deck_name_or_id).unwrap_or_default(),
             default_notetype: metadata
                 .notetype()
-                .map(|nt| nt.name_or_id())
+                .map(notetype_name_or_id)
                 .unwrap_or_default(),
             global_tags: metadata.global_tags,
             updated_tags: metadata.updated_tags,
@@ -52,47 +52,32 @@ impl From<CsvMetadata> for ForeignData {
     }
 }
 
-trait CsvDeckExt {
-    fn name_or_id(&self) -> NameOrId;
-    fn column(&self) -> Option<usize>;
-}
-
-impl CsvDeckExt for CsvDeck {
-    fn name_or_id(&self) -> NameOrId {
-        match self {
-            Self::DeckId(did) => NameOrId::Id(*did),
-            Self::DeckColumn(_) => NameOrId::default(),
-            Self::DeckName(name) => NameOrId::Name(name.into()),
-        }
-    }
-
-    fn column(&self) -> Option<usize> {
-        match self {
-            Self::DeckId(_) => None,
-            Self::DeckColumn(column) => Some(*column as usize),
-            Self::DeckName(_) => None,
-        }
+fn deck_name_or_id(deck: &CsvDeck) -> NameOrId {
+    match deck {
+        CsvDeck::DeckId(did) => NameOrId::Id(*did),
+        CsvDeck::DeckColumn(_) => NameOrId::default(),
+        CsvDeck::DeckName(name) => NameOrId::Name(name.into()),
     }
 }
 
-trait CsvNotetypeExt {
-    fn name_or_id(&self) -> NameOrId;
-    fn column(&self) -> Option<usize>;
+fn deck_column(deck: &CsvDeck) -> Option<usize> {
+    match deck {
+        CsvDeck::DeckColumn(column) => Some(*column as usize),
+        _ => None,
+    }
 }
 
-impl CsvNotetypeExt for CsvNotetype {
-    fn name_or_id(&self) -> NameOrId {
-        match self {
-            Self::GlobalNotetype(nt) => NameOrId::Id(nt.id),
-            Self::NotetypeColumn(_) => NameOrId::default(),
-        }
+fn notetype_name_or_id(notetype: &CsvNotetype) -> NameOrId {
+    match notetype {
+        CsvNotetype::GlobalNotetype(nt) => NameOrId::Id(nt.id),
+        CsvNotetype::NotetypeColumn(_) => NameOrId::default(),
     }
+}
 
-    fn column(&self) -> Option<usize> {
-        match self {
-            Self::GlobalNotetype(_) => None,
-            Self::NotetypeColumn(column) => Some(*column as usize),
-        }
+fn notetype_column(notetype: &CsvNotetype) -> Option<usize> {
+    match notetype {
+        CsvNotetype::NotetypeColumn(column) => Some(*column as usize),
+        _ => None,
     }
 }
 
@@ -119,8 +104,8 @@ impl ColumnContext {
         Ok(Self {
             tags_column: (metadata.tags_column > 0).then_some(metadata.tags_column as usize),
             guid_column: (metadata.guid_column > 0).then_some(metadata.guid_column as usize),
-            deck_column: metadata.deck()?.column(),
-            notetype_column: metadata.notetype()?.column(),
+            deck_column: deck_column(metadata.deck()?),
+            notetype_column: notetype_column(metadata.notetype()?),
             field_source_columns: metadata.field_source_columns()?,
             meta_columns: metadata.meta_columns(),
             stringify: stringify_fn(metadata.is_html),
@@ -128,19 +113,12 @@ impl ColumnContext {
     }
 
     fn deserialize_csv(
-        &mut self,
+        &self,
         reader: impl Read + Seek,
         delimiter: Delimiter,
     ) -> Result<Vec<ForeignNote>> {
         let mut csv_reader = build_csv_reader(reader, delimiter)?;
-        self.deserialize_csv_reader(&mut csv_reader)
-    }
-
-    fn deserialize_csv_reader(
-        &mut self,
-        reader: &mut csv::Reader<impl Read>,
-    ) -> Result<Vec<ForeignNote>> {
-        reader
+        csv_reader
             .records()
             .map(|res| {
                 res.or_invalid("invalid csv")
@@ -151,22 +129,19 @@ impl ColumnContext {
 
     fn foreign_note_from_record(&self, record: &csv::StringRecord) -> ForeignNote {
         ForeignNote {
-            notetype: name_or_id_from_record_column(self.notetype_column, record),
+            notetype: NameOrId::parse(record_column(self.notetype_column, record)),
             fields: self.gather_note_fields(record),
             tags: self.gather_tags(record),
-            deck: name_or_id_from_record_column(self.deck_column, record),
-            guid: str_from_record_column(self.guid_column, record),
+            deck: NameOrId::parse(record_column(self.deck_column, record)),
+            guid: record_column(self.guid_column, record).to_string(),
             ..Default::default()
         }
     }
 
     fn gather_tags(&self, record: &csv::StringRecord) -> Option<Vec<String>> {
-        self.tags_column.and_then(|i| record.get(i - 1)).map(|s| {
-            s.split_whitespace()
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
-                .collect()
-        })
+        self.tags_column
+            .and_then(|i| record.get(i - 1))
+            .map(|s| s.split_whitespace().map(ToString::to_string).collect())
     }
 
     fn gather_note_fields(&self, record: &csv::StringRecord) -> Vec<Option<String>> {
@@ -186,15 +161,8 @@ impl ColumnContext {
     }
 }
 
-fn str_from_record_column(column: Option<usize>, record: &csv::StringRecord) -> String {
-    column
-        .and_then(|i| record.get(i - 1))
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn name_or_id_from_record_column(column: Option<usize>, record: &csv::StringRecord) -> NameOrId {
-    NameOrId::parse(column.and_then(|i| record.get(i - 1)).unwrap_or_default())
+fn record_column(column: Option<usize>, record: &csv::StringRecord) -> &str {
+    column.and_then(|i| record.get(i - 1)).unwrap_or_default()
 }
 
 pub(super) fn build_csv_reader(
@@ -248,7 +216,7 @@ mod test {
         ($metadata:expr, $csv:expr) => {{
             let reader = Cursor::new($csv);
             let delimiter = $metadata.delimiter();
-            let mut ctx = ColumnContext::new(&$metadata).unwrap();
+            let ctx = ColumnContext::new(&$metadata).unwrap();
             ctx.deserialize_csv(reader, delimiter).unwrap()
         }};
     }
