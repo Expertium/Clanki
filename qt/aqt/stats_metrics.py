@@ -31,7 +31,6 @@ import logging
 import threading
 import time
 from array import array
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -107,14 +106,6 @@ class _Job:
     def set_series(self, series: Series) -> None:
         with self.lock:
             self.series[series.algorithm] = series
-
-    def set_unavailable(
-        self,
-        algorithms: Iterable[Algorithm.ValueType],
-        reason: Unavailable.ValueType,
-    ) -> None:
-        for algorithm in algorithms:
-            self.set_series(Series(algorithm=algorithm, unavailable=reason))
 
 
 _lock = threading.Lock()

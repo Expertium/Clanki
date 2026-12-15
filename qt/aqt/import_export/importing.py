@@ -118,14 +118,6 @@ class CsvImporter(Importer):
         ImportDialog(mw, CsvArgs(path))
 
 
-class JsonImporter(Importer):
-    accepted_file_endings = [".anki-json"]
-
-    @staticmethod
-    def do_import(mw: aqt.main.AnkiQt, path: str) -> None:
-        ImportDialog(mw, JsonFileArgs(path=path))
-
-
 IMPORTERS: list[type[Importer]] = [
     ColpkgImporter,
     ApkgImporter,
