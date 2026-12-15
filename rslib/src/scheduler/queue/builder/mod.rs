@@ -151,7 +151,6 @@ struct Context {
     seen_note_ids: HashMap<NoteId, BuryMode>,
     deck_map: HashMap<DeckId, Deck>,
     fsrs: bool,
-    fsrs_short_term_with_steps: bool,
     rwkv_review_queue_scores: Option<Arc<HashMap<CardId, RwkvReviewQueueScoreEntry>>>,
 }
 
@@ -228,7 +227,6 @@ impl QueueBuilder {
                 seen_note_ids: HashMap::new(),
                 deck_map,
                 fsrs: col.get_config_bool(BoolKey::Fsrs),
-                fsrs_short_term_with_steps: true,
                 rwkv_review_queue_scores,
             },
         })
@@ -256,46 +254,35 @@ impl QueueBuilder {
                 require!(self.add_new_card(card), "current new card was buried");
                 self.limits.reserve_new_card(current_deck_id)?;
             }
-            CardQueue::Learn | CardQueue::PreviewRepeat => {
-                let card = DueCard {
-                    id: card.id,
-                    note_id: card.note_id,
-                    mtime: card.mtime,
-                    due: card.due,
-                    current_deck_id,
-                    original_deck_id,
-                    kind: DueCardKind::Learning,
-                    reps: card.reps,
-                };
-                self.get_and_update_bury_mode_for_note(card.into());
-                self.learning.push(card);
-            }
-            CardQueue::Review | CardQueue::DayLearn => {
-                let card = DueCard {
-                    id: card.id,
-                    note_id: card.note_id,
-                    mtime: card.mtime,
-                    due: card.due,
-                    current_deck_id,
-                    original_deck_id,
-                    kind: if card.queue == CardQueue::Review {
+            CardQueue::Learn
+            | CardQueue::PreviewRepeat
+            | CardQueue::Review
+            | CardQueue::DayLearn => {
+                let queue = card.queue;
+                let card = DueCard::from_card(
+                    card,
+                    if queue == CardQueue::Review {
                         DueCardKind::Review
                     } else {
                         DueCardKind::Learning
                     },
-                    reps: card.reps,
-                };
-                if self.context.non_news_sorted_by_retrievability() {
-                    require!(
-                        self.add_due_card_for_retrievability_sort(card),
-                        "current review card was buried"
-                    );
-                    self.r_sorted_non_new.push(card);
+                );
+                if matches!(queue, CardQueue::Learn | CardQueue::PreviewRepeat) {
+                    self.get_and_update_bury_mode_for_note(card.into());
+                    self.learning.push(card);
                 } else {
-                    require!(self.add_due_card(card), "current review card was buried");
+                    if self.context.non_news_sorted_by_retrievability() {
+                        require!(
+                            self.add_due_card_for_retrievability_sort(card),
+                            "current review card was buried"
+                        );
+                        self.r_sorted_non_new.push(card);
+                    } else {
+                        require!(self.add_due_card(card), "current review card was buried");
+                    }
+                    self.limits
+                        .reserve_review(current_deck_id, original_deck_id)?;
                 }
-                self.limits
-                    .reserve_review(current_deck_id, original_deck_id)?;
             }
             CardQueue::Suspended | CardQueue::SchedBuried | CardQueue::UserBuried => {
                 invalid_input!("current card is not eligible for the review queue")
@@ -342,15 +329,15 @@ impl QueueBuilder {
             Box::new(self.r_sorted_non_new.into_iter().map(Into::into))
                 as Box<dyn ExactSizeIterator<Item = MainQueueEntry>>
         } else {
-            merge_day_learning(
-                self.review,
-                self.day_learning,
+            merge_queues(
+                self.review.into_iter().map(Into::into),
+                self.day_learning.into_iter().map(Into::into),
                 self.context.sort_options.day_learn_mix,
             )
         };
-        let main_iter = merge_new(
+        let main_iter = merge_queues(
             with_interday_learn,
-            self.new,
+            self.new.into_iter().map(Into::into),
             self.context.sort_options.new_review_mix,
         );
 
@@ -367,7 +354,7 @@ impl QueueBuilder {
             build_time: TimestampMillis::now(),
             load_balancer: self.load_balancer,
             fsrs_enabled: self.context.fsrs,
-            fsrs_short_term_with_steps: self.context.fsrs_short_term_with_steps,
+            fsrs_short_term_with_steps: true,
             current_learning_cutoff: now,
             shown_top_card: None,
             deferred_rwkv_reviews: self.deferred_rwkv_reviews,
@@ -389,12 +376,7 @@ impl Context {
         self.fsrs
             && !self.sort_options.uses_rwkv_review_order()
             && !self.sort_options.rwkv_review_enabled
-            && matches!(
-                self.sort_options.review_order,
-                ReviewCardOrder::RetrievabilityAscending
-                    | ReviewCardOrder::RetrievabilityDescending
-                    | ReviewCardOrder::RelativeOverdueness
-            )
+            && self.sort_options.review_order_ranks_by_retrievability()
     }
 
     fn uses_rwkv_review_order(&self) -> bool {
@@ -476,32 +458,15 @@ fn sort_options(deck: &Deck, config_map: &HashMap<DeckConfigId, DeckConfig>) -> 
         })
 }
 
-fn merge_day_learning(
-    reviews: Vec<DueCard>,
-    day_learning: Vec<DueCard>,
+fn merge_queues(
+    reviews: impl ExactSizeIterator<Item = MainQueueEntry> + 'static,
+    other: impl ExactSizeIterator<Item = MainQueueEntry> + 'static,
     mode: ReviewMix,
 ) -> Box<dyn ExactSizeIterator<Item = MainQueueEntry>> {
-    let day_learning_iter = day_learning.into_iter().map(Into::into);
-    let reviews_iter = reviews.into_iter().map(Into::into);
-
     match mode {
-        ReviewMix::AfterReviews => Box::new(SizedChain::new(reviews_iter, day_learning_iter)),
-        ReviewMix::BeforeReviews => Box::new(SizedChain::new(day_learning_iter, reviews_iter)),
-        ReviewMix::MixWithReviews => Box::new(Intersperser::new(reviews_iter, day_learning_iter)),
-    }
-}
-
-fn merge_new(
-    review_iter: impl ExactSizeIterator<Item = MainQueueEntry> + 'static,
-    new: Vec<NewCard>,
-    mode: ReviewMix,
-) -> Box<dyn ExactSizeIterator<Item = MainQueueEntry>> {
-    let new_iter = new.into_iter().map(Into::into);
-
-    match mode {
-        ReviewMix::BeforeReviews => Box::new(SizedChain::new(new_iter, review_iter)),
-        ReviewMix::AfterReviews => Box::new(SizedChain::new(review_iter, new_iter)),
-        ReviewMix::MixWithReviews => Box::new(Intersperser::new(review_iter, new_iter)),
+        ReviewMix::BeforeReviews => Box::new(SizedChain::new(other, reviews)),
+        ReviewMix::AfterReviews => Box::new(SizedChain::new(reviews, other)),
+        ReviewMix::MixWithReviews => Box::new(Intersperser::new(reviews, other)),
     }
 }
 
@@ -566,6 +531,13 @@ mod test {
     use crate::search::SortMode;
 
     impl Collection {
+        fn attach_deck_config(&mut self, deck: &mut Deck, conf: &mut DeckConfig) -> Result<()> {
+            self.add_or_update_deck_config(conf)?;
+            deck.normal_mut()?.config_id = conf.id.0;
+            self.add_or_update_deck(deck)?;
+            Ok(())
+        }
+
         fn set_deck_gather_order(&mut self, deck: &mut Deck, order: NewCardGatherPriority) {
             let mut conf = DeckConfig::default();
             // these tests count sibling cards in the queue, and were written
@@ -576,9 +548,7 @@ mod test {
             conf.inner.bury_interday_learning = false;
             conf.inner.new_card_gather_priority = order as i32;
             conf.inner.new_card_sort_order = NewCardSortOrder::NoSort as i32;
-            self.add_or_update_deck_config(&mut conf).unwrap();
-            deck.normal_mut().unwrap().config_id = conf.id.0;
-            self.add_or_update_deck(deck).unwrap();
+            self.attach_deck_config(deck, &mut conf).unwrap();
         }
 
         fn set_deck_new_limit(&mut self, deck: &mut Deck, new_limit: u32) {
@@ -587,9 +557,7 @@ mod test {
             conf.inner.bury_reviews = false;
             conf.inner.bury_interday_learning = false;
             conf.inner.new_per_day = new_limit;
-            self.add_or_update_deck_config(&mut conf).unwrap();
-            deck.normal_mut().unwrap().config_id = conf.id.0;
-            self.add_or_update_deck(deck).unwrap();
+            self.attach_deck_config(deck, &mut conf).unwrap();
         }
 
         fn set_deck_review_limit(&mut self, deck: DeckId, limit: u32) {
@@ -624,9 +592,7 @@ mod test {
             // These tests describe FSRS ordering; a new preset runs RWKV-Curve
             // (spec deck-options.new-preset-defaults), which gathers by day.
             conf.inner.rwkv_review_enabled = false;
-            self.add_or_update_deck_config(&mut conf).unwrap();
-            deck.normal_mut().unwrap().config_id = conf.id.0;
-            self.add_or_update_deck(deck).unwrap();
+            self.attach_deck_config(deck, &mut conf).unwrap();
         }
 
         fn set_deck_rwkv_instant_order(&mut self, deck: &mut Deck, order: ReviewCardOrder) {
@@ -634,9 +600,7 @@ mod test {
             conf.inner.review_order = order as i32;
             conf.inner.rwkv_review_enabled = false;
             conf.inner.rwkv_review_instant_order_enabled = true;
-            self.add_or_update_deck_config(&mut conf).unwrap();
-            deck.normal_mut().unwrap().config_id = conf.id.0;
-            self.add_or_update_deck(deck).unwrap();
+            self.attach_deck_config(deck, &mut conf).unwrap();
         }
 
         fn set_deck_rwkv_review_order_with_desired_retention(
@@ -663,9 +627,7 @@ mod test {
             conf.inner.rwkv_review_allow_same_day_review = allow_same_day_review;
             conf.inner.rwkv_review_min_intervening_reviews = 0;
             conf.inner.rwkv_review_min_elapsed_secs = 0;
-            self.add_or_update_deck_config(&mut conf).unwrap();
-            deck.normal_mut().unwrap().config_id = conf.id.0;
-            self.add_or_update_deck(deck).unwrap();
+            self.attach_deck_config(deck, &mut conf).unwrap();
         }
 
         fn set_deck_rwkv_review_order_with_repeat_guards(
@@ -684,9 +646,7 @@ mod test {
             conf.inner.rwkv_review_allow_same_day_review = true;
             conf.inner.rwkv_review_min_intervening_reviews = min_intervening_reviews;
             conf.inner.rwkv_review_min_elapsed_secs = min_elapsed_secs;
-            self.add_or_update_deck_config(&mut conf).unwrap();
-            deck.normal_mut().unwrap().config_id = conf.id.0;
-            self.add_or_update_deck(deck).unwrap();
+            self.attach_deck_config(deck, &mut conf).unwrap();
         }
 
         fn set_deck_rwkv_minimum_reviews(&mut self, deck: DeckId, minimum: u32) {
@@ -1195,9 +1155,7 @@ mod test {
         conf.inner.review_order = order as i32;
         conf.inner.rwkv_review_enabled = true;
         conf.inner.desired_retention = 0.9;
-        col.add_or_update_deck_config(&mut conf)?;
-        deck.normal_mut()?.config_id = conf.id.0;
-        col.add_or_update_deck(&mut deck)?;
+        col.attach_deck_config(&mut deck, &mut conf)?;
         let today = col.timing_today()?.days_elapsed as i32;
         let mut ids = Vec::new();
         for &(interval, elapsed_days, stability) in cards {
@@ -3617,9 +3575,7 @@ mod test {
         conf.inner.review_order = ReviewCardOrder::RetrievabilityAscending as i32;
         conf.inner.rwkv_review_enabled = true;
         conf.inner.rwkv_review_instant_order_enabled = false;
-        col.add_or_update_deck_config(&mut conf)?;
-        deck.normal_mut().unwrap().config_id = conf.id.0;
-        col.add_or_update_deck(&mut deck)?;
+        col.attach_deck_config(&mut deck, &mut conf)?;
 
         let timing = col.timing_today()?;
         let older_due_high_r = add_memory_state_card(
