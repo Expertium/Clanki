@@ -6,13 +6,6 @@ import { SimulateFsrsReviewRequest } from "@generated/anki/scheduler_pb";
 
 import { escapeSearchText } from "./lib";
 
-function workloadSearchForPreset(
-    deckNameForSearch: string,
-    presetName: string,
-): string {
-    return `deck:"${deckNameForSearch}" preset:"${escapeSearchText(presetName)}" -is:suspended`;
-}
-
 export function workloadRequestForPreset(
     baseRequest: SimulateFsrsReviewRequest,
     deckNameForSearch: string,
@@ -23,7 +16,8 @@ export function workloadRequestForPreset(
     // FSRS-7 only; empty means the FSRS-7 defaults (spec sched.fsrs7-only)
     request.params = inner.fsrsParams7;
     request.desiredRetention = inner.desiredRetention;
-    request.search = workloadSearchForPreset(deckNameForSearch, config.name);
+    const escapedPreset = escapeSearchText(config.name);
+    request.search = `deck:"${deckNameForSearch}" preset:"${escapedPreset}" -is:suspended`;
     request.workloadPresetLabel = config.name;
     request.historicalRetention = inner.historicalRetention;
     request.learningStepCount = inner.learnSteps.length;

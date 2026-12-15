@@ -5,6 +5,5 @@ import { congratsInfo } from "@generated/backend";
 import type { PageLoad } from "./$types";
 
 export const load = (async () => {
-    const info = await congratsInfo({});
-    return { info };
+    return { info: await congratsInfo({}) };
 }) satisfies PageLoad;

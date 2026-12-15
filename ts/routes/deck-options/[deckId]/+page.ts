@@ -7,14 +7,12 @@ import { DeckOptionsState } from "../lib";
 import type { PageLoad } from "./$types";
 
 export const load = (async ({ params }) => {
-    const deckId = Number(params.deckId);
-
-    const did = BigInt(deckId);
+    const did = BigInt(Number(params.deckId));
     const [info, simpleItems] = await Promise.all([
         getDeckConfigsForUpdate({ did }),
         loadSimpleItems(),
     ]);
-    const state = new DeckOptionsState(BigInt(did), info);
+    const state = new DeckOptionsState(did, info);
     state.simpleItems.set(simpleItems);
 
     return { state };

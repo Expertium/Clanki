@@ -23,12 +23,11 @@ export async function setupCongrats(): Promise<void> {
 
     const customMountPoint = document.getElementById("congrats");
     const info = await congratsInfo({});
-    const props = { info, refreshPeriodically: false };
-    mount(
-        CongratsPage, // use #congrats if it exists, otherwise entire body
-        { target: customMountPoint ?? document.body, props },
-    );
-    return;
+    mount(CongratsPage, {
+        // use #congrats if it exists, otherwise entire body
+        target: customMountPoint ?? document.body,
+        props: { info, refreshPeriodically: false },
+    });
 }
 
 setupCongrats();

@@ -44,31 +44,26 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const currentDeck = "\n\n" + tr.deckConfigDisplayOrderWillUseCurrentDeck();
 
+    const disabledByGather: Partial<Record<GatherOrder, number[]>> = {
+        [GatherOrder.RANDOM_NOTES]: [
+            // same as TEMPLATE
+            SortOrder.TEMPLATE_THEN_RANDOM,
+            // same as NO_SORT
+            SortOrder.RANDOM_NOTE_THEN_TEMPLATE,
+        ],
+        [GatherOrder.RANDOM_CARDS]: [
+            // same as TEMPLATE
+            SortOrder.TEMPLATE_THEN_RANDOM,
+            // not useful if siblings are not gathered together
+            SortOrder.RANDOM_NOTE_THEN_TEMPLATE,
+            // same as NO_SORT
+            SortOrder.RANDOM_CARD,
+        ],
+    };
+
     let disabledNewSortOrders: number[] = [];
     $: {
-        switch ($config.newCardGatherPriority) {
-            case GatherOrder.RANDOM_NOTES:
-                disabledNewSortOrders = [
-                    // same as TEMPLATE
-                    SortOrder.TEMPLATE_THEN_RANDOM,
-                    // same as NO_SORT
-                    SortOrder.RANDOM_NOTE_THEN_TEMPLATE,
-                ];
-                break;
-            case GatherOrder.RANDOM_CARDS:
-                disabledNewSortOrders = [
-                    // same as TEMPLATE
-                    SortOrder.TEMPLATE_THEN_RANDOM,
-                    // not useful if siblings are not gathered together
-                    SortOrder.RANDOM_NOTE_THEN_TEMPLATE,
-                    // same as NO_SORT
-                    SortOrder.RANDOM_CARD,
-                ];
-                break;
-            default:
-                disabledNewSortOrders = [];
-                break;
-        }
+        disabledNewSortOrders = disabledByGather[$config.newCardGatherPriority] ?? [];
 
         // disabled options aren't deselected automatically
         if (disabledNewSortOrders.includes($config.newCardSortOrder)) {
@@ -110,9 +105,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(Object.keys(help).indexOf(key));
     }
 </script>
 
@@ -135,12 +130,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.newCardGatherPriority}
                     choices={newGatherPriorityChoices()}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(help).indexOf("newGatherPriority"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("newGatherPriority")}>
                         {settings.newGatherPriority.title}
                     </SettingTitle>
                 </EnumSelectorRow>
@@ -155,12 +145,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     choices={newSortOrderChoices()}
                     disabledChoices={disabledNewSortOrders}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(help).indexOf("newCardSortOrder"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("newCardSortOrder")}>
                         {settings.newCardSortOrder.title}
                     </SettingTitle>
                 </EnumSelectorRow>
@@ -174,12 +159,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.newMix}
                     choices={reviewMixChoices()}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(help).indexOf("newReviewPriority"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("newReviewPriority")}>
                         {settings.newReviewPriority.title}
                     </SettingTitle>
                 </EnumSelectorRow>
@@ -193,12 +173,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.interdayLearningMix}
                     choices={reviewMixChoices()}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(help).indexOf("interdayStepPriority"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("interdayStepPriority")}>
                         {settings.interdayStepPriority.title}
                     </SettingTitle>
                 </EnumSelectorRow>
@@ -212,10 +187,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.reviewOrder}
                     choices={reviewOrderChoices($fsrs, rwkv)}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(Object.keys(help).indexOf("reviewSortOrder"))}
-                    >
+                    <SettingTitle on:click={() => openHelp("reviewSortOrder")}>
                         {settings.reviewSortOrder.title}
                     </SettingTitle>
                 </EnumSelectorRow>

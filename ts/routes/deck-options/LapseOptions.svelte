@@ -68,9 +68,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(Object.keys(settings).indexOf(key));
     }
 </script>
 
@@ -93,12 +93,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     bind:value={$config.relearnSteps}
                     defaultValue={defaults.relearnSteps}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("relearningSteps"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("relearningSteps")}>
                         {settings.relearningSteps.title}
                     </SettingTitle>
                 </StepsInputRow>
@@ -121,12 +116,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.leechThreshold}
                     min={1}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("leechThreshold"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("leechThreshold")}>
                         {settings.leechThreshold.title}
                     </SettingTitle>
                 </SpinBoxRow>
@@ -141,34 +131,24 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     choices={leechChoices()}
                     breakpoint="md"
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(Object.keys(settings).indexOf("leechAction"))}
-                    >
+                    <SettingTitle on:click={() => openHelp("leechAction")}>
                         {settings.leechAction.title}
                     </SettingTitle>
                 </EnumSelectorRow>
             </Item>
         {/if}
 
-        {#if $config.leechAction === DeckConfig_Config_LeechAction.SUSPEND}
-            {#if $shown("leechOnlyIfYoung", "section")}
-                <Item>
-                    <SwitchRow
-                        bind:value={$config.leechOnlyIfYoung}
-                        defaultValue={defaults.leechOnlyIfYoung}
-                    >
-                        <SettingTitle
-                            on:click={() =>
-                                openHelpModal(
-                                    Object.keys(settings).indexOf("leechOnlyIfYoung"),
-                                )}
-                        >
-                            {settings.leechOnlyIfYoung.title}
-                        </SettingTitle>
-                    </SwitchRow>
-                </Item>
-            {/if}
+        {#if $config.leechAction === DeckConfig_Config_LeechAction.SUSPEND && $shown("leechOnlyIfYoung", "section")}
+            <Item>
+                <SwitchRow
+                    bind:value={$config.leechOnlyIfYoung}
+                    defaultValue={defaults.leechOnlyIfYoung}
+                >
+                    <SettingTitle on:click={() => openHelp("leechOnlyIfYoung")}>
+                        {settings.leechOnlyIfYoung.title}
+                    </SettingTitle>
+                </SwitchRow>
+            </Item>
         {/if}
     </DynamicallySlottable>
 </TitledContainer>

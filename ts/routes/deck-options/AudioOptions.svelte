@@ -54,9 +54,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(Object.keys(settings).indexOf(key));
     }
 </script>
 
@@ -78,12 +78,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     bind:value={playAudio}
                     defaultValue={playAudioFromConfig(defaults)}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("disableAutoplay"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("disableAutoplay")}>
                         {settings.disableAutoplay.title}
                     </SettingTitle>
                 </SwitchRow>
@@ -97,12 +92,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     defaultValue={defaults.skipQuestionWhenReplayingAnswer}
                 >
                     <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf(
-                                    "skipQuestionWhenReplaying",
-                                ),
-                            )}
+                        on:click={() => openHelp("skipQuestionWhenReplaying")}
                     >
                         {settings.skipQuestionWhenReplaying.title}
                     </SettingTitle>

@@ -116,15 +116,8 @@ export type Placement = "simple" | "section";
 /** Every setting of the split once, in page order: the Simple section's,
  * then the others. ADVANCED_ONLY is not in it. */
 export function allSettings(): SettingKey[] {
-    const keys: SettingKey[] = [...CURATED];
-    for (const settings of Object.values(SECTIONS)) {
-        for (const key of settings) {
-            if (!keys.includes(key)) {
-                keys.push(key);
-            }
-        }
-    }
-    return keys;
+    const keys: SettingKey[] = [...CURATED, ...Object.values(SECTIONS).flat()];
+    return [...new Set(keys)];
 }
 
 export function deckOptionsItemId(key: SettingKey): string {

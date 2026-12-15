@@ -18,7 +18,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let refreshPeriodically = true;
 
     const congrats = tr.schedulingCongratulationsFinished();
-    let nextLearnMsg: string;
     $: nextLearnMsg = buildNextLearnMsg(info);
     const today_reviews = tr.schedulingTodayReviewLimitReached();
     const today_new = tr.schedulingTodayNewLimitReached();

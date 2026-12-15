@@ -53,10 +53,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     <option>0.5</option>
 </datalist>
 
-{#if collapsible}
-    <!-- The name toggles the expander; the "?" next to it opens the help
-         without toggling (spec deck-options.simple-view). -->
-    <details class="easy-days m-1">
+<svelte:element this={collapsible ? "details" : "div"} class="easy-days m-1">
+    {#if collapsible}
+        <!-- The name toggles the expander; the "?" next to it opens the help
+             without toggling (spec deck-options.simple-view). -->
         <summary>
             {tr.deckConfigEasyDaysTitle()}
             <button
@@ -68,26 +68,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 ?
             </button>
         </summary>
+    {/if}
 
-        <EasyDaysInput bind:values={$config.easyDaysPercentages} />
-        <Item>
-            <Warning warning={noNormalDay} />
-        </Item>
-        <Item>
-            <Warning warning={rescheduleWarning} />
-        </Item>
-    </details>
-{:else}
-    <div class="easy-days m-1">
-        <EasyDaysInput bind:values={$config.easyDaysPercentages} />
-        <Item>
-            <Warning warning={noNormalDay} />
-        </Item>
-        <Item>
-            <Warning warning={rescheduleWarning} />
-        </Item>
-    </div>
-{/if}
+    <EasyDaysInput bind:values={$config.easyDaysPercentages} />
+    <Item>
+        <Warning warning={noNormalDay} />
+    </Item>
+    <Item>
+        <Warning warning={rescheduleWarning} />
+    </Item>
+</svelte:element>
 
 <style>
     .easy-days summary {

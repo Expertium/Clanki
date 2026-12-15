@@ -53,9 +53,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     // Runs once the page is first shown and again after every switch.
     afterNavigate(() => {
-        globalThis.$deckOptions = new Promise((resolve, _reject) => {
-            resolve(page);
-        });
+        globalThis.$deckOptions = Promise.resolve(page);
         data.state.resolveOriginalConfigs();
         // Qt reads the page's generation number (the "g" parameter) from
         // this request's referrer, so a late answer from an earlier load or

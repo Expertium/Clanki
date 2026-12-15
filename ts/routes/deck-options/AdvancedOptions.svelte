@@ -103,19 +103,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
     let ignoreRevlogsBeforeWarningClass = "alert-warning";
     $: if (ignoreRevlogsBeforeCount) {
+        const { included, total } = ignoreRevlogsBeforeCount;
         // If there is less than a tenth of reviews included
-        if (
-            Number(ignoreRevlogsBeforeCount.included) /
-                Number(ignoreRevlogsBeforeCount.total) <
-            0.1
-        ) {
+        if (Number(included) / Number(total) < 0.1) {
             ignoreRevlogsBeforeWarningClass = "alert-danger";
-        } else if (
-            ignoreRevlogsBeforeCount.included != ignoreRevlogsBeforeCount.total
-        ) {
-            ignoreRevlogsBeforeWarningClass = "alert-warning";
         } else {
-            ignoreRevlogsBeforeWarningClass = "alert-info";
+            ignoreRevlogsBeforeWarningClass =
+                included != total ? "alert-warning" : "alert-info";
         }
     }
     $: ignoreRevlogsBeforeWarning = ignoreRevlogsBeforeCount
@@ -128,9 +122,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let modal: Modal;
     let carousel: Carousel;
 
-    function openHelpModal(index: number): void {
+    function openHelp(key: keyof typeof settings): void {
         modal.show();
-        carousel.to(index);
+        carousel.to(Object.keys(settings).indexOf(key));
     }
 </script>
 
@@ -153,12 +147,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     bind:value={$config.maximumReviewInterval}
                     defaultValue={defaults.maximumReviewInterval}
                 >
-                    <SettingTitle
-                        on:click={() =>
-                            openHelpModal(
-                                Object.keys(settings).indexOf("maximumInterval"),
-                            )}
-                    >
+                    <SettingTitle on:click={() => openHelp("maximumInterval")}>
                         {settings.maximumInterval.title}
                     </SettingTitle>
                 </MaximumIntervalInputRow>
@@ -172,14 +161,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         bind:value={$config.fsrsMinimumIntervalSecs}
                         defaultValue={defaults.fsrsMinimumIntervalSecs}
                     >
-                        <SettingTitle
-                            on:click={() =>
-                                openHelpModal(
-                                    Object.keys(settings).indexOf(
-                                        "fsrsMinimumInterval",
-                                    ),
-                                )}
-                        >
+                        <SettingTitle on:click={() => openHelp("fsrsMinimumInterval")}>
                             {settings.fsrsMinimumInterval.title}
                         </SettingTitle>
                     </MinimumIntervalInputRow>
@@ -206,12 +188,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         max={new Date().toLocaleDateString("en-CA")}
                     >
                         <SettingTitle
-                            on:click={() =>
-                                openHelpModal(
-                                    Object.keys(settings).indexOf(
-                                        "ignoreRevlogsBeforeMs",
-                                    ),
-                                )}
+                            on:click={() => openHelp("ignoreRevlogsBeforeMs")}
                         >
                             {tr.deckConfigIgnoreBefore()}
                         </SettingTitle>
