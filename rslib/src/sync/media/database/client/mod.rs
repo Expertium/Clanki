@@ -66,33 +66,21 @@ impl MediaDatabase {
     where
         F: FnOnce(&MediaDatabase) -> error::Result<R>,
     {
-        self.begin()?;
+        self.db.execute_batch("begin immediate")?;
 
         let mut res = func(self);
 
         if res.is_ok() {
-            if let Err(e) = self.commit() {
-                res = Err(e);
+            if let Err(e) = self.db.execute_batch("commit") {
+                res = Err(e.into());
             }
         }
 
         if res.is_err() {
-            self.rollback()?;
+            self.db.execute_batch("rollback")?;
         }
 
         res
-    }
-
-    fn begin(&self) -> error::Result<()> {
-        self.db.execute_batch("begin immediate").map_err(Into::into)
-    }
-
-    fn commit(&self) -> error::Result<()> {
-        self.db.execute_batch("commit").map_err(Into::into)
-    }
-
-    fn rollback(&self) -> error::Result<()> {
-        self.db.execute_batch("rollback").map_err(Into::into)
     }
 
     pub(crate) fn get_entry(&self, fname: &str) -> error::Result<Option<MediaEntry>> {
@@ -182,10 +170,10 @@ delete from media where fname=?",
         let mut stmt = self
             .db
             .prepare("select fname, mtime from media where csum is not null")?;
-        let map: std::result::Result<HashMap<String, i64>, rusqlite::Error> = stmt
+        let map = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect();
-        Ok(map?)
+            .collect::<rusqlite::Result<HashMap<String, i64>>>()?;
+        Ok(map)
     }
 
     /// Returns all filenames and checksums, where the checksum is not null.
@@ -222,22 +210,22 @@ delete from media where fname=?",
                 // the file AnkiWeb sent us wasn't normalized, so we need to record
                 // the old file name as a deletion
                 debug!("marking non-normalized file as deleted: {}", renamed);
-                let mut entry = MediaEntry {
+                let deleted = MediaEntry {
                     fname: renamed,
                     sha1: None,
                     mtime: 0,
                     sync_required: true,
                 };
-                self.set_entry(&entry)?;
+                self.set_entry(&deleted)?;
                 // and upload the new filename to ankiweb
                 debug!("marking renamed file as needing upload: {}", file.fname);
-                entry = MediaEntry {
+                let uploaded = MediaEntry {
                     fname: file.fname.to_string(),
                     sha1: Some(file.sha1),
                     mtime: file.mtime,
                     sync_required: true,
                 };
-                self.set_entry(&entry)?;
+                self.set_entry(&uploaded)?;
             } else {
                 // a normal addition
                 let entry = MediaEntry {
@@ -269,20 +257,13 @@ delete from media where fname=?",
 
 fn row_to_entry(row: &Row) -> rusqlite::Result<MediaEntry> {
     // map the string checksum into bytes
-    let sha1_str = row.get_ref(1)?.as_str_or_null()?;
-    let sha1_array = if let Some(s) = sha1_str {
+    let sha1 = row.get_ref(1)?.as_str_or_null()?.and_then(|s| {
         let mut arr = [0; 20];
-        match hex::decode_to_slice(s, arr.as_mut()) {
-            Ok(_) => Some(arr),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    // and return the entry
+        hex::decode_to_slice(s, &mut arr).ok().map(|_| arr)
+    });
     Ok(MediaEntry {
         fname: row.get(0)?,
-        sha1: sha1_array,
+        sha1,
         mtime: row.get(2)?,
         sync_required: row.get(3)?,
     })

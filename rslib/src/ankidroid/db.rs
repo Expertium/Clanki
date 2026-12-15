@@ -13,10 +13,6 @@ use anki_proto::ankidroid::DbResponse;
 use anki_proto::ankidroid::DbResult;
 use anki_proto::ankidroid::Row;
 use anki_proto::ankidroid::SqlValue;
-use itertools::FoldWhile;
-use itertools::FoldWhile::Continue;
-use itertools::FoldWhile::Done;
-use itertools::Itertools;
 use rusqlite::ToSql;
 use serde::Deserialize;
 
@@ -83,29 +79,28 @@ impl Sizable for DbResult {
 }
 
 pub(crate) fn select_next_slice<'a>(rows: impl Iterator<Item = &'a Row>) -> Vec<Row> {
-    select_slice_of_size(rows, get_max_page_size())
-        .into_inner()
-        .1
+    select_slice_of_size(rows, get_max_page_size()).1
 }
 
 fn select_slice_of_size<'a>(
-    mut rows: impl Iterator<Item = &'a Row>,
+    rows: impl Iterator<Item = &'a Row>,
     max_size: usize,
-) -> FoldWhile<(usize, Vec<Row>)> {
-    let init: Vec<Row> = Vec::new();
-    rows.fold_while((0, init), |mut acc, x| {
-        let new_size = acc.0 + x.estimate_size();
-        // If the accumulator is 0, but we're over the size: return a single result so
+) -> (usize, Vec<Row>) {
+    let mut size = 0;
+    let mut selected = Vec::new();
+    for row in rows {
+        let new_size = size + row.estimate_size();
+        // If the size is 0, but we're over the size: return a single result so
         // we don't loop forever. Theoretically, this shouldn't happen as data
         // should be reasonably sized
-        if new_size > max_size && acc.0 > 0 {
-            Done(acc)
-        } else {
-            // PERF: should be faster to return (size, numElements) then bulk copy/slice
-            acc.1.push(x.to_owned());
-            Continue((new_size, acc.1))
+        if new_size > max_size && size > 0 {
+            break;
         }
-    })
+        // PERF: should be faster to return (size, numElements) then bulk copy/slice
+        selected.push(row.to_owned());
+        size = new_size;
+    }
+    (size, selected)
 }
 
 type SequenceNumber = i32;
@@ -114,11 +109,9 @@ static HASHMAP: LazyLock<Mutex<HashMap<CollectionId, HashMap<SequenceNumber, DbR
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn flush_single_result(col: &Collection, sequence_number: i32) {
-    HASHMAP
-        .lock()
-        .unwrap()
-        .get_mut(&col.id_for_db_cache())
-        .map(|storage| storage.remove(&sequence_number));
+    if let Some(storage) = HASHMAP.lock().unwrap().get_mut(&col.id_for_db_cache()) {
+        storage.remove(&sequence_number);
+    }
 }
 
 pub(crate) fn flush_collection(col: &Collection) {
@@ -143,35 +136,28 @@ pub(crate) fn trim_and_cache_remaining(
     values: DbResult,
     sequence_number: i32,
 ) -> DbResponse {
-    let start_index = 0;
-
     // PERF: Could speed this up by not creating the vector and just calculating the
     // count
     let first_result = select_next_slice(values.rows.iter());
-
     let row_count = values.rows.len() as i32;
-    if first_result.len() < values.rows.len() {
-        let to_store = DbResponse {
-            result: Some(values),
-            sequence_number,
-            row_count,
-            start_index,
-        };
-        insert_cache(col, to_store);
 
-        DbResponse {
-            result: Some(DbResult { rows: first_result }),
-            sequence_number,
-            row_count,
-            start_index,
-        }
-    } else {
-        DbResponse {
-            result: Some(values),
-            sequence_number,
-            row_count,
-            start_index,
-        }
+    if first_result.len() < values.rows.len() {
+        insert_cache(
+            col,
+            DbResponse {
+                result: Some(values),
+                sequence_number,
+                row_count,
+                start_index: 0,
+            },
+        );
+    }
+
+    DbResponse {
+        result: Some(DbResult { rows: first_result }),
+        sequence_number,
+        row_count,
+        start_index: 0,
     }
 }
 
@@ -190,13 +176,15 @@ pub(crate) fn get_next(
     start_index: i64,
 ) -> Option<DbResponse> {
     let result = get_next_result(col, &sequence_number, start_index);
-
-    if let Some(resp) = result.as_ref() {
-        if resp.result.is_none() || resp.result.as_ref().unwrap().rows.is_empty() {
-            flush_single_result(col, sequence_number)
-        }
+    let empty = result
+        .as_ref()
+        .is_some_and(|resp| match resp.result.as_ref() {
+            Some(result) => result.rows.is_empty(),
+            None => true,
+        });
+    if empty {
+        flush_single_result(col, sequence_number);
     }
-
     result
 }
 
@@ -248,23 +236,22 @@ fn get_max_page_size() -> usize {
     *DB_COMMAND_PAGE_SIZE.lock().unwrap()
 }
 
-fn get_args(in_bytes: &[u8]) -> Result<DBArgs> {
-    let ret: DBArgs = serde_json::from_slice(in_bytes)?;
-    Ok(ret)
+fn execute_with_args(col: &Collection, json: &[u8]) -> Result<usize> {
+    let req: DBArgs = serde_json::from_slice(json)?;
+    let args: Vec<_> = req.args.iter().map(|a| a as &dyn ToSql).collect();
+    col.storage
+        .db
+        .execute(&req.sql, &args[..])
+        .map_err(Into::into)
 }
 
 pub(crate) fn insert_for_id(col: &Collection, json: &[u8]) -> Result<i64> {
-    let req = get_args(json)?;
-    let args: Vec<_> = req.args.iter().map(|a| a as &dyn ToSql).collect();
-    col.storage.db.execute(&req.sql, &args[..])?;
+    execute_with_args(col, json)?;
     Ok(col.storage.db.last_insert_rowid())
 }
 
-pub(crate) fn execute_for_row_count(col: &Collection, req: &[u8]) -> Result<i64> {
-    let req = get_args(req)?;
-    let args: Vec<_> = req.args.iter().map(|a| a as &dyn ToSql).collect();
-    let count = col.storage.db.execute(&req.sql, &args[..])?;
-    Ok(count as i64)
+pub(crate) fn execute_for_row_count(col: &Collection, json: &[u8]) -> Result<i64> {
+    Ok(execute_with_args(col, json)? as i64)
 }
 
 #[cfg(test)]
@@ -274,8 +261,6 @@ mod tests {
     use anki_proto::ankidroid::SqlValue;
 
     use super::*;
-    use crate::ankidroid::db::select_slice_of_size;
-    use crate::ankidroid::db::Sizable;
 
     fn gen_data() -> Vec<SqlValue> {
         vec![
@@ -319,7 +304,7 @@ mod tests {
         };
         let limit = 74 + 1; // two rows are 74
 
-        let result = select_slice_of_size(result.rows.iter(), limit).into_inner();
+        let result = select_slice_of_size(result.rows.iter(), limit);
 
         assert_eq!(
             2,
@@ -338,7 +323,7 @@ mod tests {
         let result = DbResult { rows: vec![row] };
         let limit = 1;
 
-        let result = select_slice_of_size(result.rows.iter(), limit).into_inner();
+        let result = select_slice_of_size(result.rows.iter(), limit);
 
         assert_eq!(
             1,

@@ -84,24 +84,21 @@ async fn fetch_release_info(
 
 fn release_is_downloaded(filename: &str, checksum: &str) -> Result<bool> {
     let output_path = release_path(filename)?;
-    if output_path.exists() {
-        let mut buf = [0; 64 * 1024];
-        let mut file = open_file(&output_path)?;
-        let mut digest = sha2::Sha256::new();
-        loop {
-            let count = match file.read(&mut buf) {
-                Ok(0) => break,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                result => result?,
-            };
-            digest.update(&buf[..count]);
-        }
-        let actual_checksum = hex::encode(digest.finalize());
-
-        Ok(actual_checksum == checksum)
-    } else {
-        Ok(false)
+    if !output_path.exists() {
+        return Ok(false);
     }
+    let mut buf = [0; 64 * 1024];
+    let mut file = open_file(&output_path)?;
+    let mut digest = sha2::Sha256::new();
+    loop {
+        let count = match file.read(&mut buf) {
+            Ok(0) => break,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        digest.update(&buf[..count]);
+    }
+    Ok(hex::encode(digest.finalize()) == checksum)
 }
 
 impl BackendGithubService for Backend {
@@ -157,8 +154,7 @@ impl BackendGithubService for Backend {
 
     fn download_release(&self, release: GithubRelease) -> Result<anki_proto::generic::String> {
         let mut progress = self.new_progress_handler::<DownloadUpdateProgress>();
-        let already_downloaded = release_is_downloaded(&release.filename, &release.checksum)?;
-        if !already_downloaded {
+        if !release_is_downloaded(&release.filename, &release.checksum)? {
             self.runtime_handle().block_on(async {
                 download_file(
                     &self.web_client(),

@@ -35,30 +35,17 @@ impl Collection {
             return Ok(None);
         }
         let limits = self.get_backup_limits();
-        if should_skip_backup(force, limits.minimum_interval_mins, backup_folder.as_ref())? {
-            Ok(None)
-        } else {
-            let tr = self.tr.clone();
-            self.storage.checkpoint()?;
-            let snapshot = new_tempfile_in_parent_of(&self.col_path)?;
-            copy_locked_db_file(&self.col_path, snapshot.path())?;
-            self.update_last_backup_timestamp()?;
-            Ok(Some(thread::spawn(move || {
-                backup_inner(snapshot, &backup_folder, limits, &tr)
-            })))
+        if !force && has_recent_backup(backup_folder.as_ref(), limits.minimum_interval_mins)? {
+            return Ok(None);
         }
-    }
-}
-
-fn should_skip_backup(
-    force: bool,
-    minimum_interval_mins: u32,
-    backup_folder: &Path,
-) -> Result<bool> {
-    if force {
-        Ok(false)
-    } else {
-        has_recent_backup(backup_folder, minimum_interval_mins)
+        let tr = self.tr.clone();
+        self.storage.checkpoint()?;
+        let snapshot = new_tempfile_in_parent_of(&self.col_path)?;
+        copy_locked_db_file(&self.col_path, snapshot.path())?;
+        self.update_last_backup_timestamp()?;
+        Ok(Some(thread::spawn(move || {
+            backup_inner(snapshot, &backup_folder, limits, &tr)
+        })))
     }
 }
 
@@ -89,13 +76,11 @@ fn backup_inner<P: AsRef<Path>>(
     limits: BackupLimits,
     tr: &I18n,
 ) -> Result<()> {
-    write_backup(snapshot.path(), backup_folder.as_ref(), tr)?;
+    let out_path = backup_folder
+        .as_ref()
+        .join(Local::now().format(BACKUP_FORMAT_STRING).to_string());
+    export_colpkg_from_file(out_path, snapshot.path(), tr)?;
     thin_backups(backup_folder, limits)
-}
-
-fn write_backup(col_path: &Path, backup_folder: &Path, tr: &I18n) -> Result<()> {
-    let out_path = backup_folder.join(format!("{}", Local::now().format(BACKUP_FORMAT_STRING)));
-    export_colpkg_from_file(out_path, col_path, tr)
 }
 
 fn thin_backups<P: AsRef<Path>>(backup_folder: P, limits: BackupLimits) -> Result<()> {
@@ -109,12 +94,6 @@ fn thin_backups<P: AsRef<Path>>(backup_folder: P, limits: BackupLimits) -> Resul
     }
 
     Ok(())
-}
-
-fn datetime_from_file_name(file_name: &str) -> Option<DateTime<Local>> {
-    NaiveDateTime::parse_from_str(file_name, BACKUP_FORMAT_STRING)
-        .ok()
-        .and_then(|datetime| Local.from_local_datetime(&datetime).latest())
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -140,18 +119,16 @@ impl Backup {
     fn month(&self) -> u32 {
         self.datetime.year() as u32 * 12 + self.datetime.month()
     }
-}
 
-impl Backup {
     fn from_entry(entry: DirEntry) -> Option<Self> {
-        entry
-            .file_name()
-            .to_str()
-            .and_then(datetime_from_file_name)
-            .map(|datetime| Self {
-                path: entry.path(),
-                datetime,
-            })
+        let file_name = entry.file_name();
+        let datetime = NaiveDateTime::parse_from_str(file_name.to_str()?, BACKUP_FORMAT_STRING)
+            .ok()
+            .and_then(|datetime| Local.from_local_datetime(&datetime).latest())?;
+        Some(Self {
+            path: entry.path(),
+            datetime,
+        })
     }
 }
 
@@ -413,9 +390,7 @@ mod test {
         }
 
         // limits reached; collect rest
-        backup_iter
-            .cloned()
-            .for_each(|backup| expected.push(backup));
+        expected.extend(backup_iter.cloned());
 
         let obsolete_backups =
             BackupFilter::new(today, limits).obsolete_backups(backups.into_iter());

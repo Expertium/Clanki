@@ -26,24 +26,18 @@ pub use crate::generated::All;
 pub trait Number: Into<FluentNumber> {
     fn round(self) -> Self;
 }
-impl Number for i32 {
-    #[inline]
-    fn round(self) -> Self {
-        self
-    }
+macro_rules! identity_round {
+    ($($ty:ty),*) => {$(
+        impl Number for $ty {
+            #[inline]
+            fn round(self) -> Self {
+                self
+            }
+        }
+    )*};
 }
-impl Number for i64 {
-    #[inline]
-    fn round(self) -> Self {
-        self
-    }
-}
-impl Number for u32 {
-    #[inline]
-    fn round(self) -> Self {
-        self
-    }
-}
+identity_round!(i32, i64, u32, u64, usize);
+
 impl Number for f32 {
     // round to 2 decimal places
     #[inline]
@@ -51,45 +45,22 @@ impl Number for f32 {
         (self * 100.0).round() / 100.0
     }
 }
-impl Number for u64 {
-    #[inline]
-    fn round(self) -> Self {
-        self
-    }
-}
-impl Number for usize {
-    #[inline]
-    fn round(self) -> Self {
-        self
-    }
-}
 
 fn remapped_lang_name(lang: &LanguageIdentifier) -> &str {
     let region = lang.region.as_ref().map(|v| v.as_str());
-    match lang.language.as_str() {
-        "en" => {
-            match region {
-                Some("GB") | Some("AU") => "en-GB",
-                // go directly to fallback
-                _ => "templates",
-            }
-        }
-        "zh" => match region {
-            Some("TW") | Some("HK") => "zh-TW",
-            _ => "zh-CN",
-        },
-        "pt" => {
-            if let Some("PT") = region {
-                "pt-PT"
-            } else {
-                "pt-BR"
-            }
-        }
-        "ga" => "ga-IE",
-        "hy" => "hy-AM",
-        "nb" => "nb-NO",
-        "sv" => "sv-SE",
-        other => other,
+    match (lang.language.as_str(), region) {
+        ("en", Some("GB") | Some("AU")) => "en-GB",
+        // go directly to fallback
+        ("en", _) => "templates",
+        ("zh", Some("TW") | Some("HK")) => "zh-TW",
+        ("zh", _) => "zh-CN",
+        ("pt", Some("PT")) => "pt-PT",
+        ("pt", _) => "pt-BR",
+        ("ga", _) => "ga-IE",
+        ("hy", _) => "hy-AM",
+        ("nb", _) => "nb-NO",
+        ("sv", _) => "sv-SE",
+        (other, _) => other,
     }
 }
 
@@ -212,23 +183,18 @@ impl<P: Translations> I18n<P> {
         langs
             .iter()
             .map(|lang| {
-                let mut buf = String::new();
-                let lang_name = remapped_lang_name(lang);
-                if let Some(strings) = P::STRINGS.get(lang_name) {
-                    if desired_modules.is_empty() {
-                        // empty list, provide all modules
-                        for value in strings.values() {
-                            buf.push_str(value)
-                        }
-                    } else {
-                        for module_name in desired_modules {
-                            if let Some(text) = strings.get(module_name.as_str()) {
-                                buf.push_str(text);
-                            }
-                        }
-                    }
+                let Some(strings) = P::STRINGS.get(remapped_lang_name(lang)) else {
+                    return String::new();
+                };
+                if desired_modules.is_empty() {
+                    // empty list, provide all modules
+                    strings.values().copied().collect()
+                } else {
+                    desired_modules
+                        .iter()
+                        .filter_map(|module_name| strings.get(module_name.as_str()).copied())
+                        .collect()
                 }
-                buf
             })
             .collect()
     }
@@ -236,16 +202,9 @@ impl<P: Translations> I18n<P> {
     /// This temporarily behaves like the older code; in the future we could
     /// either access each &str separately, or load them on demand.
     fn ftl_localized_text(lang: &LanguageIdentifier) -> Option<String> {
-        let lang = remapped_lang_name(lang);
-        if let Some(module) = P::STRINGS.get(lang) {
-            let mut text = String::new();
-            for module_text in module.values() {
-                text.push_str(module_text)
-            }
-            Some(text)
-        } else {
-            None
-        }
+        P::STRINGS
+            .get(remapped_lang_name(lang))
+            .map(|module| module.values().copied().collect())
     }
 
     pub fn template_only() -> Self {
@@ -271,21 +230,18 @@ impl<P: Translations> I18n<P> {
 
         let mut output_langs = vec![];
         for lang in input_langs {
-            // if the language is bundled in the binary
-            if let Some(text) = Self::ftl_localized_text(&lang).or_else(|| {
-                // when testing, allow missing translations
-                if cfg!(test) {
-                    Some(String::new())
-                } else {
-                    None
-                }
-            }) {
-                if let Some(bundle) = get_bundle_with_extra(&text, Some(lang.clone())) {
+            // if the language is bundled in the binary; when testing, allow
+            // missing translations
+            let text = Self::ftl_localized_text(&lang).or_else(|| cfg!(test).then(String::new));
+            let Some(text) = text else {
+                continue;
+            };
+            match get_bundle_with_extra(&text, Some(lang.clone())) {
+                Some(bundle) => {
                     bundles.push(bundle);
                     output_langs.push(lang);
-                } else {
-                    println!("Failed to create bundle for {:?}", lang.language)
                 }
+                None => println!("Failed to create bundle for {:?}", lang.language),
             }
         }
 
@@ -324,16 +280,12 @@ impl<P: Translations> I18n<P> {
 
     fn translate<'a>(&'a self, key: &str, args: Option<FluentArgs>) -> Cow<'a, str> {
         for bundle in &self.inner.lock().unwrap().bundles {
-            let msg = match bundle.get_message(key) {
-                Some(msg) => msg,
-                // not translated in this bundle
-                None => continue,
+            // skip if not translated in this bundle, or the value is empty
+            let Some(msg) = bundle.get_message(key) else {
+                continue;
             };
-
-            let pat = match msg.value() {
-                Some(val) => val,
-                // empty value
-                None => continue,
+            let Some(pat) = msg.value() else {
+                continue;
             };
 
             let mut errs = vec![];
@@ -371,22 +323,15 @@ struct I18nInner {
 // Simple number formatting implementation
 
 fn set_bundle_formatter_for_langs<T>(bundle: &mut FluentBundle<T>, langs: &[LanguageIdentifier]) {
-    let formatter = if want_comma_as_decimal_separator(langs) {
-        format_decimal_with_comma
+    if want_comma_as_decimal_separator(langs) {
+        bundle.set_formatter(Some(|val, _| format_number_values(val, Some(","))));
     } else {
-        format_decimal_with_period
-    };
-
-    bundle.set_formatter(Some(formatter));
+        bundle.set_formatter(Some(|val, _| format_number_values(val, None)));
+    }
 }
 
 fn first_available_num_format_locale(langs: &[LanguageIdentifier]) -> Option<Locale> {
-    for lang in langs {
-        if let Some(locale) = num_format_locale(lang) {
-            return Some(locale);
-        }
-    }
-    None
+    langs.iter().find_map(num_format_locale)
 }
 
 // try to locate a num_format locale for a given language identifier
@@ -403,27 +348,7 @@ fn num_format_locale(lang: &LanguageIdentifier) -> Option<Locale> {
 }
 
 fn want_comma_as_decimal_separator(langs: &[LanguageIdentifier]) -> bool {
-    let separator = if let Some(locale) = first_available_num_format_locale(langs) {
-        locale.decimal()
-    } else {
-        "."
-    };
-
-    separator == ","
-}
-
-fn format_decimal_with_comma(
-    val: &FluentValue,
-    _intl: &intl_memoizer::concurrent::IntlLangMemoizer,
-) -> Option<String> {
-    format_number_values(val, Some(","))
-}
-
-fn format_decimal_with_period(
-    val: &FluentValue,
-    _intl: &intl_memoizer::concurrent::IntlLangMemoizer,
-) -> Option<String> {
-    format_number_values(val, None)
+    first_available_num_format_locale(langs).is_some_and(|locale| locale.decimal() == ",")
 }
 
 #[inline]
@@ -431,12 +356,7 @@ fn format_number_values(val: &FluentValue, alt_separator: Option<&'static str>) 
     match val {
         FluentValue::Number(num) => {
             // create a string with desired maximum digits
-            let max_frac_digits = 2;
-            let with_max_precision = format!(
-                "{number:.precision$}",
-                number = num.value,
-                precision = max_frac_digits
-            );
+            let with_max_precision = format!("{:.2}", num.value);
 
             // remove any excess trailing zeros
             let mut val: Cow<str> = with_max_precision.trim_end_matches('0').into();
