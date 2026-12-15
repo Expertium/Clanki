@@ -9,44 +9,38 @@ from anki.consts import *
 from tests.shared import getEmptyCol, isNearCutoff
 
 
-class DummyCollection:
-    def weakref(self):
-        return None
+def _add_note(col, front: str, back: str, tags: tuple[str, ...] = ()):
+    note = col.newNote()
+    note["Front"] = front
+    note["Back"] = back
+    note.tags.extend(tags)
+    col.addNote(note)
+    return note
+
+
+def _replace(col, note_ids, search, replacement, **kwargs):
+    return col.find_and_replace(
+        note_ids=note_ids, search=search, replacement=replacement, **kwargs
+    ).count
 
 
 def test_find_cards():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "dog"
-    note["Back"] = "cat"
-    note.tags.append("monkey animal_1 * %")
-    col.addNote(note)
+    note = _add_note(col, "dog", "cat", ("monkey animal_1 * %",))
     n1id = note.id
     firstCardId = note.cards()[0].id
-    note = col.newNote()
-    note["Front"] = "goats are fun"
-    note["Back"] = "sheep"
-    note.tags.append("sheep goat horse animal11")
-    col.addNote(note)
+    note = _add_note(col, "goats are fun", "sheep", ("sheep goat horse animal11",))
     n2id = note.id
-    note = col.newNote()
-    note["Front"] = "cat"
-    note["Back"] = "sheep"
-    note.tags.append("conjunção größte")
-    col.addNote(note)
+    note = _add_note(col, "cat", "sheep", ("conjunção größte",))
     catCard = note.cards()[0]
-    m = col.models.current()
-    m = col.models.copy(m)
     mm = col.models
+    m = mm.copy(mm.current())
     t = mm.new_template("Reverse")
     t["qfmt"] = "{{Back}}"
     t["afmt"] = "{{Front}}"
     mm.add_template(m, t)
     mm.save(m)
-    note = col.newNote()
-    note["Front"] = "test"
-    note["Back"] = "foo bar"
-    col.addNote(note)
+    note = _add_note(col, "test", "foo bar")
     latestCardIds = [c.id for c in note.cards()]
     # tag searches
     assert len(col.find_cards("tag:*")) == 5
@@ -73,7 +67,6 @@ def test_find_cards():
     assert len(col.find_cards("tag:nc:conjuncao tag:nc:groste")) == 1
     # text searches
     assert len(col.find_cards("cat")) == 2
-    assert len(col.find_cards("cat -dog")) == 1
     assert len(col.find_cards("cat -dog")) == 1
     assert len(col.find_cards("are goats")) == 1
     assert len(col.find_cards('"are goats"')) == 0
@@ -125,14 +118,9 @@ def test_find_cards():
     assert col.find_cards("", order=True)[0] == firstCardId
     col.set_config(BrowserConfig.CARDS_SORT_BACKWARDS_KEY, True)
     assert col.find_cards("", order=True)[0] in latestCardIds
-    assert (
-        col.find_cards("", order=col.get_browser_column("cardDue"), reverse=False)[0]
-        == firstCardId
-    )
-    assert (
-        col.find_cards("", order=col.get_browser_column("cardDue"), reverse=True)[0]
-        != firstCardId
-    )
+    card_due = col.get_browser_column("cardDue")
+    assert col.find_cards("", order=card_due, reverse=False)[0] == firstCardId
+    assert col.find_cards("", order=card_due, reverse=True)[0] != firstCardId
     # model
     assert len(col.find_cards("note:basic")) == 3
     assert len(col.find_cards("-note:basic")) == 2
@@ -145,10 +133,7 @@ def test_find_cards():
     assert len(col.find_cards("deck:*EFAULT")) == 5
     assert len(col.find_cards("deck:*cefault")) == 0
     # full search
-    note = col.newNote()
-    note["Front"] = "hello<b>world</b>"
-    note["Back"] = "abc"
-    col.addNote(note)
+    note = _add_note(col, "hello<b>world</b>", "abc")
     # as it's the sort field, it matches
     assert len(col.find_cards("helloworld")) == 2
     # assert len(col.find_cards("helloworld", full=True)) == 2
@@ -234,72 +219,38 @@ def test_find_cards():
 
 def test_findReplace():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "foo"
-    note["Back"] = "bar"
-    col.addNote(note)
-    note2 = col.newNote()
-    note2["Front"] = "baz"
-    note2["Back"] = "foo"
-    col.addNote(note2)
+    note = _add_note(col, "foo", "bar")
+    note2 = _add_note(col, "baz", "foo")
     nids = [note.id, note2.id]
     # should do nothing
-    assert (
-        col.find_and_replace(note_ids=nids, search="abc", replacement="123").count == 0
-    )
+    assert _replace(col, nids, "abc", "123") == 0
     # global replace
-    assert (
-        col.find_and_replace(note_ids=nids, search="foo", replacement="qux").count == 2
-    )
+    assert _replace(col, nids, "foo", "qux") == 2
     note.load()
     assert note["Front"] == "qux"
     note2.load()
     assert note2["Back"] == "qux"
     # single field replace
-    assert (
-        col.find_and_replace(
-            note_ids=nids, search="qux", replacement="foo", field_name="Front"
-        ).count
-        == 1
-    )
+    assert _replace(col, nids, "qux", "foo", field_name="Front") == 1
     note.load()
     assert note["Front"] == "foo"
     note2.load()
     assert note2["Back"] == "qux"
     # regex replace
-    assert (
-        col.find_and_replace(note_ids=nids, search="B.r", replacement="reg").count == 0
-    )
+    assert _replace(col, nids, "B.r", "reg") == 0
     note.load()
     assert note["Back"] != "reg"
-    assert (
-        col.find_and_replace(
-            note_ids=nids, search="B.r", replacement="reg", regex=True
-        ).count
-        == 1
-    )
+    assert _replace(col, nids, "B.r", "reg", regex=True) == 1
     note.load()
     assert note["Back"] == "reg"
 
 
 def test_findDupes():
     col = getEmptyCol()
-    note = col.newNote()
-    note["Front"] = "foo"
-    note["Back"] = "bar"
-    col.addNote(note)
-    note2 = col.newNote()
-    note2["Front"] = "baz"
-    note2["Back"] = "bar"
-    col.addNote(note2)
-    note3 = col.newNote()
-    note3["Front"] = "quux"
-    note3["Back"] = "bar"
-    col.addNote(note3)
-    note4 = col.newNote()
-    note4["Front"] = "quuux"
-    note4["Back"] = "nope"
-    col.addNote(note4)
+    _add_note(col, "foo", "bar")
+    _add_note(col, "baz", "bar")
+    _add_note(col, "quux", "bar")
+    _add_note(col, "quuux", "nope")
     r = col.find_dupes("Back")
     assert r[0][0] == "bar"
     assert len(r[0][1]) == 3

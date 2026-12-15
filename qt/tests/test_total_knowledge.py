@@ -112,6 +112,16 @@ def rwkv_history(monkeypatch: pytest.MonkeyPatch) -> FakeRuntime:
     return runtime
 
 
+def _patch_history(
+    monkeypatch: pytest.MonkeyPatch, history: Callable[..., Any]
+) -> None:
+    monkeypatch.setattr(
+        aqt.rwkv_scheduler,
+        "_historical_rwkv_review_inputs",
+        takes_the_real_arguments(history),
+    )
+
+
 def fake_mw() -> Any:
     # resets: card 1 on day 7, card 3 (not in the search) on day 8
     resets = [(review_id(7), 1), (review_id(8), 3)]
@@ -359,11 +369,7 @@ def test_a_closed_page_stops_the_job_while_the_history_is_built(
         reached_rows.append(2000)  # never reached
         raise AssertionError("the build went on after the page closed")
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "_historical_rwkv_review_inputs",
-        takes_the_real_arguments(history),
-    )
+    _patch_history(monkeypatch, history)
     with pytest.raises(InterruptedError):
         total_knowledge._compute(fake_mw(), job, frozenset({1, 2}))
     assert reached_rows == []
@@ -376,11 +382,7 @@ def test_a_page_closed_before_the_job_starts_builds_no_history(
     job = total_knowledge._Job(job_id=1, key=(), curve=False)
     job.cancel_event.set()
     built = []
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "_historical_rwkv_review_inputs",
-        lambda reviewer, **kwargs: built.append(1),
-    )
+    _patch_history(monkeypatch, lambda reviewer, **kwargs: built.append(1))
     with pytest.raises(InterruptedError):
         total_knowledge._compute(fake_mw(), job, frozenset({1, 2}))
     assert built == []
@@ -406,11 +408,7 @@ def test_a_closed_page_stops_the_history_query_between_its_parts(
         parts_run.append(2)  # never reached
         raise AssertionError("the query went on after the page closed")
 
-    monkeypatch.setattr(
-        aqt.rwkv_scheduler,
-        "_historical_rwkv_review_inputs",
-        takes_the_real_arguments(history),
-    )
+    _patch_history(monkeypatch, history)
     with pytest.raises(InterruptedError):
         total_knowledge._compute(fake_mw(), job, frozenset({1, 2}))
     assert parts_run == [1]

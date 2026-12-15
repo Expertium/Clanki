@@ -109,6 +109,10 @@ class Harness:
         self.values.fill(card_id, row, 1, 2)  # type: ignore[arg-type]
         return row
 
+    def draw_and_settle(self, card_id: int = 1) -> None:
+        self.fill(card_id)
+        self.run_timers()
+
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
@@ -152,8 +156,7 @@ def test_rwkv_instant_rows_get_the_rating_heads_r_and_no_stability(
     harness.results = {
         1: RwkvBrowserValue(retrievability=0.5, s90=None, elapsed_seconds=40 * DAY)
     }
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     row = harness.fill(1)
     assert [cell.text for cell in row.cells] == ["front", "50%", ""]
 
@@ -162,13 +165,11 @@ def test_rwkv_instant_rows_get_the_rating_heads_r_and_no_stability(
 def test_a_card_rwkv_has_no_value_for_stays_blank(clock: list[float]) -> None:
     harness = Harness("rwkvCurve")
     harness.results = {}
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     assert [cell.text for cell in harness.fill(1).cells] == ["front", "", ""]
     # and it is not asked for again on every draw
     clock[0] += 5 * MINUTE
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     assert harness.computed == [[1]]
 
 
@@ -178,8 +179,7 @@ def test_a_change_of_the_collection_makes_every_value_stale(clock: list[float]) 
     harness.results = {
         1: RwkvBrowserValue(retrievability=0.5, s90=None, elapsed_seconds=40 * DAY)
     }
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     harness.values.collection_changed()
     harness.results[1] = replace(harness.results[1], retrievability=0.4)
     # the old text stays until the new value arrives
@@ -201,17 +201,14 @@ def test_a_value_is_recomputed_once_its_time_tolerance_has_passed(
     harness.results = {
         1: RwkvBrowserValue(retrievability=0.5, s90=None, elapsed_seconds=elapsed)
     }
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     # a card reviewed under ten minutes ago is still not recomputed by the
     # draw its own value causes
     clock[0] += fresh_for - 0.5
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     assert harness.computed == [[1]]
     clock[0] += 1.0
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     assert harness.computed == [[1], [1]]
 
 
@@ -222,11 +219,9 @@ def test_a_new_day_makes_every_value_stale(clock: list[float]) -> None:
     harness.results = {
         1: RwkvBrowserValue(retrievability=0.5, s90=None, elapsed_seconds=40 * DAY)
     }
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     clock[0] += 11
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     assert harness.computed == [[1], [1]]
 
 
@@ -255,8 +250,7 @@ def test_a_switch_of_algorithm_drops_the_values(clock: list[float]) -> None:
     harness.results = {
         1: RwkvBrowserValue(retrievability=0.5, s90=None, elapsed_seconds=40 * DAY)
     }
-    harness.fill(1)
-    harness.run_timers()
+    harness.draw_and_settle(1)
     harness.algorithm = "rwkvCurve"
     harness.values.refresh_algorithm()
     assert harness.fill(1).cells[1].text == ""
@@ -411,8 +405,7 @@ def test_a_row_from_an_older_column_layout_is_left_alone(clock: list[float]) -> 
         7: RwkvBrowserValue(retrievability=0.95, s90=318.0, elapsed_seconds=40 * DAY)
     }
     # ask for the value and let the background work finish
-    harness.fill(7)
-    harness.run_timers()
+    harness.draw_and_settle(7)
     assert harness.changed == [[7]]
 
     # now the same card is drawn in a row of two cells, while Retrievability

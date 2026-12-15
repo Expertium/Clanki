@@ -16,6 +16,7 @@ import anki.lang
 # aqt.overview reads translated strings at import time
 anki.lang.set_lang("en")
 
+import aqt.overview  # noqa: E402
 from aqt.overview import Overview  # noqa: E402
 
 
@@ -25,13 +26,7 @@ def _overview_with_counts(
     new_count: int = 0,
     learning_count: int = 0,
     review_count: int = 0,
-    deck_new: int | None = None,
-    deck_learn: int | None = None,
-    deck_review: int | None = None,
 ) -> Any:
-    deck_new = new_count if deck_new is None else deck_new
-    deck_learn = learning_count if deck_learn is None else deck_learn
-    deck_review = review_count if deck_review is None else deck_review
     return cast(
         Any,
         SimpleNamespace(
@@ -40,7 +35,12 @@ def _overview_with_counts(
                 button=lambda *args, **kwargs: "",
                 col=SimpleNamespace(
                     sched=SimpleNamespace(
-                        counts=lambda: (new_count, learning_count, review_count)
+                        counts=lambda: (new_count, learning_count, review_count),
+                        deck_due_counts=lambda _did: SimpleNamespace(
+                            new_count=new_count,
+                            learn_count=learning_count,
+                            review_count=review_count,
+                        ),
                     ),
                     decks=SimpleNamespace(get_current_id=lambda: 1),
                     v3_scheduler=lambda: True,
@@ -51,19 +51,11 @@ def _overview_with_counts(
     )
 
 
-def _with_deck_counts(ov: Any, *, new: int, learn: int, review: int) -> Any:
-    ov.mw.col.sched.deck_due_counts = lambda _did: SimpleNamespace(
-        new_count=new, learn_count=learn, review_count=review
-    )
-    return ov
-
-
 def test_overview_table_sums_learn_into_due_in_simple_mode() -> None:
     """Pins spec/ui.md#ui.simple-mode-deck-counts."""
     ov = _overview_with_counts(
         advanced=False, new_count=3, learning_count=4, review_count=5
     )
-    ov = _with_deck_counts(ov, new=3, learn=4, review=5)
 
     table = Overview._table(ov)
 
@@ -77,7 +69,6 @@ def test_overview_table_keeps_learn_and_due_separate_in_advanced_mode() -> None:
     ov = _overview_with_counts(
         advanced=True, new_count=3, learning_count=4, review_count=5
     )
-    ov = _with_deck_counts(ov, new=3, learn=4, review=5)
 
     table = Overview._table(ov)
 
@@ -92,7 +83,6 @@ def test_overview_table_keeps_pending_rwkv_ellipsis_in_simple_mode() -> None:
     ov = _overview_with_counts(
         advanced=False, new_count=3, learning_count=4, review_count=5
     )
-    ov = _with_deck_counts(ov, new=3, learn=4, review=5)
     ov._rwkv_counts_pending = True
 
     table = Overview._table(ov)
@@ -169,8 +159,6 @@ def test_overview_mode_redraw_repaints_the_page_and_the_bottom_bar() -> None:
 def _overview_refresh_in_flight(monkeypatch: Any) -> tuple[Any, list[Any]]:
     """An overview whose count refresh has started and not returned yet: the
     QueryOp is held, so the test decides when its success runs."""
-    import aqt.overview
-
     ops: list[Any] = []
 
     class HeldQueryOp:

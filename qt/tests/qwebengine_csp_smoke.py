@@ -234,9 +234,28 @@ class SmokeServer(ThreadingHTTPServer):
         self.remote_port = remote_port
 
 
-class MainRequestHandler(BaseHTTPRequestHandler):
+class SmokeRequestHandler(BaseHTTPRequestHandler):
     server: SmokeServer
 
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def _send_bytes(
+        self,
+        body: bytes,
+        content_type: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class MainRequestHandler(SmokeRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         port = self.server.server_port
@@ -381,9 +400,6 @@ try {
             self._send_bytes(b"{}", "application/json")
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
-
-    def log_message(self, format: str, *args: object) -> None:
-        pass
 
     def _send_host_page(self, csp: str | None) -> None:
         assert self.server.remote_port is not None
@@ -541,46 +557,18 @@ if (window.top === window) {
             {"Content-Security-Policy": UNTRUSTED_MEDIA_CSP},
         )
 
-    def _send_bytes(
-        self,
-        body: bytes,
-        content_type: str,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        for key, value in (headers or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        self.wfile.write(body)
 
-
-class RemoteRequestHandler(BaseHTTPRequestHandler):
-    server: SmokeServer
-
+class RemoteRequestHandler(SmokeRequestHandler):
     def do_GET(self) -> None:
-        if urlparse(self.path).path == "/remote-style.css":
+        path = urlparse(self.path).path
+        if path == "/remote-style.css":
             self.server.state.record_remote_style_request()
-            body = b"rect { opacity: 1 }"
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/css")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        elif urlparse(self.path).path == "/remote-frame":
+            self._send_bytes(b"rect { opacity: 1 }", "text/css")
+        elif path == "/remote-frame":
             self.server.state.record_remote_frame_request()
-            body = b"<!doctype html><p>remote frame</p>"
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._send_bytes(b"<!doctype html><p>remote frame</p>", "text/html")
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
-
-    def log_message(self, format: str, *args: object) -> None:
-        pass
 
 
 def _start_server(server: SmokeServer) -> threading.Thread:
@@ -743,27 +731,14 @@ def _report_failure(
         print("\nConsole messages:", file=sys.stderr)
         for message in page.console_messages:
             print(f"- {message}", file=sys.stderr)
-    print("\nEvents:", json.dumps(snapshot.events, indent=2), file=sys.stderr)
-    print(
-        "\nMedia requests:",
-        json.dumps(snapshot.media_requests, indent=2),
-        file=sys.stderr,
-    )
-    print(
-        "\nScript hits:",
-        json.dumps(snapshot.script_hits, indent=2),
-        file=sys.stderr,
-    )
-    print(
-        "\nFramed document requests:",
-        json.dumps(snapshot.io_requests, indent=2),
-        file=sys.stderr,
-    )
-    print(
-        "\nFramed document API hits:",
-        json.dumps(snapshot.io_api_hits, indent=2),
-        file=sys.stderr,
-    )
+    for title, value in (
+        ("Events", snapshot.events),
+        ("Media requests", snapshot.media_requests),
+        ("Script hits", snapshot.script_hits),
+        ("Framed document requests", snapshot.io_requests),
+        ("Framed document API hits", snapshot.io_api_hits),
+    ):
+        print(f"\n{title}:", json.dumps(value, indent=2), file=sys.stderr)
     print(file=sys.stderr)
 
 

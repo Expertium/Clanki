@@ -62,10 +62,35 @@ class _Timer:
         pass
 
 
-def test_the_collection_sync_names_ankiweb_and_offers_cancel(monkeypatch) -> None:
-    mw = _mw()
+def _patch_qt(monkeypatch) -> None:
     monkeypatch.setattr(aqt.sync, "QTimer", _Timer)
     monkeypatch.setattr(aqt.sync, "qconnect", lambda _signal, _handler: None)
+
+
+def _normal_sync_mw(
+    monkeypatch, *, tooltips: list[dict[str, Any]] | None = None
+) -> tuple[Any, list[Any]]:
+    done: list[Any] = []
+    mw = _mw()
+    mw.taskman = SimpleNamespace(
+        with_progress=lambda _task, on_done, **_kwargs: done.append(on_done)
+    )
+    mw.col._load_scheduler = lambda: None
+    mw.pm.set_host_number = lambda _number: None
+    mw.media_syncer = SimpleNamespace(start_monitoring=lambda: None)
+    _patch_qt(monkeypatch)
+    if tooltips is None:
+        monkeypatch.setattr(aqt.sync, "tooltip", lambda **_kwargs: None)
+    else:
+        monkeypatch.setattr(
+            aqt.sync, "tooltip", lambda **kwargs: tooltips.append(kwargs)
+        )
+    return mw, done
+
+
+def test_the_collection_sync_names_ankiweb_and_offers_cancel(monkeypatch) -> None:
+    mw = _mw()
+    _patch_qt(monkeypatch)
 
     aqt.sync.sync_collection(mw, lambda: None)
 
@@ -111,17 +136,7 @@ def _finish_normal_sync(monkeypatch, out: Any) -> list[dict[str, Any]]:
     """Runs sync_collection up to the server's answer `out`; returns the
     tooltips it showed."""
     tooltips: list[dict[str, Any]] = []
-    done: list[Any] = []
-    mw = _mw()
-    mw.taskman = SimpleNamespace(
-        with_progress=lambda _task, on_done, **_kwargs: done.append(on_done)
-    )
-    mw.col._load_scheduler = lambda: None
-    mw.pm.set_host_number = lambda _number: None
-    mw.media_syncer = SimpleNamespace(start_monitoring=lambda: None)
-    monkeypatch.setattr(aqt.sync, "QTimer", _Timer)
-    monkeypatch.setattr(aqt.sync, "qconnect", lambda _signal, _handler: None)
-    monkeypatch.setattr(aqt.sync, "tooltip", lambda **kwargs: tooltips.append(kwargs))
+    mw, done = _normal_sync_mw(monkeypatch, tooltips=tooltips)
 
     aqt.sync.sync_collection(mw, lambda: None)
     done[0](SimpleNamespace(result=lambda: out))
@@ -169,15 +184,7 @@ def test_a_sync_that_must_not_ask_leaves_a_full_sync_to_the_user(
 
     asked: list[object] = []
     monkeypatch.setattr(aqt.sync, "full_sync", lambda *args: asked.append(args))
-    done: list[object] = []
-    mw = _mw()
-    mw.taskman = SimpleNamespace(
-        with_progress=lambda _task, on_done, **_kwargs: done.append(on_done)
-    )
-    mw.col._load_scheduler = lambda: None
-    mw.pm.set_host_number = lambda _number: None
-    monkeypatch.setattr(aqt.sync, "QTimer", _Timer)
-    monkeypatch.setattr(aqt.sync, "qconnect", lambda _signal, _handler: None)
+    mw, done = _normal_sync_mw(monkeypatch)
     out = SyncOutput(required=SyncOutput.FULL_SYNC)
     finished: list[bool] = []
 
@@ -200,17 +207,7 @@ def test_a_finished_sync_passes_on_the_times_it_began_and_ended_with(
     to the other."""
     from anki.sync import SyncOutput
 
-    done: list[object] = []
-    mw = _mw()
-    mw.taskman = SimpleNamespace(
-        with_progress=lambda _task, on_done, **_kwargs: done.append(on_done)
-    )
-    mw.col._load_scheduler = lambda: None
-    mw.pm.set_host_number = lambda _number: None
-    mw.media_syncer = SimpleNamespace(start_monitoring=lambda: None)
-    monkeypatch.setattr(aqt.sync, "QTimer", _Timer)
-    monkeypatch.setattr(aqt.sync, "qconnect", lambda _signal, _handler: None)
-    monkeypatch.setattr(aqt.sync, "tooltip", lambda **_kwargs: None)
+    mw, done = _normal_sync_mw(monkeypatch)
     changes: list[aqt.sync.RemoteCollectionChanges] = []
 
     aqt.sync.sync_collection(
@@ -260,35 +257,20 @@ def test_a_full_sync_stops_the_background_passes_first(monkeypatch) -> None:
     began."""
     from aqt import rwkv_scheduler
 
-    monkeypatch.setattr(aqt.sync, "QTimer", _Timer)
-    monkeypatch.setattr(aqt.sync, "qconnect", lambda _signal, _handler: None)
-    monkeypatch.setattr(
-        aqt.sync.gui_hooks, "collection_will_temporarily_close", lambda _col: None
-    )
+    _patch_full_sync_base(monkeypatch)
     for full_sync in (aqt.sync.full_download, aqt.sync.full_upload):
         order: list[str] = []
-        monkeypatch.setattr(
-            rwkv_scheduler, "begin_full_sync", lambda mw: order.append("stop passes")
-        )
-        monkeypatch.setattr(
-            rwkv_scheduler,
-            "wait_for_background_work_before_full_sync",
-            lambda col: order.append("wait for passes"),
-        )
-        monkeypatch.setattr(
-            rwkv_scheduler,
-            "full_sync_reopened",
-            lambda mw: order.append("passes may run"),
-        )
-        monkeypatch.setattr(
-            rwkv_scheduler, "full_sync_finished", lambda mw: order.append("flag back")
-        )
+        for name, label in (
+            ("begin_full_sync", "stop passes"),
+            ("wait_for_background_work_before_full_sync", "wait for passes"),
+            ("full_sync_reopened", "passes may run"),
+            ("full_sync_finished", "flag back"),
+        ):
+            monkeypatch.setattr(rwkv_scheduler, name, _order_record(order, label))
         mw = _full_sync_mw(order)
 
         full_sync(mw, None, lambda _changed: order.append("post-sync work"))
-        task, on_done = mw.tasks[0]
-        task()
-        on_done(SimpleNamespace(result=lambda: None))
+        _finish_full_sync(mw, lambda: None)
 
         steps = [step for step in order if step != "backup"]
         assert steps == [
@@ -308,38 +290,42 @@ def test_a_full_sync_stops_the_background_passes_first(monkeypatch) -> None:
         ], full_sync.__name__
 
 
-def _patch_full_sync_rwkv(monkeypatch, order: list[str], *, kept: bool) -> None:
-    from aqt import rwkv_scheduler
-
-    monkeypatch.setattr(aqt.sync, "QTimer", _Timer)
-    monkeypatch.setattr(aqt.sync, "qconnect", lambda _signal, _handler: None)
+def _patch_full_sync_base(monkeypatch) -> None:
+    _patch_qt(monkeypatch)
     monkeypatch.setattr(
         aqt.sync.gui_hooks, "collection_will_temporarily_close", lambda _col: None
     )
-    monkeypatch.setattr(rwkv_scheduler, "begin_full_sync", lambda mw: None)
-    monkeypatch.setattr(
-        rwkv_scheduler, "wait_for_background_work_before_full_sync", lambda col: None
-    )
-    monkeypatch.setattr(
-        rwkv_scheduler,
-        "full_sync_reopened",
-        lambda mw: order.append("passes may run"),
-    )
+
+
+def _finish_full_sync(mw: Any, result: Any) -> None:
+    task, on_done = mw.tasks[0]
+    task()
+    on_done(SimpleNamespace(result=result))
+
+
+def _order_record(order: list[str], label: str) -> Any:
+    return lambda *_args: order.append(label)
+
+
+def _patch_full_sync_rwkv(monkeypatch, order: list[str], *, kept: bool) -> None:
+    from aqt import rwkv_scheduler
+
+    _patch_full_sync_base(monkeypatch)
+    for name in ("begin_full_sync", "wait_for_background_work_before_full_sync"):
+        monkeypatch.setattr(rwkv_scheduler, name, lambda *_args: None)
 
     def keep(_mw: Any) -> bool:
         order.append("keep the state")
         return kept
 
     monkeypatch.setattr(rwkv_scheduler, "keep_rwkv_state_through_reopen", keep)
-    monkeypatch.setattr(
-        rwkv_scheduler, "drop_unused_rwkv_state_keep", lambda mw: order.append("drop")
-    )
-    monkeypatch.setattr(
-        rwkv_scheduler, "full_sync_finished", lambda mw: order.append("flag back")
-    )
-    monkeypatch.setattr(
-        aqt.sync, "handle_sync_error", lambda _mw, _err: order.append("error shown")
-    )
+    for target, name, label in (
+        (rwkv_scheduler, "full_sync_reopened", "passes may run"),
+        (rwkv_scheduler, "drop_unused_rwkv_state_keep", "drop"),
+        (rwkv_scheduler, "full_sync_finished", "flag back"),
+        (aqt.sync, "handle_sync_error", "error shown"),
+    ):
+        monkeypatch.setattr(target, name, _order_record(order, label))
 
 
 @pytest.mark.parametrize("kept", [True, False])
@@ -362,9 +348,7 @@ def test_a_full_upload_keeps_the_rwkv_state_through_its_reopen(
             raise Exception("upload failed")
 
     aqt.sync.full_upload(mw, None, lambda _changed: order.append("post-sync work"))
-    task, on_done = mw.tasks[0]
-    task()
-    on_done(SimpleNamespace(result=result))
+    _finish_full_sync(mw, result)
 
     assert order[order.index("reopen after an upload") :] == [
         "reopen after an upload",
@@ -388,9 +372,7 @@ def test_a_full_download_does_not_keep_the_rwkv_state(monkeypatch) -> None:
     mw.reset = lambda: order.append("reset")
 
     aqt.sync.full_download(mw, None, lambda _changed: order.append("post-sync work"))
-    task, on_done = mw.tasks[0]
-    task()
-    on_done(SimpleNamespace(result=lambda: None))
+    _finish_full_sync(mw, lambda: None)
 
     assert "keep the state" not in order
     assert order[order.index("reopen") :] == [

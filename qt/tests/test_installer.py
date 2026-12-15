@@ -282,13 +282,11 @@ def test_platform_suffix(monkeypatch, platform: str, machine: str, suffix: str) 
 def _to_cmd_list(parsed: dict[str, str]) -> list[str]:
     cmd_list = []
     for k, v in parsed.items():
-        print(k, v)
-        if isinstance(v, bool):
-            if v is True:
-                cmd_list.append(f"--{k}")
-        else:
+        if not isinstance(v, bool):
             cmd_list.append(f"--{k}")
             cmd_list.append(str(v))
+        elif v:
+            cmd_list.append(f"--{k}")
     return cmd_list
 
 
@@ -426,12 +424,17 @@ def test_portable_archive_path(
     )
 
 
+def _portable_sources(monkeypatch, tmp_path: Path, platform: str, machine: str) -> Path:
+    monkeypatch.setattr("sys.platform", platform)
+    monkeypatch.setattr("platform.machine", lambda: machine)
+    sources = get_briefcase_sources_path(tmp_path, portable=True)
+    sources.mkdir(parents=True)
+    (sources / PORTABLE_MARKER).touch()
+    return sources
+
+
 def test_package_portable_archive_macos(monkeypatch, mocker, tmp_path: Path) -> None:
-    monkeypatch.setattr("sys.platform", "darwin")
-    monkeypatch.setattr("platform.machine", lambda: "arm64")
-    resources = get_briefcase_sources_path(tmp_path, portable=True)
-    resources.mkdir(parents=True)
-    (resources / PORTABLE_MARKER).touch()
+    _portable_sources(monkeypatch, tmp_path, "darwin", "arm64")
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
     generated_dmg = dist_dir / "generated.dmg"
@@ -458,11 +461,7 @@ def test_package_portable_archive_macos(monkeypatch, mocker, tmp_path: Path) -> 
 
 
 def test_package_portable_archive_windows(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("platform.machine", lambda: "AMD64")
-    sources = get_briefcase_sources_path(tmp_path, portable=True)
-    sources.mkdir(parents=True)
-    (sources / PORTABLE_MARKER).touch()
+    sources = _portable_sources(monkeypatch, tmp_path, "win32", "AMD64")
     (sources / f"{PORTABLE_FORMAL_NAME}.exe").touch()
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
@@ -483,11 +482,7 @@ def test_package_portable_archive_windows(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_package_portable_archive_linux(monkeypatch, mocker, tmp_path: Path) -> None:
-    monkeypatch.setattr("sys.platform", "linux")
-    monkeypatch.setattr("platform.machine", lambda: "aarch64")
-    sources = get_briefcase_sources_path(tmp_path, portable=True)
-    sources.mkdir(parents=True)
-    (sources / PORTABLE_MARKER).touch()
+    sources = _portable_sources(monkeypatch, tmp_path, "linux", "aarch64")
     (sources / "anki").touch()
 
     def create_archive(command: list[str]) -> None:
