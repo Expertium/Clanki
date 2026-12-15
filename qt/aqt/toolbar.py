@@ -36,8 +36,6 @@ class BottomToolbar:
 
 
 class ToolbarWebView(AnkiWebView):
-    hide_condition: Callable[..., bool]
-
     def __init__(
         self, mw: aqt.AnkiQt, kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT
     ) -> None:
@@ -54,11 +52,31 @@ class ToolbarWebView(AnkiWebView):
         self.hide_timer.stop()
         self.hide_timer.setInterval(2000)
 
+    def _event_filter_for_pair(self, obj, evt, partner: ToolbarWebView) -> bool:
+        if handled := super().eventFilter(obj, evt):
+            return handled
+
+        # prevent collapse of both toolbars if pointer is inside one of them
+        if evt.type() == QEvent.Type.Enter:
+            self.reset_timer()
+            partner.reset_timer()
+            return True
+
+        return False
+
     def hide(self) -> None:
         self.hidden = True
 
     def show(self) -> None:
         self.hidden = False
+
+    def _hide_unless_fullscreen(self, mode: HideMode) -> None:
+        if mode == HideMode.FULLSCREEN and not (
+            self.mw.windowState() & Qt.WindowState.WindowFullScreen
+        ):
+            self.show()
+            return
+        self.hide()
 
 
 def _without_transition(js: str) -> str:
@@ -95,16 +113,7 @@ class TopWebView(ToolbarWebView):
             self.mw.progress.single_shot(0, self.update_background_image)
 
     def eventFilter(self, obj, evt):
-        if handled := super().eventFilter(obj, evt):
-            return handled
-
-        # prevent collapse of both toolbars if pointer is inside one of them
-        if evt.type() == QEvent.Type.Enter:
-            self.reset_timer()
-            self.mw.bottomWeb.reset_timer()
-            return True
-
-        return False
+        return self._event_filter_for_pair(obj, evt, self.mw.bottomWeb)
 
     def on_body_classes_need_update(self) -> None:
         super().on_body_classes_need_update()
@@ -134,14 +143,7 @@ class TopWebView(ToolbarWebView):
             self.mw.hide_menubar()
 
         if self.mw.pm.hide_top_bar():
-            if (
-                self.mw.pm.top_bar_hide_mode() == HideMode.FULLSCREEN
-                and not self.mw.windowState() & Qt.WindowState.WindowFullScreen
-            ):
-                self.show()
-                return
-
-            self.hide()
+            self._hide_unless_fullscreen(self.mw.pm.top_bar_hide_mode())
 
     def hide(self) -> None:
         super().hide()
@@ -253,15 +255,7 @@ class BottomWebView(ToolbarWebView):
         qconnect(self.hide_timer.timeout, self.hide_if_allowed)
 
     def eventFilter(self, obj, evt):
-        if handled := super().eventFilter(obj, evt):
-            return handled
-
-        if evt.type() == QEvent.Type.Enter:
-            self.reset_timer()
-            self.mw.toolbarWeb.reset_timer()
-            return True
-
-        return False
+        return self._event_filter_for_pair(obj, evt, self.mw.toolbarWeb)
 
     def on_body_classes_need_update(self) -> None:
         super().on_body_classes_need_update()
@@ -290,14 +284,7 @@ class BottomWebView(ToolbarWebView):
             return
 
         if self.mw.pm.hide_bottom_bar():
-            if (
-                self.mw.pm.bottom_bar_hide_mode() == HideMode.FULLSCREEN
-                and not self.mw.windowState() & Qt.WindowState.WindowFullScreen
-            ):
-                self.show()
-                return
-
-            self.hide()
+            self._hide_unless_fullscreen(self.mw.pm.bottom_bar_hide_mode())
 
     def hide(self) -> None:
         super().hide()
@@ -376,22 +363,7 @@ class Toolbar:
         tip: str | None = None,
         id: str | None = None,
     ) -> str:
-        """Generates HTML link element and registers link handler
-
-        Arguments:
-            cmd {str} -- Command name used for the JS → Python bridge
-            label {str} -- Display label of the link
-            func {Callable} -- Callable to be called on clicking the link
-
-        Keyword Arguments:
-            tip {Optional[str]} -- Optional tooltip text to show on hovering
-                                   over the link (default: {None})
-            id: {Optional[str]} -- Optional id attribute to supply the link with
-                                   (default: {None})
-
-        Returns:
-            str -- HTML link element
-        """
+        """Generate an HTML link element and register its link handler."""
 
         self.link_handlers[cmd] = func
 
@@ -407,33 +379,18 @@ class Toolbar:
     def _centerLinks(self) -> str:
         links = [
             self.create_link(
-                "decks",
-                tr.actions_decks(),
-                self._deckLinkHandler,
-                tip=tr.actions_shortcut_key(val="D"),
-                id="decks",
-            ),
-            self.create_link(
-                "add",
-                tr.actions_add(),
-                self._addLinkHandler,
-                tip=tr.actions_shortcut_key(val="A"),
-                id="add",
-            ),
-            self.create_link(
-                "browse",
-                tr.qt_misc_browse(),
-                self._browseLinkHandler,
-                tip=tr.actions_shortcut_key(val="B"),
-                id="browse",
-            ),
-            self.create_link(
-                "stats",
-                tr.qt_misc_stats(),
-                self._statsLinkHandler,
-                tip=tr.actions_shortcut_key(val="T"),
-                id="stats",
-            ),
+                cmd,
+                label(),
+                handler,
+                tip=tr.actions_shortcut_key(val=key),
+                id=cmd,
+            )
+            for cmd, label, handler, key in (
+                ("decks", tr.actions_decks, self._deckLinkHandler, "D"),
+                ("add", tr.actions_add, self._addLinkHandler, "A"),
+                ("browse", tr.qt_misc_browse, self._browseLinkHandler, "B"),
+                ("stats", tr.qt_misc_stats, self._statsLinkHandler, "T"),
+            )
         ]
 
         links.append(self._create_sync_link())

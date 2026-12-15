@@ -190,9 +190,7 @@ class _DeckOptionsWebViews:
         filtered deck became the current deck. Any normal deck does, since
         opening the window switches the page to the chosen deck."""
         deck_id = DeckId(col.decks.get_current_id())
-        if col.decks.is_filtered(deck_id):
-            return DEFAULT_DECK_ID
-        return deck_id
+        return DEFAULT_DECK_ID if col.decks.is_filtered(deck_id) else deck_id
 
     def _should_wait(self) -> bool:
         """Stay out of the way of start-up work and of reviewing: making the
@@ -292,11 +290,8 @@ _web_views = _DeckOptionsWebViews()
 def on_deck_options_page_ready(referrer: str | None) -> None:
     """Called by mediasrv when a deck-options page says it is ready. The
     page's URL, which is the request's referrer, holds its generation."""
-    generation: int | None = None
-    if referrer:
-        values = parse_qs(urlparse(referrer).query).get("g")
-        if values and values[0].isdigit():
-            generation = int(values[0])
+    values = parse_qs(urlparse(referrer).query).get("g") if referrer else None
+    generation = int(values[0]) if values and values[0].isdigit() else None
     _web_views.on_page_ready(generation)
 
 

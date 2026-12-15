@@ -167,16 +167,13 @@ class FilteredDeckConfigDialog(QDialog):
         deck = self.deck
         config = deck.config
 
-        self.form.name.setText(deck.name)
-        self.form.name.setPlaceholderText(deck.name)
+        form.name.setText(deck.name)
+        form.name.setPlaceholderText(deck.name)
 
         existing = deck.id != 0
-        if existing:
-            build_label = tr.actions_rebuild()
-        else:
-            build_label = tr.decks_build()
+        build_label = tr.actions_rebuild() if existing else tr.decks_build()
 
-        ok_button = self.form.buttonBox.button(QDialogButtonBox.StandardButton.Ok)
+        ok_button = form.buttonBox.button(QDialogButtonBox.StandardButton.Ok)
         assert ok_button is not None
         ok_button.setText(build_label)
 
@@ -192,24 +189,24 @@ class FilteredDeckConfigDialog(QDialog):
         form.preview_hard.setValue(config.preview_hard_secs)
         form.preview_good.setValue(config.preview_good_secs)
 
-        if len(config.search_terms) > 1:
+        has_second = len(config.search_terms) > 1
+        if has_second:
             term2: FilteredDeckConfig.SearchTerm = config.search_terms[1]
             form.search_2.setText(term2.search)
             form.order_2.setCurrentIndex(self._combo_row(term2.order))
             form.limit_2.setValue(term2.limit)
-            show_second = existing
         else:
-            show_second = False
             form.order_2.setCurrentIndex(self._combo_row(self.DEFAULT_ORDER))
             form.limit_2.setValue(20)
 
+        show_second = existing and has_second
         form.secondFilter.setChecked(show_second)
         form.filter2group.setVisible(show_second)
 
         self.set_custom_searches(self._desired_search_1, self._desired_search_2)
 
         self.setWindowTitle(
-            without_unicode_isolation(tr.actions_options_for(val=self.deck.name))
+            without_unicode_isolation(tr.actions_options_for(val=deck.name))
         )
 
         gui_hooks.filtered_deck_dialog_did_load_deck(self, deck)
@@ -252,9 +249,7 @@ class FilteredDeckConfigDialog(QDialog):
             aqt.dialogs.open("Browser", self.mw, search=(search,))
 
     def on_hint_button(self) -> None:
-        """Open the browser to show cards that match the typed-in filters but cannot be included
-        due to internal limitations.
-        """
+        """Open the browser for typed-in filters that cannot be included."""
         manual_filters = (self.form.search.text(), *self._second_filter())
         implicit_filters = (
             SearchNode(card_state=SearchNode.CARD_STATE_SUSPENDED),
@@ -276,8 +271,7 @@ class FilteredDeckConfigDialog(QDialog):
         return ()
 
     def _filtered_search_node(self) -> tuple[SearchNode]:
-        """Return a search node that matches cards in filtered decks, if applicable excluding those
-        in the deck being rebuild."""
+        """A search node for cards in filtered decks other than the one being rebuilt."""
         if self.deck.id:
             return (
                 self.col.group_searches(

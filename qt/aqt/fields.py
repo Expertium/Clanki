@@ -51,19 +51,14 @@ class FieldDialog(QDialog):
         )
 
         disable_help_button(self)
-        help_button = self.form.buttonBox.button(QDialogButtonBox.StandardButton.Help)
-        assert help_button is not None
-        help_button.setAutoDefault(False)
-
-        cancel_button = self.form.buttonBox.button(
-            QDialogButtonBox.StandardButton.Cancel
-        )
-        assert cancel_button is not None
-        cancel_button.setAutoDefault(False)
-
-        save_button = self.form.buttonBox.button(QDialogButtonBox.StandardButton.Save)
-        assert save_button is not None
-        save_button.setAutoDefault(False)
+        for standard_button in (
+            QDialogButtonBox.StandardButton.Help,
+            QDialogButtonBox.StandardButton.Cancel,
+            QDialogButtonBox.StandardButton.Save,
+        ):
+            button = self.form.buttonBox.button(standard_button)
+            assert button is not None
+            button.setAutoDefault(False)
 
         self.currentIdx: int | None = None
         self.fillFields()
@@ -72,9 +67,6 @@ class FieldDialog(QDialog):
         self.form.fieldList.dropEvent = self.onDrop  # type: ignore[assignment]
         self.form.fieldList.setCurrentRow(open_at)
         self.exec()
-
-    def _on_bridge_cmd(self, cmd: str) -> bool:
-        return False
 
     ##########################################################################
 
@@ -135,10 +127,9 @@ class FieldDialog(QDialog):
         if txt[0] in "#^/":
             show_warning(tr.fields_name_first_letter_not_valid())
             return None
-        for letter in """:{"}""":
-            if letter in txt:
-                show_warning(tr.fields_name_invalid_letter())
-                return None
+        if any(letter in txt for letter in ':"{}'):
+            show_warning(tr.fields_name_invalid_letter())
+            return None
         if txt.casefold() == old.casefold():
             return None
         for f in self.model["flds"]:
@@ -248,36 +239,26 @@ class FieldDialog(QDialog):
         # not initialized yet?
         if self.currentIdx is None:
             return
-        idx = self.currentIdx
-        fld = self.model["flds"][idx]
+        fld = self.model["flds"][self.currentIdx]
         f = self.form
-        font = f.fontFamily.currentFont().family()
-        if fld["font"] != font:
-            fld["font"] = font
-            self.change_tracker.mark_basic()
-        size = f.fontSize.value()
-        if fld["size"] != size:
-            fld["size"] = size
-            self.change_tracker.mark_basic()
-        rtl = f.rtl.isChecked()
-        if fld["rtl"] != rtl:
-            fld["rtl"] = rtl
-            self.change_tracker.mark_basic()
-        plain_text = f.plainTextByDefault.isChecked()
-        if fld["plainText"] != plain_text:
-            fld["plainText"] = plain_text
-            self.change_tracker.mark_basic()
-        collapsed = f.collapseByDefault.isChecked()
-        if fld["collapsed"] != collapsed:
-            fld["collapsed"] = collapsed
-            self.change_tracker.mark_basic()
-        exclude_from_search = f.excludeFromSearch.isChecked()
-        if fld["excludeFromSearch"] != exclude_from_search:
-            fld["excludeFromSearch"] = exclude_from_search
-            self.change_tracker.mark_basic()
+        changes = (
+            ("font", f.fontFamily.currentFont().family()),
+            ("size", f.fontSize.value()),
+            ("rtl", f.rtl.isChecked()),
+            ("plainText", f.plainTextByDefault.isChecked()),
+            ("collapsed", f.collapseByDefault.isChecked()),
+            ("excludeFromSearch", f.excludeFromSearch.isChecked()),
+        )
+        changed = False
+        for key, value in changes:
+            if fld[key] != value:
+                fld[key] = value
+                changed = True
         desc = f.fieldDescription.text()
         if fld.get("description", "") != desc:
             fld["description"] = desc
+            changed = True
+        if changed:
             self.change_tracker.mark_basic()
 
     def reject(self) -> None:
