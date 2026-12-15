@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use anki_io::metadata;
 use anki_io::read_file;
@@ -18,6 +19,9 @@ use regex::Regex;
 use crate::cloze::parse_image_occlusions;
 use crate::media::MediaManager;
 use crate::prelude::*;
+
+static IMG_SRC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<img\s+[^>]*src\s*=\s*"([^"]+)"#).unwrap());
 
 impl Collection {
     pub fn get_image_for_occlusion(&mut self, path: &str) -> Result<GetImageForOcclusionResponse> {
@@ -113,9 +117,7 @@ impl Collection {
         cloze_note.tags.clone_from(&note.tags);
 
         let image_file_name = &fields[idxs.image as usize];
-        let src = self
-            .extract_img_src(image_file_name)
-            .unwrap_or_else(|| "".to_owned());
+        let src = Self::extract_img_src(image_file_name).unwrap_or_else(|| "".to_owned());
         let final_path = self.media_folder.join(src);
 
         if self.is_image_file(&final_path)? {
@@ -154,9 +156,11 @@ impl Collection {
         })
     }
 
-    fn extract_img_src(&mut self, html: &str) -> Option<String> {
-        let re = Regex::new(r#"<img\s+[^>]*src\s*=\s*"([^"]+)"#).unwrap();
-        re.captures(html).map(|cap| cap[1].to_owned())
+    fn extract_img_src(html: &str) -> Option<String> {
+        if !html.contains("<img") {
+            return None;
+        }
+        IMG_SRC.captures(html).map(|cap| cap[1].to_owned())
     }
 
     fn is_image_file(&mut self, path: &PathBuf) -> Result<bool> {
@@ -212,4 +216,22 @@ fn get_field_index(nt: &Notetype, field: ImageOcclusionField) -> Result<u32> {
         .find(|(_idx, f)| f.config.tag == Some(field as u32))
         .map(|(idx, _)| idx as u32)
         .ok_or(AnkiError::DatabaseCheckRequired)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn extract_img_src_reads_the_first_img_source() {
+        assert_eq!(Collection::extract_img_src("no image here"), None);
+        assert_eq!(
+            Collection::extract_img_src(r#"<img width="10" src="a.png">"#),
+            Some("a.png".to_owned())
+        );
+        assert_eq!(
+            Collection::extract_img_src(r#"<p>text</p><img src="b.jpg"><img src="c.jpg">"#),
+            Some("b.jpg".to_owned())
+        );
+    }
 }
