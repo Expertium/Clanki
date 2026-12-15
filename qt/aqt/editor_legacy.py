@@ -7,7 +7,6 @@ import base64
 import functools
 import html
 import importlib
-import itertools
 import json
 import mimetypes
 import os
@@ -19,7 +18,7 @@ import warnings
 from collections.abc import Callable
 from enum import Enum
 from random import randrange
-from typing import Any, Iterable, Match, cast
+from typing import TYPE_CHECKING, Any, Iterable, Match, cast
 
 import aqt
 import aqt.forms
@@ -83,67 +82,33 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-pics = (
-    "jpg",
-    "JPG",
-    "jpeg",
-    "JPEG",
-    "png",
-    "PNG",
-    "gif",
-    "GIF",
-    "svg",
-    "SVG",
-    "webp",
-    "WEBP",
-    "ico",
-    "ICO",
-    "avif",
-    "AVIF",
-)
-audio = (
+def _extensions(*names: str) -> tuple[str, ...]:
+    return tuple(ext for name in names for ext in (name, name.upper()))
+
+
+pics = _extensions("jpg", "jpeg", "png", "gif", "svg", "webp", "ico", "avif")
+audio = _extensions(
     "3gp",
-    "3GP",
     "aac",
-    "AAC",
     "avi",
-    "AVI",
     "flac",
-    "FLAC",
     "flv",
-    "FLV",
     "m4a",
-    "M4A",
     "mkv",
-    "MKV",
     "mov",
-    "MOV",
     "mp3",
-    "MP3",
     "mp4",
-    "MP4",
     "mpeg",
-    "MPEG",
     "mpg",
-    "MPG",
     "oga",
-    "OGA",
     "ogg",
-    "OGG",
     "ogv",
-    "OGV",
     "ogx",
-    "OGX",
     "opus",
-    "OPUS",
     "spx",
-    "SPX",
     "swf",
-    "SWF",
     "wav",
-    "WAV",
     "webm",
-    "WEBM",
 )
 
 
@@ -165,7 +130,224 @@ class EditorState(Enum):
     IO_FIELDS = 3
 
 
-class Editor:
+class _EditorCommon:
+    """State and methods shared by the legacy Editor and editor.NewEditor."""
+
+    mw: AnkiQt
+    widget: QWidget
+    web: Any
+    outerLayout: QVBoxLayout
+    state: EditorState
+    currentField: int | None
+    editorMode: EditorMode
+    _links: dict[str, Callable]
+
+    if TYPE_CHECKING:
+
+        def call_after_note_saved(
+            self, callback: Callable, keepFocus: bool = False
+        ) -> None: ...
+
+        def set_note(
+            self,
+            note: Note | None,
+            hide: bool = True,
+            focusTo: int | None = None,
+        ) -> None: ...
+
+    def setupOuter(self) -> None:
+        l = QVBoxLayout()
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(0)
+        self.widget.setLayout(l)
+        self.outerLayout = l
+
+    def resourceToData(self, path: str) -> str:
+        """Convert a file (specified by a path) into a data URI."""
+        if not os.path.exists(path):
+            raise FileNotFoundError
+        mime, _ = mimetypes.guess_type(path)
+        with open(path, "rb") as fp:
+            data = fp.read()
+            data64 = b"".join(base64.encodebytes(data).splitlines())
+            return f"data:{mime};base64,{data64.decode('ascii')}"
+
+    def addButton(
+        self,
+        icon: str | None,
+        cmd: str,
+        func: Callable[[Any], None],
+        tip: str = "",
+        label: str = "",
+        id: str | None = None,
+        toggleable: bool = False,
+        keys: str | None = None,
+        disables: bool = True,
+        rightside: bool = True,
+    ) -> str:
+        """Assign func to bridge cmd, register shortcut, return button"""
+
+        def wrapped_func(editor: Any) -> None:
+            self.call_after_note_saved(functools.partial(func, editor), keepFocus=True)
+
+        self._links[cmd] = wrapped_func
+
+        if keys:
+
+            def on_activated() -> None:
+                wrapped_func(self)
+
+            if toggleable:
+                # generate a random id for triggering toggle
+                id = id or str(randrange(1_000_000))
+
+                def on_hotkey() -> None:
+                    on_activated()
+                    self.web.eval(
+                        f'toggleEditorButton(document.getElementById("{id}"));'
+                    )
+
+            else:
+                on_hotkey = on_activated
+
+            QShortcut(  # type: ignore
+                QKeySequence(keys),
+                self.widget,
+                activated=on_hotkey,
+            )
+
+        return self._addButton(
+            icon,
+            cmd,
+            tip=tip,
+            label=label,
+            id=id,
+            toggleable=toggleable,
+            disables=disables,
+            rightside=rightside,
+        )
+
+    def _addButton(
+        self,
+        icon: str | None,
+        cmd: str,
+        tip: str = "",
+        label: str = "",
+        id: str | None = None,
+        toggleable: bool = False,
+        disables: bool = True,
+        rightside: bool = True,
+    ) -> str:
+        if icon:
+            if icon.startswith("qrc:/"):
+                iconstr = icon
+            elif os.path.isabs(icon):
+                iconstr = self.resourceToData(icon)
+            else:
+                iconstr = f"/_anki/imgs/{icon}.png"
+            image_element = f'<img class="topbut" src="{iconstr}">'
+        else:
+            image_element = ""
+
+        label_element = label or ("" if icon else cmd)
+
+        id_attribute_assignment = f"id={id}" if id else ""
+        class_attribute = "linkb" if rightside else "rounded"
+        if not disables:
+            class_attribute += " perm"
+
+        return f"""<button tabindex=-1
+                        {id_attribute_assignment}
+                        class="anki-addon-button {class_attribute}"
+                        type="button"
+                        title="{shortcut(tip)}"
+                        data-cantoggle="{int(toggleable)}"
+                        data-command="{cmd}"
+                >
+                    {image_element}
+                    {label_element}
+                </button>"""
+
+    def setupShortcuts(self) -> None:
+        # if a third element is provided, enable shortcut even when no field selected
+        cuts: list[tuple] = []
+        gui_hooks.editor_did_init_shortcuts(cuts, cast(Any, self))
+        for row in cuts:
+            if len(row) == 2:
+                keys, fn = row
+                fn = self._addFocusCheck(fn)
+            else:
+                keys, fn, _ = row
+            QShortcut(QKeySequence(keys), self.widget, activated=fn)  # type: ignore
+
+    def setupColourPalette(self) -> None:
+        if not (colors := self.mw.col.get_config("customColorPickerPalette")):
+            return
+        for i, colour in enumerate(colors[: QColorDialog.customCount()]):
+            if not QColor.isValidColorName(colour):
+                continue
+            QColorDialog.setCustomColor(i, QColor.fromString(colour))
+
+    def _addFocusCheck(self, fn: Callable) -> Callable:
+        def checkFocus() -> None:
+            if self.currentField is None:
+                return
+            fn()
+
+        return checkFocus
+
+    def _eval_on_loaded(self, js: str) -> None:
+        self.web.eval(f'require("anki/ui").loaded.then(() =>{js}); ')
+
+    def signal_state_change(
+        self, new_state: EditorState, old_state: EditorState
+    ) -> None:
+        self.state = new_state
+        gui_hooks.editor_state_did_change(cast(Any, self), new_state, old_state)
+
+    def onPaste(self) -> None:
+        self.web.onPaste()
+
+    def cleanup(self) -> None:
+        av_player.stop_and_clear_queue_if_caller(self.editorMode)
+        self.set_note(None)
+        # prevent any remaining evalWithCallback() events from firing after C++ object deleted
+        if self.web:
+            self.web.cleanup()
+            self.web = None  # type: ignore
+
+
+def _editor_toolbar_buttons_js(editor: Any) -> tuple[str, str]:
+    lefttopbtns: list[str] = []
+    gui_hooks.editor_did_init_left_buttons(lefttopbtns, editor)
+
+    lefttopbtns_defs = [
+        f"uiPromise.then((noteEditor) => noteEditor.toolbar.notetypeButtons.appendButton({{ component: editorToolbar.Raw, props: {{ html: {json.dumps(button)} }} }}, -1));"
+        for button in lefttopbtns
+    ]
+    lefttopbtns_js = "\n".join(lefttopbtns_defs)
+
+    righttopbtns: list[str] = []
+    gui_hooks.editor_did_init_buttons(righttopbtns, editor)
+    # legacy filter
+    righttopbtns = runFilter("setupEditorButtons", righttopbtns, editor)
+
+    righttopbtns_defs = ", ".join(json.dumps(button) for button in righttopbtns)
+    righttopbtns_js = (
+        f"""
+require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].toolbar.toolbar.append({{
+    component: editorToolbar.AddonButtons,
+    id: "addons",
+    props: {{ buttons: [ {righttopbtns_defs} ] }},
+}}));
+"""
+        if len(righttopbtns) > 0
+        else ""
+    )
+    return lefttopbtns_js, righttopbtns_js
+
+
+class Editor(_EditorCommon):
     """The screen that embeds an editing widget should listen for changes via
     the `operation_did_execute` hook, and call set_note() when the editor needs
     redrawing.
@@ -243,180 +425,11 @@ class Editor:
         self.web.eval(f"setupEditor('{mode}', true)")
         self.web.show()
 
-        lefttopbtns: list[str] = []
-        gui_hooks.editor_did_init_left_buttons(lefttopbtns, self)
-
-        lefttopbtns_defs = [
-            f"uiPromise.then((noteEditor) => noteEditor.toolbar.notetypeButtons.appendButton({{ component: editorToolbar.Raw, props: {{ html: {json.dumps(button)} }} }}, -1));"
-            for button in lefttopbtns
-        ]
-        lefttopbtns_js = "\n".join(lefttopbtns_defs)
-
-        righttopbtns: list[str] = []
-        gui_hooks.editor_did_init_buttons(righttopbtns, self)
-        # legacy filter
-        righttopbtns = runFilter("setupEditorButtons", righttopbtns, self)
-
-        righttopbtns_defs = ", ".join([json.dumps(button) for button in righttopbtns])
-        righttopbtns_js = (
-            f"""
-require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].toolbar.toolbar.append({{
-    component: editorToolbar.AddonButtons,
-    id: "addons",
-    props: {{ buttons: [ {righttopbtns_defs} ] }},
-}}));
-"""
-            if len(righttopbtns) > 0
-            else ""
-        )
-
+        lefttopbtns_js, righttopbtns_js = _editor_toolbar_buttons_js(self)
         self.web.eval(f"{lefttopbtns_js} {righttopbtns_js}")
 
     # Top buttons
     ######################################################################
-
-    def resourceToData(self, path: str) -> str:
-        """Convert a file (specified by a path) into a data URI."""
-        if not os.path.exists(path):
-            raise FileNotFoundError
-        mime, _ = mimetypes.guess_type(path)
-        with open(path, "rb") as fp:
-            data = fp.read()
-            data64 = b"".join(base64.encodebytes(data).splitlines())
-            return f"data:{mime};base64,{data64.decode('ascii')}"
-
-    def addButton(
-        self,
-        icon: str | None,
-        cmd: str,
-        func: Callable[[Editor], None],
-        tip: str = "",
-        label: str = "",
-        id: str | None = None,
-        toggleable: bool = False,
-        keys: str | None = None,
-        disables: bool = True,
-        rightside: bool = True,
-    ) -> str:
-        """Assign func to bridge cmd, register shortcut, return button"""
-
-        def wrapped_func(editor: Editor) -> None:
-            self.call_after_note_saved(functools.partial(func, editor), keepFocus=True)
-
-        self._links[cmd] = wrapped_func
-
-        if keys:
-
-            def on_activated() -> None:
-                wrapped_func(self)
-
-            if toggleable:
-                # generate a random id for triggering toggle
-                id = id or str(randrange(1_000_000))
-
-                def on_hotkey() -> None:
-                    on_activated()
-                    self.web.eval(
-                        f'toggleEditorButton(document.getElementById("{id}"));'
-                    )
-
-            else:
-                on_hotkey = on_activated
-
-            QShortcut(  # type: ignore
-                QKeySequence(keys),
-                self.widget,
-                activated=on_hotkey,
-            )
-
-        btn = self._addButton(
-            icon,
-            cmd,
-            tip=tip,
-            label=label,
-            id=id,
-            toggleable=toggleable,
-            disables=disables,
-            rightside=rightside,
-        )
-        return btn
-
-    def _addButton(
-        self,
-        icon: str | None,
-        cmd: str,
-        tip: str = "",
-        label: str = "",
-        id: str | None = None,
-        toggleable: bool = False,
-        disables: bool = True,
-        rightside: bool = True,
-    ) -> str:
-        title_attribute = tip
-
-        if icon:
-            if icon.startswith("qrc:/"):
-                iconstr = icon
-            elif os.path.isabs(icon):
-                iconstr = self.resourceToData(icon)
-            else:
-                iconstr = f"/_anki/imgs/{icon}.png"
-            image_element = f'<img class="topbut" src="{iconstr}">'
-        else:
-            image_element = ""
-
-        if not label and icon:
-            label_element = ""
-        elif label:
-            label_element = label
-        else:
-            label_element = cmd
-
-        title_attribute = shortcut(title_attribute)
-        id_attribute_assignment = f"id={id}" if id else ""
-        class_attribute = "linkb" if rightside else "rounded"
-        if not disables:
-            class_attribute += " perm"
-
-        return f"""<button tabindex=-1
-                        {id_attribute_assignment}
-                        class="anki-addon-button {class_attribute}"
-                        type="button"
-                        title="{title_attribute}"
-                        data-cantoggle="{int(toggleable)}"
-                        data-command="{cmd}"
-                >
-                    {image_element}
-                    {label_element}
-                </button>"""
-
-    def setupShortcuts(self) -> None:
-        # if a third element is provided, enable shortcut even when no field selected
-        cuts: list[tuple] = []
-        gui_hooks.editor_did_init_shortcuts(cuts, self)
-        for row in cuts:
-            if len(row) == 2:
-                keys, fn = row
-                fn = self._addFocusCheck(fn)
-            else:
-                keys, fn, _ = row
-            QShortcut(QKeySequence(keys), self.widget, activated=fn)  # type: ignore
-
-    def setupColourPalette(self) -> None:
-        if not (colors := self.mw.col.get_config("customColorPickerPalette")):
-            return
-        for i, colour in enumerate(colors[: QColorDialog.customCount()]):
-            if not QColor.isValidColorName(colour):
-                continue
-            QColorDialog.setCustomColor(i, QColor.fromString(colour))
-
-    def _addFocusCheck(self, fn: Callable) -> Callable:
-        def checkFocus() -> None:
-            if self.currentField is None:
-                return
-            fn()
-
-        return checkFocus
 
     def onFields(self) -> None:
         self.call_after_note_saved(self._onFields)
@@ -457,7 +470,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
             return
 
         # focus lost or key/button pressed?
-        if cmd.startswith("blur") or cmd.startswith("key"):
+        if cmd.startswith(("blur", "key")):
             (type, ord_str, nid_str, txt) = cmd.split(":", 3)
             ord = int(ord_str)
             try:
@@ -493,7 +506,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
 
         # focused into field?
         elif cmd.startswith("focus"):
-            (type, num) = cmd.split(":", 1)
+            _, num = cmd.split(":", 1)
             self.last_field_index = self.currentField = int(num)
             gui_hooks.editor_did_focus_field(self.note, self.currentField)
 
@@ -501,7 +514,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
             model = self.note_type()
             flds = model["flds"]
 
-            any_sticky = any([fld["sticky"] for fld in flds])
+            any_sticky = any(fld["sticky"] for fld in flds)
             result = []
             for fld in flds:
                 if not any_sticky or fld["sticky"]:
@@ -516,7 +529,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
             return result
 
         elif cmd.startswith("toggleSticky"):
-            (type, num) = cmd.split(":", 1)
+            _, num = cmd.split(":", 1)
             ord = int(num)
 
             model = self.note_type()
@@ -578,12 +591,6 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
     def mungeHTML(self, txt: str) -> str:
         return gui_hooks.editor_will_munge_html(txt, self)
 
-    def signal_state_change(
-        self, new_state: EditorState, old_state: EditorState
-    ) -> None:
-        self.state = new_state
-        gui_hooks.editor_state_did_change(self, new_state, old_state)
-
     # Setting/unsetting the current note
     ######################################################################
 
@@ -606,18 +613,14 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
 
     def set_cloze_button(self) -> None:
         action = "show" if self.note_type()["type"] == MODEL_CLOZE else "hide"
-        self.web.eval(
-            'require("anki/ui").loaded.then(() =>'
+        self._eval_on_loaded(
             f'require("anki/NoteEditor").instances[0].toolbar.toolbar.{action}("cloze")'
-            "); "
         )
 
     def set_image_occlusion_button(self) -> None:
         action = "show" if self.current_notetype_is_image_occlusion() else "hide"
-        self.web.eval(
-            'require("anki/ui").loaded.then(() =>'
+        self._eval_on_loaded(
             f'require("anki/NoteEditor").instances[0].toolbar.toolbar.{action}("image-occlusion-button")'
-            "); "
         )
 
     def loadNote(self, focusTo: int | None = None) -> None:
@@ -659,10 +662,11 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         text_color = self.mw.pm.profile.get("lastTextColor", "#0000ff")
         highlight_color = self.mw.pm.profile.get("lastHighlightColor", "#0000ff")
 
+        is_io = self.current_notetype_is_image_occlusion()
         js = f"""
             saveSession();
             setFields({json.dumps(field_names)}, {json.dumps(field_values)});
-            setIsImageOcclusion({json.dumps(self.current_notetype_is_image_occlusion())});
+            setIsImageOcclusion({json.dumps(is_io)});
             setNotetypeMeta({json.dumps(notetype_meta)});
             setCollapsed({json.dumps(collapsed)});
             setClozeFields({json.dumps(cloze_fields)});
@@ -684,7 +688,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
             sticky = [field["sticky"] for field in self.note_type()["flds"]]
             js += " setSticky(%s);" % json.dumps(sticky)
 
-        if self.current_notetype_is_image_occlusion():
+        if is_io:
             io_field_indices = self.mw.backend.get_image_occlusion_fields(self.note.mid)
             image_field = self.note.fields[io_field_indices.image]
             self.last_io_image_path = self.extract_img_path_from_html(image_field)
@@ -786,20 +790,14 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         m = self.note_type()
         for c, f in enumerate(self.note.fields):
             f = f.replace("<br>", "").strip()
-            notChangedvalues = {"", "<br>"}
-            if previousNote and m["flds"][c]["sticky"]:
-                notChangedvalues.add(previousNote.fields[c].replace("<br>", "").strip())
-            if f not in notChangedvalues:
+            prev = (
+                previousNote.fields[c].replace("<br>", "").strip()
+                if previousNote and m["flds"][c]["sticky"]
+                else None
+            )
+            if f not in ("", "<br>", prev):
                 return False
         return True
-
-    def cleanup(self) -> None:
-        av_player.stop_and_clear_queue_if_caller(self.editorMode)
-        self.set_note(None)
-        # prevent any remaining evalWithCallback() events from firing after C++ object deleted
-        if self.web:
-            self.web.cleanup()
-            self.web = None  # type: ignore
 
     # legacy
 
@@ -864,57 +862,50 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
     # Audio/video/images
     ######################################################################
 
-    def onAddMedia(self) -> None:
-        """Show a file selection screen, then add the selected media.
-        This expects initial setup to have been done by TemplateButtons.svelte."""
+    def _pick_media_file(
+        self, callback: Callable[[str], None], extensions: Iterable[str]
+    ) -> None:
         extension_filter = " ".join(
-            f"*.{extension}" for extension in sorted(itertools.chain(pics, audio))
+            f"*.{extension}" for extension in sorted(extensions)
         )
-        filter = f"{tr.editing_media()} ({extension_filter})"
-
-        def accept(file: str) -> None:
-            self.resolve_media(file)
-
         getFile(
             parent=self.widget,
             title=tr.editing_add_media(),
-            cb=cast(Callable[[Any], None], accept),
-            filter=filter,
+            cb=cast(Callable[[Any], None], callback),
+            filter=f"{tr.editing_media()} ({extension_filter})",
             key="media",
         )
-
         self.parentWindow.activateWindow()
+
+    def onAddMedia(self) -> None:
+        """Show a file selection screen, then add the selected media.
+        This expects initial setup to have been done by TemplateButtons.svelte."""
+        self._pick_media_file(self.resolve_media, pics + audio)
+
+    def _media_html(self, path: str) -> str | None:
+        try:
+            return self._addMedia(path)
+        except Exception as e:
+            showWarning(str(e))
+            return None
 
     def addMedia(self, path: str, canDelete: bool = False) -> None:
         """Legacy routine used by add-ons to add a media file and update the current field.
         canDelete is ignored."""
-
-        try:
-            html = self._addMedia(path)
-        except Exception as e:
-            showWarning(str(e))
-            return
-
-        self.web.eval(f"setFormat('inserthtml', {json.dumps(html)});")
+        if (html := self._media_html(path)) is not None:
+            self.web.eval(f"setFormat('inserthtml', {json.dumps(html)});")
 
     def resolve_media(self, path: str) -> None:
         """Finish inserting media into a field.
         This expects initial setup to have been done by TemplateButtons.svelte."""
-        try:
-            html = self._addMedia(path)
-        except Exception as e:
-            showWarning(str(e))
-            return
+        if (html := self._media_html(path)) is not None:
+            self.web.eval(
+                f'require("anki/TemplateButtons").resolveMedia({json.dumps(html)})'
+            )
 
-        self.web.eval(
-            f'require("anki/TemplateButtons").resolveMedia({json.dumps(html)})'
-        )
-
-    def _addMedia(self, path: str, canDelete: bool = False) -> str:
+    def _addMedia(self, path: str) -> str:
         """Add to media folder and return local img or sound tag."""
-        # copy to media folder
         fname = self.mw.col.media.add_file(path)
-        # return a local html link
         return self.fnameToLink(fname)
 
     def _addMediaFromData(self, fname: str, data: bytes) -> str:
@@ -932,11 +923,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
     ######################################################################
 
     def urlToLink(self, url: str, allowed_suffixes: Iterable[str] = ()) -> str:
-        fname = (
-            self.urlToFile(url, allowed_suffixes)
-            if allowed_suffixes
-            else self.urlToFile(url)
-        )
+        fname = self.urlToFile(url, allowed_suffixes or pics + audio)
         if not fname:
             return '<a href="{}">{}</a>'.format(
                 url, html.escape(urllib.parse.unquote(url))
@@ -963,13 +950,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         return None
 
     def isURL(self, s: str) -> bool:
-        s = s.lower()
-        return (
-            s.startswith("http://")
-            or s.startswith("https://")
-            or s.startswith("ftp://")
-            or s.startswith("file://")
-        )
+        return s.lower().startswith(("http://", "https://", "ftp://", "file://"))
 
     def inlinedImageToFilename(self, txt: str) -> str:
         prefix = "data:image/"
@@ -1001,11 +982,9 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         buffer = QBuffer()
         buffer.open(QBuffer.OpenModeFlag.ReadWrite)
         if self.mw.col.get_config_bool(Config.Bool.PASTE_IMAGES_AS_PNG):
-            ext = "png"
-            quality = 50
+            ext, quality = "png", 50
         else:
-            ext = "jpg"
-            quality = 80
+            ext, quality = "jpg", 80
         image.save(buffer, ext, quality)
         buffer.reset()
         data = bytes(buffer.readAll())  # type: ignore
@@ -1120,16 +1099,13 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
                 # and convert inlined data
                 tag["src"] = self.inlinedImageToFilename(str(src))
 
-        html = str(doc)
-        return html
+        return str(doc)
 
     def doPaste(self, html: str, internal: bool, extended: bool = False) -> None:
         html = self._pastePreFilter(html, internal)
-        if extended:
-            ext = "true"
-        else:
-            ext = "false"
-        self.web.eval(f"pasteHTML({json.dumps(html)}, {json.dumps(internal)}, {ext});")
+        self.web.eval(
+            f"pasteHTML({json.dumps(html)}, {json.dumps(internal)}, {json.dumps(extended)});"
+        )
         gui_hooks.editor_did_paste(self, html, internal, extended)
 
     def doDrop(
@@ -1143,9 +1119,6 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         x, y = int(cursor_pos.x() / zoom), int(cursor_pos.y() / zoom)
 
         self.web.evalWithCallback(f"focusIfField({x}, {y});", pasteIfField)
-
-    def onPaste(self) -> None:
-        self.web.onPaste()
 
     def onCutOrCopy(self) -> None:
         self.web.user_cut_or_copied()
@@ -1180,20 +1153,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
 
     def select_image_and_occlude(self) -> None:
         """Show a file selection screen, then get selected image path."""
-        extension_filter = " ".join(
-            f"*.{extension}" for extension in sorted(itertools.chain(pics))
-        )
-        filter = f"{tr.editing_media()} ({extension_filter})"
-
-        getFile(
-            parent=self.widget,
-            title=tr.editing_add_media(),
-            cb=cast(Callable[[Any], None], self.setup_mask_editor),
-            filter=filter,
-            key="media",
-        )
-
-        self.parentWindow.activateWindow()
+        self._pick_media_file(self.setup_mask_editor, pics)
 
     def extract_img_path_from_html(self, html: str) -> str | None:
         assert self.note is not None
@@ -1268,11 +1228,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         self.web.eval("saveOcclusions()")
 
     def _setup_mask_editor(self, io_options: dict):
-        self.web.eval(
-            'require("anki/ui").loaded.then(() =>'
-            f"setupMaskEditorWithOptions({json.dumps(io_options)})"
-            "); "
-        )
+        self._eval_on_loaded(f"setupMaskEditorWithOptions({json.dumps(io_options)})")
 
     @staticmethod
     def _create_add_io_options(
@@ -1322,7 +1278,7 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         form.textEdit.moveCursor(QTextCursor.MoveOperation.End)
         d.exec()
         html = form.textEdit.toPlainText()
-        if html.find(">") > -1:
+        if ">" in html:
             # filter html through beautifulsoup so we can strip out things like a
             # leading </div>
             html_escaped = self.mw.col.media.escape_media_filenames(html)
@@ -1380,10 +1336,9 @@ require("anki/ui").loaded.then(() => require("anki/NoteEditor").instances[0].too
         # find the highest existing cloze
         highest = 0
         assert self.note is not None
-        for _, val in list(self.note.items()):
-            m = re.findall(r"\{\{c(\d+)::", val)
-            if m:
-                highest = max(highest, sorted(int(x) for x in m)[-1])
+        for val in self.note.values():
+            if m := re.findall(r"\{\{c(\d+)::", val):
+                highest = max(highest, *(int(x) for x in m))
         # reuse last?
         if not KeyboardModifiersPressed().alt:
             highest += 1
@@ -1587,11 +1542,9 @@ class EditorWebView(AnkiWebView):
 
     def _get_clipboard_html_for_field(self, mode: QClipboard.Mode) -> str | None:
         clip = self._clipboard()
-        if not (mime := clip.mimeData(mode)):
-            return None
-        if not mime.hasHtml():
-            return None
-        return mime.html()
+        if (mime := clip.mimeData(mode)) and mime.hasHtml():
+            return mime.html()
+        return None
 
     def onCut(self) -> None:
         self.triggerPageAction(QWebEnginePage.WebAction.Cut)
@@ -1629,13 +1582,13 @@ class EditorWebView(AnkiWebView):
         if html := self._internal_field_text_for_paste:
             print("reuse internal")
             self.editor.doPaste(html, True, extended)
-        else:
-            if not (mime := clipboard.mimeData(mode=mode)):
-                return
-            print("use clipboard")
-            html, internal = self._processMime(mime, extended)
-            if html:
-                self.editor.doPaste(html, internal, extended)
+            return
+        if not (mime := clipboard.mimeData(mode=mode)):
+            return
+        print("use clipboard")
+        html, internal = self._processMime(mime, extended)
+        if html:
+            self.editor.doPaste(html, internal, extended)
 
     def onPaste(self) -> None:
         self._onPaste(QClipboard.Mode.Clipboard)
@@ -1685,16 +1638,12 @@ class EditorWebView(AnkiWebView):
         # print("urls", mime.urls())
         # print("text", mime.text())
 
-        internal = False
-
         mime = gui_hooks.editor_will_process_mime(
-            mime, self, internal, extended, drop_event
+            mime, self, False, extended, drop_event
         )
 
-        # try various content types in turn
         if mime.hasHtml():
-            html_content = mime.html()[11:] if internal else mime.html()
-            return html_content, internal
+            return mime.html(), False
 
         # given _processUrls' extra allowed_suffixes kwarg, placate the typechecker
         def process_url(mime: QMimeData, extended: bool = False) -> str | None:
@@ -1725,25 +1674,21 @@ class EditorWebView(AnkiWebView):
         if not mime.hasUrls():
             return None
 
-        buf = ""
-        for qurl in mime.urls():
-            url = qurl.toString()
-            # chrome likes to give us the URL twice with a \n
-            if lines := url.splitlines():
-                url = lines[0]
-                buf += self.editor.urlToLink(url, allowed_suffixes=allowed_suffixes)
-
-        return buf
+        # chrome likes to give us the URL twice with a \n
+        return "".join(
+            self.editor.urlToLink(lines[0], allowed_suffixes=allowed_suffixes)
+            for qurl in mime.urls()
+            if (lines := qurl.toString().splitlines())
+        )
 
     def _processText(self, mime: QMimeData, extended: bool = False) -> str | None:
         if not mime.hasText():
             return None
 
-        txt = mime.text()
         processed = []
-        lines = txt.split("\n")
-
-        for line in lines:
+        for i, line in enumerate(mime.text().split("\n")):
+            if i:
+                processed.append("<br>")
             for token in re.split(r"(\S+)", line):
                 # inlined data in base64?
                 if extended and token.startswith("data:image/"):
@@ -1762,10 +1707,6 @@ class EditorWebView(AnkiWebView):
 
                     token = re.sub(" ( +)", repl, token)
                     processed.append(token)
-
-            processed.append("<br>")
-        # remove last <br>
-        processed.pop()
         return "".join(processed)
 
     def _processImage(self, mime: QMimeData, extended: bool = False) -> str | None:
