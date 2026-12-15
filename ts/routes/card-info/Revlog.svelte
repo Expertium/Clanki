@@ -7,10 +7,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { RevlogEntry_ReviewKind as ReviewKind } from "@generated/anki/stats_pb";
     import * as tr2 from "@generated/ftl";
     import { timeSpan, Timestamp } from "@tslib/time";
-    import { filterRevlogEntryByReviewKind } from "./forgetting-curve";
 
     export let revlog: RevlogEntry[];
-    export const fsrsEnabled: boolean = false;
 
     function reviewKindClass(entry: RevlogEntry): string {
         switch (entry.reviewKind) {
@@ -42,10 +40,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     function ratingClass(entry: RevlogEntry): string {
-        if (entry.buttonChosen === 1) {
-            return "revlog-ease1";
-        }
-        return "";
+        return entry.buttonChosen === 1 ? "revlog-ease1" : "";
     }
 
     interface RevlogRow {
@@ -58,11 +53,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         interval: string;
         ease: string;
         takenSecs: string;
-        elapsedTime: string;
-        stability: string;
     }
 
-    function revlogRowFromEntry(entry: RevlogEntry, elapsedTime: string): RevlogRow {
+    function revlogRowFromEntry(entry: RevlogEntry): RevlogRow {
         const timestamp = new Timestamp(Number(entry.time));
 
         return {
@@ -75,34 +68,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             interval: timeSpan(entry.interval),
             ease: formatEaseOrDifficulty(entry.ease),
             takenSecs: timeSpan(entry.takenSecs, true),
-            elapsedTime,
-            stability:
-                entry.memoryState?.stability != null
-                    ? timeSpan(entry.memoryState.stability * 86400)
-                    : "",
         };
     }
 
-    $: revlogRows = revlog.map((entry, index) => {
-        let prevValidEntry: RevlogEntry | undefined;
-        let i = index + 1;
-        while (i < revlog.length) {
-            if (filterRevlogEntryByReviewKind(revlog[i])) {
-                prevValidEntry = revlog[i];
-                break;
-            }
-            i++;
-        }
-
-        let elapsedTime = "N/A";
-        if (filterRevlogEntryByReviewKind(entry)) {
-            elapsedTime = prevValidEntry
-                ? timeSpan(Number(entry.time) - Number(prevValidEntry.time))
-                : "0";
-        }
-
-        return revlogRowFromEntry(entry, elapsedTime);
-    });
+    $: revlogRows = revlog.map(revlogRowFromEntry);
 
     function formatEaseOrDifficulty(ease: number): string {
         if (ease === 0) {
@@ -125,7 +94,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <div class="column">
             <div class="column-head">{tr2.cardStatsReviewLogDate()}</div>
             <div class="column-content">
-                {#each revlogRows as row, _index}
+                {#each revlogRows as row}
                     <div>
                         <b>{row.date}</b>
                         <span class="hidden-xs">@ {row.time}</span>
@@ -136,7 +105,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <div class="column hidden-xs">
             <div class="column-head">{tr2.cardStatsReviewLogType()}</div>
             <div class="column-content">
-                {#each revlogRows as row, _index}
+                {#each revlogRows as row}
                     <div class={row.reviewKindClass}>
                         {row.reviewKind}
                     </div>
@@ -146,7 +115,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <div class="column">
             <div class="column-head">{tr2.cardStatsReviewLogRating()}</div>
             <div class="column-content">
-                {#each revlogRows as row, _index}
+                {#each revlogRows as row}
                     <div class={row.ratingClass}>{row.rating}</div>
                 {/each}
             </div>
@@ -154,7 +123,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <div class="column">
             <div class="column-head">{tr2.cardStatsInterval()}</div>
             <div class="column-content right">
-                {#each revlogRows as row, _index}
+                {#each revlogRows as row}
                     <div>{row.interval}</div>
                 {/each}
             </div>
@@ -162,7 +131,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <div class="column hidden-xs">
             <div class="column-head">{tr2.cardStatsEase()}</div>
             <div class="column-content">
-                {#each revlogRows as row, _index}
+                {#each revlogRows as row}
                     <div>{row.ease}</div>
                 {/each}
             </div>
@@ -170,21 +139,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <div class="column">
             <div class="column-head">{tr2.cardStatsReviewLogTimeTaken()}</div>
             <div class="column-content right">
-                {#each revlogRows as row, _index}
+                {#each revlogRows as row}
                     <div>{row.takenSecs}</div>
                 {/each}
             </div>
         </div>
-        <!-- {#if fsrsEnabled}
-            <div class="column">
-                <div class="column-head">{tr2.cardStatsFsrsStability()}</div>
-                <div class="column-content right">
-                    {#each revlogRows as row, _index}
-                        <div>{row.stability}</div>
-                    {/each}
-                </div>
-            </div>
-        {/if} -->
     </div>
 {/if}
 

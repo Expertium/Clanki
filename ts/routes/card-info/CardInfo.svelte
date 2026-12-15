@@ -18,7 +18,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let showRevlog: boolean = true;
     export let showCurve: boolean = true;
 
-    $: fsrsEnabled = stats?.memoryState != null;
     $: desiredRetention = stats?.desiredRetention ?? 0.9;
 </script>
 
@@ -30,7 +29,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
         {#if showRevlog}
             <Row>
-                <Revlog revlog={stats.revlog} {fsrsEnabled} />
+                <Revlog revlog={stats.revlog} />
             </Row>
         {/if}
         {#if showsForgettingCurve(stats) && showCurve}
