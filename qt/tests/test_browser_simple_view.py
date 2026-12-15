@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from tests.browser_doubles import make_browser
+
 ADVANCED_ONLY = [
     ("menuEdit", "actionSelectNotes"),
     ("menuEdit", "actionInvertSelection"),
@@ -46,17 +48,7 @@ KEPT = [
 
 @pytest.fixture
 def browser(qapp: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A Browser window with its real menus and stand-ins for the rest."""
-    import aqt.forms
-    from aqt.browser.browser import Browser
-    from aqt.qt import QMainWindow, QWidget
-    from aqt.utils import tr
-
-    monkeypatch.setattr(tr, "_translate", lambda *args, **kwargs: "x")
-    browser: Any = Browser.__new__(Browser)
-    QMainWindow.__init__(browser)
-    browser.form = aqt.forms.browser.Ui_Dialog()
-    browser.form.setupUi(browser)
+    browser = make_browser(monkeypatch)
     mode = {"advanced": False}
     browser.mode = mode
     choices: dict[str, bool] = {}
@@ -65,18 +57,6 @@ def browser(qapp: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
         advanced_ui=lambda: mode["advanced"],
         col=SimpleNamespace(get_config=lambda key, default=None: choices),
     )
-    browser._switch = QWidget(browser)
-    browser.toolbar_modes = []
-    browser.sidebar = SimpleNamespace(
-        toolbar=SimpleNamespace(
-            actions=lambda: [], apply_ui_mode=browser.toolbar_modes.append
-        ),
-        refresh=lambda: None,
-    )
-    browser.table = SimpleNamespace(
-        is_notes_mode=lambda: False, apply_ui_mode=lambda: None
-    )
-    browser._setup_remove_leech_tag_action()
     return browser
 
 

@@ -342,16 +342,11 @@ def test_the_effect_is_the_mean_retrievability_of_the_chosen_cards() -> None:
     assert effect(3) == "Mean retrievability at review: 90.0% → 81.0%"
 
 
-def test_the_effect_line_explains_retrievability_on_hover() -> None:
+def test_the_effect_line_explains_retrievability_on_hover(qapp: Any) -> None:
     """Pins spec/ui.md#ui.retrievability-advanced-only: the dialog's effect
     line underlines the word and explains it on hover."""
-    import os
-
     from aqt import retrievability
-    from aqt.qt import QApplication
 
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    _app = QApplication.instance() or QApplication([])
     plan = ap.AdvancePostponePlan(
         mode=ap.ADVANCE,
         selected_cards=True,

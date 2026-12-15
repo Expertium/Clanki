@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import anki.lang
+from tests.browser_doubles import make_browser
 
 # several aqt modules read translated strings at import time
 anki.lang.set_lang("en")
@@ -613,29 +614,7 @@ def test_reviewer_more_menu_follows_the_split(monkeypatch: pytest.MonkeyPatch) -
 
 @pytest.fixture
 def browser(qapp: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
-    import aqt.forms
-    from aqt.browser.browser import Browser
-    from aqt.qt import QMainWindow, QWidget
-    from aqt.utils import tr
-
-    monkeypatch.setattr(tr, "_translate", lambda *args, **kwargs: "x")
-    browser: Any = Browser.__new__(Browser)
-    QMainWindow.__init__(browser)
-    browser.form = aqt.forms.browser.Ui_Dialog()
-    browser.form.setupUi(browser)
-    browser._switch = QWidget(browser)
-    browser.toolbar_modes = []
-    browser.sidebar = SimpleNamespace(
-        toolbar=SimpleNamespace(
-            actions=lambda: [], apply_ui_mode=browser.toolbar_modes.append
-        ),
-        refresh=lambda: None,
-    )
-    browser.table = SimpleNamespace(
-        is_notes_mode=lambda: False, apply_ui_mode=lambda: None
-    )
-    browser._setup_remove_leech_tag_action()
-    return browser
+    return make_browser(monkeypatch)
 
 
 def test_browser_menus_follow_the_split(browser: Any) -> None:

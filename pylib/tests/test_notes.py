@@ -6,23 +6,7 @@ import copy
 import pytest
 from mock import MagicMock
 
-from anki.collection import Collection
 from anki.notes import Note, NoteFieldsCheckResult, NoteId
-from tests.shared import getEmptyCol
-
-
-@pytest.fixture
-def col() -> Collection:
-    return getEmptyCol()
-
-
-@pytest.fixture
-def basic_note(col: Collection) -> Note:
-    model = col.models.by_name("Basic")
-    note = col.new_note(model)
-    note["Front"] = "f"
-    note["Back"] = "b"
-    return note
 
 
 def test_id_and_model_are_mutually_exclusive(col):
