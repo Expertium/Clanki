@@ -120,7 +120,6 @@ class SidebarTreeView(QTreeView):
     def _setup_style(self) -> None:
         # match window background color and tweak style
         bgcolor = QPalette().window().color().name()
-        theme_manager.var(colors.BORDER)
         styles = [
             "padding: 3px",
             "padding-right: 0px",
@@ -384,15 +383,14 @@ class SidebarTreeView(QTreeView):
             valid_drop_types += [SidebarItemType.TAG, SidebarItemType.TAG_ROOT]
 
         # check if creating a saved search is allowed
-        if len(selected_items) == 1:
-            if (
-                selected_types[0] != SidebarItemType.SAVED_SEARCH
-                and selected_items[0].search_node is not None
-            ):
-                valid_drop_types += [
-                    SidebarItemType.SAVED_SEARCH_ROOT,
-                    SidebarItemType.SAVED_SEARCH,
-                ]
+        if len(selected_items) == 1 and (
+            selected_types[0] != SidebarItemType.SAVED_SEARCH
+            and selected_items[0].search_node is not None
+        ):
+            valid_drop_types += [
+                SidebarItemType.SAVED_SEARCH_ROOT,
+                SidebarItemType.SAVED_SEARCH,
+            ]
 
         self.valid_drop_types = tuple(valid_drop_types)
 
@@ -438,10 +436,9 @@ class SidebarTreeView(QTreeView):
         if not tags:
             return False
 
-        if target.item_type == SidebarItemType.TAG_ROOT:
-            new_parent = ""
-        else:
-            new_parent = target.full_name
+        new_parent = (
+            "" if target.item_type == SidebarItemType.TAG_ROOT else target.full_name
+        )
 
         reparent_tags(
             parent=self.browser, tags=tags, new_parent=new_parent
@@ -460,10 +457,9 @@ class SidebarTreeView(QTreeView):
         return True
 
     def _on_search(self, index: QModelIndex) -> None:
-        if model := self.model():
-            if item := model.item_for_index(index):
-                if search_node := item.search_node:
-                    self.update_search(search_node)
+        if (model := self.model()) and (item := model.item_for_index(index)):
+            if search_node := item.search_node:
+                self.update_search(search_node)
 
     def _on_rename(self, item: SidebarItem, text: str) -> bool:
         new_name = text.replace('"', "")
@@ -482,9 +478,8 @@ class SidebarTreeView(QTreeView):
         return False
 
     def _on_delete_key(self, index: QModelIndex) -> None:
-        if item := self.model().item_for_index(index):
-            if self._enable_delete(item):
-                self._on_delete(item)
+        if (item := self.model().item_for_index(index)) and self._enable_delete(item):
+            self._on_delete(item)
 
     def _enable_delete(self, item: SidebarItem) -> bool:
         return item.item_type.is_deletable() and all(
@@ -562,10 +557,8 @@ class SidebarTreeView(QTreeView):
         name: str,
         icon: str | ColoredIcon,
         collapse_key: Config.Bool.V,
-        type: SidebarItemType | None = None,
+        type: SidebarItemType,
     ) -> SidebarItem:
-        assert type is not None
-
         def update(expanded: bool) -> None:
             from aqt import rwkv_scheduler
 
@@ -626,63 +619,36 @@ class SidebarTreeView(QTreeView):
             collapse_key=Config.Bool.COLLAPSE_TODAY,
             type=SidebarItemType.TODAY_ROOT,
         )
-        type = SidebarItemType.TODAY
-
-        root.add_simple(
-            name=tr.browsing_sidebar_due_today(),
-            icon=icon,
-            type=type,
-            search_node=SearchNode(due_on_day=0),
-        )
-        root.add_simple(
-            name=tr.browsing_added_today(),
-            icon=icon,
-            type=type,
-            search_node=SearchNode(added_in_days=1),
-        )
-        root.add_simple(
-            name=tr.browsing_edited_today(),
-            icon=icon,
-            type=type,
-            search_node=SearchNode(edited_in_days=1),
-        )
-        root.add_simple(
-            name=tr.browsing_studied_today(),
-            icon=icon,
-            type=type,
-            search_node=SearchNode(rated=SearchNode.Rated(days=1)),
-        )
-        root.add_simple(
-            name=tr.browsing_sidebar_first_review(),
-            icon=icon,
-            type=type,
-            search_node=SearchNode(introduced_in_days=1),
-        )
-        root.add_simple(
-            name=tr.browsing_sidebar_rescheduled(),
-            icon=icon,
-            type=type,
-            search_node=SearchNode(
-                rated=SearchNode.Rated(days=1, rating=SearchNode.RATING_BY_RESCHEDULE)
+        entries = (
+            (tr.browsing_sidebar_due_today(), SearchNode(due_on_day=0)),
+            (tr.browsing_added_today(), SearchNode(added_in_days=1)),
+            (tr.browsing_edited_today(), SearchNode(edited_in_days=1)),
+            (tr.browsing_studied_today(), SearchNode(rated=SearchNode.Rated(days=1))),
+            (tr.browsing_sidebar_first_review(), SearchNode(introduced_in_days=1)),
+            (
+                tr.browsing_sidebar_rescheduled(),
+                SearchNode(
+                    rated=SearchNode.Rated(
+                        days=1, rating=SearchNode.RATING_BY_RESCHEDULE
+                    )
+                ),
+            ),
+            (
+                tr.browsing_again_today(),
+                SearchNode(
+                    rated=SearchNode.Rated(days=1, rating=SearchNode.RATING_AGAIN)
+                ),
+            ),
+            (
+                tr.browsing_sidebar_overdue(),
+                self.col.group_searches(
+                    SearchNode(card_state=SearchNode.CARD_STATE_DUE),
+                    SearchNode(negated=SearchNode(due_on_day=0)),
+                ),
             ),
         )
-        root.add_simple(
-            name=tr.browsing_again_today(),
-            icon=icon,
-            type=type,
-            search_node=SearchNode(
-                rated=SearchNode.Rated(days=1, rating=SearchNode.RATING_AGAIN)
-            ),
-        )
-        root.add_simple(
-            name=tr.browsing_sidebar_overdue(),
-            icon=icon,
-            type=type,
-            search_node=self.col.group_searches(
-                SearchNode(card_state=SearchNode.CARD_STATE_DUE),
-                SearchNode(negated=SearchNode(due_on_day=0)),
-            ),
-        )
+        for name, search_node in entries:
+            root.add_simple(name, icon, SidebarItemType.TODAY, search_node)
 
     # Tree: Card State
     ###########################
@@ -698,40 +664,29 @@ class SidebarTreeView(QTreeView):
             collapse_key=Config.Bool.COLLAPSE_CARD_STATE,
             type=SidebarItemType.CARD_STATE_ROOT,
         )
-        type = SidebarItemType.CARD_STATE
         colored_icon = ColoredIcon(path=icon, color=colors.FG_DISABLED)
-
-        root.add_simple(
-            tr.actions_new(),
-            icon=colored_icon.with_color(colors.STATE_NEW),
-            type=type,
-            search_node=SearchNode(card_state=SearchNode.CARD_STATE_NEW),
+        entries = (
+            (tr.actions_new(), colors.STATE_NEW, SearchNode.CARD_STATE_NEW),
+            (tr.scheduling_learning(), colors.STATE_LEARN, SearchNode.CARD_STATE_LEARN),
+            (
+                tr.browsing_sidebar_card_state_review(),
+                colors.STATE_REVIEW,
+                SearchNode.CARD_STATE_REVIEW,
+            ),
+            (
+                tr.browsing_suspended(),
+                colors.STATE_SUSPENDED,
+                SearchNode.CARD_STATE_SUSPENDED,
+            ),
+            (tr.browsing_buried(), colors.STATE_BURIED, SearchNode.CARD_STATE_BURIED),
         )
-
-        root.add_simple(
-            name=tr.scheduling_learning(),
-            icon=colored_icon.with_color(colors.STATE_LEARN),
-            type=type,
-            search_node=SearchNode(card_state=SearchNode.CARD_STATE_LEARN),
-        )
-        root.add_simple(
-            name=tr.browsing_sidebar_card_state_review(),
-            icon=colored_icon.with_color(colors.STATE_REVIEW),
-            type=type,
-            search_node=SearchNode(card_state=SearchNode.CARD_STATE_REVIEW),
-        )
-        root.add_simple(
-            name=tr.browsing_suspended(),
-            icon=colored_icon.with_color(colors.STATE_SUSPENDED),
-            type=type,
-            search_node=SearchNode(card_state=SearchNode.CARD_STATE_SUSPENDED),
-        )
-        root.add_simple(
-            name=tr.browsing_buried(),
-            icon=colored_icon.with_color(colors.STATE_BURIED),
-            type=type,
-            search_node=SearchNode(card_state=SearchNode.CARD_STATE_BURIED),
-        )
+        for name, color, card_state in entries:
+            root.add_simple(
+                name=name,
+                icon=colored_icon.with_color(color),
+                type=SidebarItemType.CARD_STATE,
+                search_node=SearchNode(card_state=card_state),
+            )
 
     # Tree: Flags
     ###########################
@@ -936,9 +891,9 @@ class SidebarTreeView(QTreeView):
         self._maybe_add_type_specific_actions(menu, item)
         menu.addSeparator()
         self._maybe_add_add_action(menu, item)
-        self._maybe_add_delete_action(menu, item, index)
+        self._maybe_add_delete_action(menu, item)
         self._maybe_add_rename_actions(menu, item, index)
-        self._maybe_add_find_and_replace_action(menu, item, index)
+        self._maybe_add_find_and_replace_action(menu, item)
         menu.addSeparator()
         self._maybe_add_search_actions(menu)
         menu.addSeparator()
@@ -979,9 +934,7 @@ class SidebarTreeView(QTreeView):
         if item.item_type.can_be_added_to():
             menu.addAction(tr.browsing_add_notes(), lambda: self._on_add(item))
 
-    def _maybe_add_delete_action(
-        self, menu: QMenu, item: SidebarItem, index: QModelIndex
-    ) -> None:
+    def _maybe_add_delete_action(self, menu: QMenu, item: SidebarItem) -> None:
         if self._enable_delete(item):
             menu.addAction(tr.actions_delete(), lambda: self._on_delete(item))
 
@@ -1000,7 +953,7 @@ class SidebarTreeView(QTreeView):
                 )
 
     def _maybe_add_find_and_replace_action(
-        self, menu: QMenu, item: SidebarItem, index: QModelIndex
+        self, menu: QMenu, item: SidebarItem
     ) -> None:
         if (
             len(self._selected_items()) == 1
@@ -1100,9 +1053,7 @@ class SidebarTreeView(QTreeView):
             ).run_in_background()
 
     def _on_find_and_replace(self, item: SidebarItem) -> None:
-        field = None
-        if item.item_type is SidebarItemType.NOTETYPE_FIELD:
-            field = item.name
+        field = item.name if item.item_type is SidebarItemType.NOTETYPE_FIELD else None
         FindAndReplaceDialog(
             self,
             mw=self.mw,
