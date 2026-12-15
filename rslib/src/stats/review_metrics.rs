@@ -19,6 +19,8 @@ use anki_proto::stats::review_metrics_progress::Series;
 use anki_proto::stats::review_metrics_progress::Unavailable;
 use anki_proto::stats::CalibrationBin;
 use anki_proto::stats::ReviewPredictionsResponse;
+use anki_proto::stats::UmPlusBin;
+use anki_proto::stats::UmPlusPair;
 use rayon::prelude::*;
 
 use crate::prelude::*;
@@ -37,18 +39,10 @@ use crate::storage::SqliteStorage;
 /// One model's cached predictions for the searched ratings, and the role
 /// they came from. The predictions are in ascending review order, one
 /// entry per review.
+#[derive(Default)]
 struct CachedPredictions {
     role: String,
     by_review: Vec<(RevlogId, f32)>,
-}
-
-impl CachedPredictions {
-    fn none() -> Self {
-        Self {
-            role: String::new(),
-            by_review: vec![],
-        }
-    }
 }
 
 /// Walks one model's predictions beside the ratings. Both lists are in
@@ -128,7 +122,7 @@ impl Collection {
         // read the same lists and write nothing, so they are computed at
         // the same time; the page waits for the slowest of them instead of
         // for all three, and every number is the one a single thread gave.
-        let finished = [
+        let models = [
             (
                 SchedulingAlgorithmProto::Fsrs7,
                 &rows.fsrs_predictions,
@@ -144,14 +138,33 @@ impl Collection {
                 &rows.rwkv_predictions,
                 &rows.rwkv_role,
             ),
-        ]
-        .into_par_iter()
-        .map(|(algorithm, predictions, role)| {
-            let bins = calibration_bins(predictions, &rows.remembered, &rows.card_ids);
-            series(algorithm, predictions, &rows.remembered, role, bins)
-        })
-        .collect();
-        let mut response = ReviewPredictionsResponse {
+        ];
+        let finished = models
+            .par_iter()
+            .map(|&(algorithm, predictions, role)| {
+                let bins = calibration_bins(predictions, &rows.remembered, &rows.card_ids);
+                series(algorithm, predictions, &rows.remembered, role, bins)
+            })
+            .collect();
+        // one entry per pair of algorithms that share ratings; three
+        // algorithms make three pairs, and a pair with no shared rating is
+        // simply absent
+        let [fsrs, curve, instant] = &models;
+        let um_plus = [(fsrs, curve), (fsrs, instant), (curve, instant)]
+            .into_iter()
+            .filter_map(|(a, b)| {
+                let (algorithm_a, predictions_a, _) = *a;
+                let (algorithm_b, predictions_b, _) = *b;
+                um_plus_pair(
+                    algorithm_a,
+                    predictions_a,
+                    algorithm_b,
+                    predictions_b,
+                    &rows.remembered,
+                )
+            })
+            .collect();
+        Ok(ReviewPredictionsResponse {
             series: finished,
             scored: rows.revlog_ids.len().try_into().unwrap_or(u32::MAX),
             shared: rows.shared,
@@ -164,43 +177,8 @@ impl Collection {
             rwkv_curve_earlier_reviews: rows.rwkv_curve_earlier_reviews,
             // a comparison needs both models to have scored something here
             shared_ratings: rows.shared + rows.fsrs_only > 0 && rows.shared + rows.rwkv_only > 0,
-            um_plus: vec![],
-        };
-        // one entry per pair of algorithms that share ratings; three
-        // algorithms make three pairs, and a pair with no shared rating is
-        // simply absent
-        let pairs = [
-            (
-                SchedulingAlgorithmProto::Fsrs7,
-                &rows.fsrs_predictions,
-                SchedulingAlgorithmProto::RwkvCurve,
-                &rows.rwkv_curve_predictions,
-            ),
-            (
-                SchedulingAlgorithmProto::Fsrs7,
-                &rows.fsrs_predictions,
-                SchedulingAlgorithmProto::RwkvInstant,
-                &rows.rwkv_predictions,
-            ),
-            (
-                SchedulingAlgorithmProto::RwkvCurve,
-                &rows.rwkv_curve_predictions,
-                SchedulingAlgorithmProto::RwkvInstant,
-                &rows.rwkv_predictions,
-            ),
-        ];
-        for (algorithm_a, predictions_a, algorithm_b, predictions_b) in pairs {
-            if let Some(pair) = um_plus_pair(
-                algorithm_a,
-                predictions_a,
-                algorithm_b,
-                predictions_b,
-                &rows.remembered,
-            ) {
-                response.um_plus.push(pair);
-            }
-        }
-        Ok(response)
+            um_plus,
+        })
     }
 
     /// Reads every algorithm's cached predictions of the search's ratings.
@@ -415,18 +393,7 @@ mod tests {
 
     /// A rating on the day `day` (0 = today), at noon of that day.
     fn rate(col: &mut Collection, card: CardId, day: i32, button: u8) -> RevlogId {
-        let next_day_at = col.timing_today().unwrap().next_day_at;
-        let entry = RevlogEntry {
-            id: RevlogId((next_day_at.0 + day as i64 * 86_400 - 43_200) * 1000),
-            cid: card,
-            button_chosen: button,
-            interval: 3,
-            ease_factor: 2500,
-            review_kind: RevlogReviewKind::Review,
-            ..Default::default()
-        };
-        col.storage.add_revlog_entry(&entry, false).unwrap();
-        entry.id
+        log_entry(col, card, day, button, 2500, RevlogReviewKind::Review)
     }
 
     fn store_fsrs(
@@ -468,17 +435,12 @@ mod tests {
     }
 
     fn store_rwkv(col: &Collection, review: RevlogId, prediction: f32) {
-        col.storage
-            .set_rwkv_review_retrievability_predictions(
-                &[RwkvReviewRetrievabilityCacheRow {
-                    revlog_id: review,
-                    prediction,
-                    sample_role: RwkvReviewRetrievabilitySampleRole::FinalFit,
-                    fold_index: -1,
-                }],
-                "test",
-            )
-            .unwrap();
+        store_rwkv_role(
+            col,
+            review,
+            prediction,
+            RwkvReviewRetrievabilitySampleRole::FinalFit,
+        );
     }
 
     /// A review-log row of any kind, on the day `day` (0 = today).
@@ -622,7 +584,7 @@ mod tests {
         let shared = rate(&mut col, card, -30, 3);
         let fsrs_alone = rate(&mut col, card, -20, 3);
         let rwkv_alone = rate(&mut col, card, -15, 3);
-        let neither = rate(&mut col, card, -5, 3);
+        rate(&mut col, card, -5, 3);
         for review in [shared, fsrs_alone] {
             store_fsrs(
                 &col,
@@ -648,7 +610,7 @@ mod tests {
         assert_eq!(rows.unscored, 1);
         assert_eq!(col.review_predictions("", 0)?.scored, 1);
         assert_eq!(rows.fsrs_role, "post_optimization");
-        let _ = (fsrs_alone, rwkv_alone, neither);
+        let _ = (fsrs_alone, rwkv_alone);
         Ok(())
     }
 
@@ -1194,14 +1156,12 @@ fn series(
         unavailable: Unavailable::NoReviews as i32,
         ..Default::default()
     };
-    let mut own_predictions: Vec<f64> = vec![];
-    let mut own_remembered: Vec<bool> = vec![];
-    for (prediction, answer) in predictions.iter().zip(remembered) {
-        if prediction.is_finite() {
-            own_predictions.push(*prediction as f64);
-            own_remembered.push(*answer);
-        }
-    }
+    let (own_predictions, own_remembered): (Vec<f64>, Vec<bool>) = predictions
+        .iter()
+        .zip(remembered)
+        .filter(|(prediction, _)| prediction.is_finite())
+        .map(|(prediction, &answer)| (*prediction as f64, answer))
+        .unzip();
     // an algorithm with rows from no single role (RWKV's newest row of
     // each rating) has no role to name, but it has predictions
     if own_predictions.is_empty() {
@@ -1238,7 +1198,7 @@ fn calibration_bins(
     predictions: &[f32],
     remembered: &[bool],
     card_ids: &[i64],
-) -> Vec<anki_proto::stats::CalibrationBin> {
+) -> Vec<CalibrationBin> {
     let mut sums = vec![(0.0f64, 0.0f64); BIN_COUNT];
     let mut predicted = [0.0f64; BIN_COUNT];
     let mut by_card: HashMap<i64, Vec<BinTally>> = HashMap::new();
@@ -1275,7 +1235,7 @@ fn calibration_bins(
     let intervals = bootstrap_intervals(&cards);
     (0..BIN_COUNT)
         .filter(|&bin| sums[bin].1 > 0.0)
-        .map(|bin| anki_proto::stats::CalibrationBin {
+        .map(|bin| CalibrationBin {
             index: bin as u32,
             sum_predicted: predicted[bin],
             sum_remembered: sums[bin].0,
@@ -1383,7 +1343,7 @@ fn um_plus_pair(
     algorithm_b: SchedulingAlgorithmProto,
     predictions_b: &[f32],
     remembered: &[bool],
-) -> Option<anki_proto::stats::UmPlusPair> {
+) -> Option<UmPlusPair> {
     let mut difference = vec![0.0f64; UM_BIN_COUNT];
     let mut error_a = vec![0.0f64; UM_BIN_COUNT];
     let mut error_b = vec![0.0f64; UM_BIN_COUNT];
@@ -1405,9 +1365,9 @@ fn um_plus_pair(
         return None;
     }
 
-    let bins: Vec<anki_proto::stats::UmPlusBin> = (0..UM_BIN_COUNT)
+    let bins: Vec<UmPlusBin> = (0..UM_BIN_COUNT)
         .filter(|&bin| counts[bin] > 0)
-        .map(|bin| anki_proto::stats::UmPlusBin {
+        .map(|bin| UmPlusBin {
             index: bin as u32,
             sum_difference: difference[bin],
             sum_error_a: error_a[bin],
@@ -1415,7 +1375,7 @@ fn um_plus_pair(
             count: counts[bin],
         })
         .collect();
-    Some(anki_proto::stats::UmPlusPair {
+    Some(UmPlusPair {
         algorithm_a: algorithm_a as i32,
         algorithm_b: algorithm_b as i32,
         um_a: weighted_rms(&bins, |bin| bin.sum_error_a / bin.count as f64),
@@ -1429,10 +1389,7 @@ fn um_plus_pair(
 
 /// The root mean square of the bins' values, weighted by their counts: the
 /// Universal Metric Plus itself.
-fn weighted_rms(
-    bins: &[anki_proto::stats::UmPlusBin],
-    value: impl Fn(&anki_proto::stats::UmPlusBin) -> f64,
-) -> f64 {
+fn weighted_rms(bins: &[UmPlusBin], value: impl Fn(&UmPlusBin) -> f64) -> f64 {
     let total: f64 = bins.iter().map(|bin| bin.count as f64).sum();
     if total == 0.0 {
         return 0.0;
@@ -1447,10 +1404,7 @@ fn weighted_rms(
 
 /// The slope of a value against the difference over the bins, weighted by
 /// their counts; 0 when the differences are all alike.
-fn weighted_slope(
-    bins: &[anki_proto::stats::UmPlusBin],
-    value: impl Fn(&anki_proto::stats::UmPlusBin) -> f64,
-) -> f64 {
+fn weighted_slope(bins: &[UmPlusBin], value: impl Fn(&UmPlusBin) -> f64) -> f64 {
     let total: f64 = bins.iter().map(|bin| bin.count as f64).sum();
     if total == 0.0 {
         return 0.0;
@@ -1597,7 +1551,7 @@ fn read_predictions(
         }
     };
     let Some(role) = chosen else {
-        return Ok(CachedPredictions::none());
+        return Ok(CachedPredictions::default());
     };
     let mut rows = match algorithm.store {
         PredictionStore::Generic => storage.review_predictions_of(algorithm.id(), role, after)?,
