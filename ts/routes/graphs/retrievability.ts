@@ -127,10 +127,7 @@ export function gatherData(data: GraphsResponse): GraphData {
 
 function makeQuery(start: number, end: number, property: RetrievabilityProperty): string {
     const fromQuery = `"prop:${property}>=${start / 100}"`;
-    let tillQuery = `"prop:${property}<${(end + 1) / 100}"`;
-    if (end === 99) {
-        tillQuery = tillQuery.replace("<", "<=");
-    }
+    const tillQuery = `"prop:${property}${end === 99 ? "<=" : "<"}${(end + 1) / 100}"`;
     return `${fromQuery} AND ${tillQuery}`;
 }
 
@@ -164,7 +161,7 @@ export function prepareData(
     browserLinksSupported: boolean,
     quantile?: number,
 ): [RetrievabilityHistogramData | null, TableDatum[]] {
-    const explicitSeries: NamedSeriesData[] = [
+    const explicitSeries = [
         data.fsrs && {
             key: "fsrs",
             label: algorithmName(SchedulingAlgorithm.FSRS7),
@@ -177,7 +174,7 @@ export function prepareData(
             colour: rwkvColour,
             data: data.rwkv,
         },
-    ].filter(Boolean) as NamedSeriesData[];
+    ].filter((series) => series !== null);
     const displaySeries = explicitSeries.length
         ? explicitSeries
         : [
@@ -281,9 +278,8 @@ export function retrievabilityHistogramGraph(
     if (!data) {
         setDataAvailable(svg, false);
         return;
-    } else {
-        setDataAvailable(svg, true);
     }
+    setDataAvailable(svg, true);
 
     const x = data.scale.range([bounds.marginLeft, bounds.width - bounds.marginRight]);
     svg.select<SVGGElement>(".x-ticks")
@@ -322,8 +318,8 @@ export function retrievabilityHistogramGraph(
 
     const barData = data.series.flatMap((series) => series.bins.map((bin) => ({ bin, series })));
     const fillOpacity = data.series.length > 1 ? 0.65 : 1;
-    const updateBar = (sel: any): any => {
-        return sel
+    const updateBar = (sel: any): any =>
+        sel
             .attr("width", ({ bin }: any) => barWidth(bin))
             .transition(trans)
             .attr("x", ({ bin }: any) => x(bin.x0!))
@@ -331,7 +327,6 @@ export function retrievabilityHistogramGraph(
             .attr("height", ({ bin }: any) => y(0)! - y(binValue(bin))!)
             .attr("fill", ({ series }: any) => series.colour)
             .attr("fill-opacity", fillOpacity);
-    };
 
     svg.select("g.bars")
         .selectAll("rect")

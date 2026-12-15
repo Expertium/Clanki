@@ -19,6 +19,28 @@ import {
     withExactFsrs7Recall,
 } from "./forgetting-curve";
 
+function seconds(iso: string): number {
+    return Date.parse(iso) / 1000;
+}
+
+function withClock(now: string, fn: () => void): void {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(now));
+    try {
+        fn();
+    } finally {
+        vi.useRealTimers();
+    }
+}
+
+function nearestPoint(points: DataPoint[], targetMs: number): DataPoint {
+    return points.reduce((best, point) =>
+        Math.abs(point.date.getTime() - targetMs) < Math.abs(best.date.getTime() - targetMs)
+            ? point
+            : best
+    );
+}
+
 // Pins spec/ui.md#ui.card-info-rwkv-curve
 
 test("rwkvRecallAt interpolates between the curve's points", () => {
@@ -33,14 +55,14 @@ function twoReviews(): any {
     // newest first, as card info sends them
     return [
         {
-            time: Date.parse("2024-01-11T00:00:00Z") / 1000,
+            time: seconds("2024-01-11T00:00:00Z"),
             reviewKind: 1,
             buttonChosen: 3,
             ease: 2500,
             memoryState: { stability: 30, stabilityInternal: 20, difficulty: 5 },
         },
         {
-            time: Date.parse("2024-01-01T00:00:00Z") / 1000,
+            time: seconds("2024-01-01T00:00:00Z"),
             reviewKind: 0,
             buttonChosen: 3,
             ease: 2500,
@@ -52,7 +74,7 @@ function twoReviews(): any {
 /** A reset (Forget): a manual entry with ease 0 and no answer after it. */
 function resetThenNothing(): any {
     return [
-        { time: Date.parse("2024-01-12T00:00:00Z") / 1000, reviewKind: 4, buttonChosen: 0, ease: 0 },
+        { time: seconds("2024-01-12T00:00:00Z"), reviewKind: 4, buttonChosen: 0, ease: 0 },
         ...twoReviews(),
     ];
 }
@@ -71,30 +93,22 @@ function fsrs7Curves(latest: number[], first: number[]): any {
 
 // Pins spec/scheduling.md#sched.fsrs-rs-latest: card info draws the FSRS-7
 // curves fsrs-rs computed in the backend, and keeps no copy of the curve.
-test("an FSRS-7 chart draws the backend's curve after each review, with its S90", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-16T00:00:00Z"));
-    try {
+test("an FSRS-7 chart draws the backend's curve after each review, with its S90", () =>
+    withClock("2024-01-16T00:00:00Z", () => {
         const revlog = chartRevlog(twoReviews());
         const curve = fsrs7CurvePoints(revlog, fsrs7Curves([1, 0.5, 0.1], [1, 0.8, 0.3]))!;
         expect(chartCurve(revlog, undefined, fsrs7Curves([1, 0.5, 0.1], [1, 0.8, 0.3]))).toEqual(curve);
         const data = prepareData(revlog, 30, curve);
 
         // five days after the first review: halfway to 10 days on its curve
-        const target = Date.parse("2024-01-06T00:00:00Z");
-        const fiveDays = data.reduce((best, point) =>
-            Math.abs(point.date.getTime() - target) < Math.abs(best.date.getTime() - target) ? point : best
-        );
+        const fiveDays = nearestPoint(data, Date.parse("2024-01-06T00:00:00Z"));
         expect(fiveDays.retrievability).toBeCloseTo(90, 0);
         expect(fiveDays.stabilityS90).toBe(12);
         // now, five days after the last review, on the last review's curve
         const now = data.find((point) => point.date.getTime() === Date.parse("2024-01-16T00:00:00Z"));
         expect(now?.retrievability).toBeCloseTo(75, 3);
         expect(now?.stabilityS90).toBe(30);
-    } finally {
-        vi.useRealTimers();
-    }
-});
+    }));
 
 // Pins spec/scheduling.md#sched.fsrs-rs-latest: every point of an FSRS-7
 // chart carries fsrs-rs's own recall at that point's elapsed time, from the
@@ -103,7 +117,7 @@ test("an FSRS-7 chart draws the backend's curve after each review, with its S90"
 test("an FSRS-7 chart draws fsrs-rs's exact recall at every one of its points", async () => {
     const revlog = chartRevlog(twoReviews());
     const curves = { ...fsrs7Curves([1, 0.5, 0.1], [1, 0.8, 0.3]), params: [0.25, 1.5] };
-    const now = Date.parse("2024-01-16T00:00:00Z") / 1000;
+    const now = seconds("2024-01-16T00:00:00Z");
     const data = prepareData(revlog, 30, fsrs7CurvePoints(revlog, curves)!, now);
     // a stand-in for the backend: a curve no set of straight lines matches
     const exactAt = (stability: number, days: number) => Math.exp(-(days ** 1.3) / stability);
@@ -151,10 +165,8 @@ test("without the backend's FSRS-7 curve the chart has nothing to draw", () => {
 // The RULE: no FSRS-7 value reaches an RWKV-Curve card's chart, and the
 // sharpest way to say that is that FSRS-7's curves change nothing, with or
 // without RWKV's curves after the earlier reviews.
-test("no FSRS-7 value reaches an RWKV-Curve card's chart", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-16T00:00:00Z"));
-    try {
+test("no FSRS-7 value reaches an RWKV-Curve card's chart", () =>
+    withClock("2024-01-16T00:00:00Z", () => {
         const past = [{ reviewTime: twoReviews()[1].time, recall: [1, 0.8, 0.3], s90: 4 }];
         const curves = fsrs7Curves([1, 0.9, 0.7], [1, 0.95, 0.8]);
         const otherCurves = fsrs7Curves([1, 0.6, 0.2], [1, 0.7, 0.4]);
@@ -177,15 +189,10 @@ test("no FSRS-7 value reaches an RWKV-Curve card's chart", () => {
         const fsrsWithOtherCurves = prepareData(revlog, 30, chartCurve(revlog, undefined, otherCurves)!);
         expect(fsrsWithOtherCurves).not.toEqual(fsrs);
         expect(revlog).toHaveLength(2);
-    } finally {
-        vi.useRealTimers();
-    }
-});
+    }));
 
-test("an RWKV-Curve card draws RWKV's curve after every review that has one", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-16T00:00:00Z"));
-    try {
+test("an RWKV-Curve card draws RWKV's curve after every review that has one", () =>
+    withClock("2024-01-16T00:00:00Z", () => {
         const rwkvCurve = {
             elapsedDays: [0, 10, 100],
             recall: [1, 0.5, 0.1],
@@ -198,10 +205,7 @@ test("an RWKV-Curve card draws RWKV's curve after every review that has one", ()
 
         // the chart starts at the first review, on that review's own curve
         expect(data[0].date.getTime()).toBe(Date.parse("2024-01-01T00:00:00Z"));
-        const target = Date.parse("2024-01-06T00:00:00Z");
-        const fiveDays = data.reduce((best, point) =>
-            Math.abs(point.date.getTime() - target) < Math.abs(best.date.getTime() - target) ? point : best
-        );
+        const fiveDays = nearestPoint(data, Date.parse("2024-01-06T00:00:00Z"));
         expect(fiveDays.retrievability).toBeCloseTo(90, 0);
         expect(fiveDays.stabilityS90).toBe(4);
         // after the last review, the curve after it
@@ -209,18 +213,13 @@ test("an RWKV-Curve card draws RWKV's curve after every review that has one", ()
         expect(now?.retrievability).toBeCloseTo(75, 3);
         expect(now?.stabilityS90).toBe(2);
         expect(data.some((point) => point.gap)).toBe(false);
-    } finally {
-        vi.useRealTimers();
-    }
-});
+    }));
 
-test("a review without a stored RWKV curve gets no segment, and none is invented", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-26T00:00:00Z"));
-    try {
+test("a review without a stored RWKV curve gets no segment, and none is invented", () =>
+    withClock("2024-01-26T00:00:00Z", () => {
         const reviews = [
             {
-                time: Date.parse("2024-01-21T00:00:00Z") / 1000,
+                time: seconds("2024-01-21T00:00:00Z"),
                 reviewKind: 1,
                 buttonChosen: 3,
                 ease: 2500,
@@ -245,10 +244,7 @@ test("a review without a stored RWKV curve gets no segment, and none is invented
         ]);
         // with no stored curve at all, only the last review is charted
         expect(chartRevlog(reviews as any, { ...rwkvCurve, past: [] })).toHaveLength(1);
-    } finally {
-        vi.useRealTimers();
-    }
-});
+    }));
 
 // Pins spec/ui.md#ui.card-info-curve-messages
 
@@ -280,10 +276,8 @@ test("the forgetting curve says why it has no curve, and never says NO DATA", ()
         .toBe(tr.cardStatsForgettingCurveCardWasReset());
 });
 
-test("after the last review an RWKV-Curve card follows RWKV's curve and S90", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-16T00:00:00Z"));
-    try {
+test("after the last review an RWKV-Curve card follows RWKV's curve and S90", () =>
+    withClock("2024-01-16T00:00:00Z", () => {
         const rwkvCurve = { elapsedDays: [0, 10, 100], recall: [1, 0.5, 0.1], s90: 2 };
         const revlog = chartRevlog(twoReviews(), rwkvCurve);
         const data = prepareData(revlog, 30, rwkvCurve);
@@ -293,21 +287,13 @@ test("after the last review an RWKV-Curve card follows RWKV's curve and S90", ()
         expect(now?.retrievability).toBeCloseTo(75, 3);
         expect(data.every((point) => point.stabilityS90 === 2)).toBe(true);
         expect(data[0].date.getTime()).toBe(Date.parse("2024-01-11T00:00:00Z"));
-    } finally {
-        vi.useRealTimers();
-    }
-});
+    }));
 
-test("without an RWKV curve yet the chart stops at the last review", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-16T00:00:00Z"));
-    try {
+test("without an RWKV curve yet the chart stops at the last review", () =>
+    withClock("2024-01-16T00:00:00Z", () => {
         const data = prepareData(twoReviews(), 30, { elapsedDays: [], recall: [] });
         expect(data.at(-1)?.date.getTime()).toBe(Date.parse("2024-01-11T00:00:00Z"));
-    } finally {
-        vi.useRealTimers();
-    }
-});
+    }));
 
 function tooltipPoint(): DataPoint {
     return {

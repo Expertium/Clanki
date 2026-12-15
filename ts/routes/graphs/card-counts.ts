@@ -123,19 +123,16 @@ export function renderCards(
     sourceData: GraphData,
 ): TableDatum[] {
     const summed = cumsum(sourceData.counts, (d: Count) => d[1]);
-    const data = Array.from(summed).map((n, idx) => {
-        const count = sourceData.counts[idx];
-        return {
-            label: count[0],
-            count: count[1],
-            show: count[2],
-            query: count[3],
-            total: n,
-        } satisfies SummedDatum;
-    });
+    const data: SummedDatum[] = sourceData.counts.map((count, idx) => ({
+        label: count[0],
+        count: count[1],
+        show: count[2],
+        query: count[3],
+        total: summed[idx],
+    }));
     // ensuring a non-zero range makes the percentages not break
     // in an empty collection
-    const xMax = Math.max(1, summed.slice(-1)[0]);
+    const xMax = Math.max(1, summed[summed.length - 1]);
     const x = scaleLinear().domain([0, xMax]);
     const svg = select(svgElem);
     const paths = svg.select(".counts");
@@ -171,18 +168,17 @@ export function renderCards(
 
     x.range([bounds.marginLeft, bounds.width - bounds.marginRight]);
 
-    const tableData = data.flatMap((d: SummedDatum, idx: number) => {
-        const percent = localizedNumber((d.count / xMax) * 100, 2);
-        return d.show
-            ? ({
+    const tableData = data.flatMap((d: SummedDatum, idx: number) =>
+        d.show
+            ? {
                 label: d.label,
                 count: localizedNumber(d.count),
-                percent: `${percent}%`,
+                percent: `${localizedNumber((d.count / xMax) * 100, 2)}%`,
                 colour: barColours[idx],
                 query: d.query,
-            } satisfies TableDatum)
-            : [];
-    });
+            } satisfies TableDatum
+            : []
+    );
 
     return tableData;
 }

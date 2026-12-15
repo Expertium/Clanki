@@ -60,50 +60,36 @@ export function getPlatformString(keyCombinationString: string): string {
 
 function checkKey(event: KeyboardEvent, key: number): boolean {
     // avoid deprecation warning
-    const which = event["which" + ""];
-    return which === key;
-}
-
-function partition<T>(predicate: (t: T) => boolean, items: T[]): [T[], T[]] {
-    const trueItems: T[] = [];
-    const falseItems: T[] = [];
-
-    items.forEach((t) => {
-        const target = predicate(t) ? trueItems : falseItems;
-        target.push(t);
-    });
-
-    return [trueItems, falseItems];
-}
-
-function removeTrailing(modifier: string): string {
-    return modifier.substring(0, modifier.length - 1);
+    return event["which" + ""] === key;
 }
 
 function separateRequiredOptionalModifiers(
     modifiers: string[],
 ): [Modifier[], Modifier[]] {
-    const [requiredModifiers, otherModifiers] = partition(
-        isRequiredModifier,
-        modifiers,
-    );
+    const requiredModifiers: string[] = [];
+    const optionalModifiers: string[] = [];
 
-    const optionalModifiers = otherModifiers.map(removeTrailing);
+    for (const modifier of modifiers) {
+        if (isRequiredModifier(modifier)) {
+            requiredModifiers.push(modifier);
+        } else {
+            const optional = modifier.slice(0, -1);
+            optionalModifiers.push(optional);
+        }
+    }
+
     return [requiredModifiers as Modifier[], optionalModifiers as Modifier[]];
 }
-
-const check =
-    (keyCode: number, requiredModifiers: Modifier[], optionalModifiers: Modifier[]) =>
-    (event: KeyboardEvent): boolean => {
-        return (
-            checkKey(event, keyCode)
-            && checkModifiers(requiredModifiers, optionalModifiers)(event)
-        );
-    };
 
 function keyToCode(key: string): number {
     return keyCodeLookup[key] || key.toUpperCase().charCodeAt(0);
 }
+
+const check =
+    (keyCode: number, requiredModifiers: Modifier[], optionalModifiers: Modifier[]) =>
+    (event: KeyboardEvent): boolean =>
+        checkKey(event, keyCode)
+        && checkModifiers(requiredModifiers, optionalModifiers)(event);
 
 function keyCombinationToCheck(
     keyCombination: string[],
@@ -117,7 +103,6 @@ function keyCombinationToCheck(
 }
 
 function innerShortcut(
-    target: EventTarget | Document,
     lastEvent: KeyboardEvent,
     callback: (event: KeyboardEvent) => void,
     ...checks: ((event: KeyboardEvent) => boolean)[]
@@ -131,7 +116,7 @@ function innerShortcut(
 
     function handler(event: KeyboardEvent): void {
         if (nextCheck(event)) {
-            innerShortcut(target, event, callback, ...restChecks);
+            innerShortcut(event, callback, ...restChecks);
         } else if (!checkIfModifierKey(event)) {
             // Any non-modifier key will cancel the shortcut sequence
             remove();
@@ -165,7 +150,7 @@ export function registerShortcut(
 
     function handler(event: KeyboardEvent): void {
         if (check(event)) {
-            innerShortcut(target, event, callback, ...restChecks);
+            innerShortcut(event, callback, ...restChecks);
         }
     }
 

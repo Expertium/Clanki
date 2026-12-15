@@ -89,12 +89,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         );
     }
 
-    function formatGraphDetails(details: Record<string, unknown>): string {
-        return JSON.stringify(details);
-    }
-
     function logGraphTiming(message: string, details: Record<string, unknown>): void {
-        const text = `${message}: ${formatGraphDetails(details)}`;
+        const text = `${message}: ${JSON.stringify(details)}`;
         if (graphDebugLoggingEnabled()) {
             console.warn(text);
         } else {
@@ -172,8 +168,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         rwkvStatsPending: boolean,
         retryRequest: () => void,
     ): boolean {
-        const key = graphDataKey(search, days, graphs);
-        resetRwkvStatsRetryForKey(key);
+        resetRwkvStatsRetryForKey(graphDataKey(search, days, graphs));
         if (!rwkvStatsPending) {
             clearRwkvStatsRetryTimer();
             rwkvStatsRetryCount = 0;
@@ -279,9 +274,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             });
             slowTimer = window.setTimeout(() => {
                 console.warn(
-                    `graphs frontend still loading: ${formatGraphDetails(
-                        slowTimerDetails(),
-                    )}`,
+                    `graphs frontend still loading: ${JSON.stringify(slowTimerDetails())}`,
                 );
             }, 2000);
         }
