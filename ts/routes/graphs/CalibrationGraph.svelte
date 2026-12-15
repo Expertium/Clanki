@@ -4,14 +4,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
     import type { DeckConfigsForUpdate_SchedulingAlgorithm as SchedulingAlgorithm } from "@generated/anki/deck_config_pb";
-    import {
-        ReviewMetricsJob,
-        ReviewMetricsProgress,
-        ReviewMetricsProgress_State as JobState,
-        ReviewMetricsRequest,
-    } from "@generated/anki/stats_pb";
+    import type { ReviewMetricsProgress } from "@generated/anki/stats_pb";
     import * as tr from "@generated/ftl";
-    import { postProto } from "@generated/post";
     import { getContext, onDestroy } from "svelte";
     import { type Readable, readable } from "svelte/store";
 
@@ -29,9 +23,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { calibrationExplanation, withNotes } from "./metric-explanations";
     import NoDataOverlay from "./NoDataOverlay.svelte";
     import { chosenCalibrationAlgorithm } from "./metrics-choice";
+    import { createReviewMetricsPoller } from "./review-metrics-poller";
     import { dataNotes, overlayText, stillComputing, unavailableNotes } from "./roc";
 
-    const pollDelayMs = 500;
     const bounds = calibrationBounds();
     const search =
         getContext<Readable<string> | undefined>("graphsSearch") ??
@@ -41,10 +35,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let svg: SVGElement | null = null;
     let progress: ReviewMetricsProgress | null = null;
-    let requestId = 0;
-    let pollTimer: number | undefined;
+    const poller = createReviewMetricsPoller((next) => (progress = next));
 
-    $: load($search, $days);
+    $: poller.load($search, $days);
     $: options = chooserOptions(progress);
     $: drawn = chosenAlgorithm(progress, $chosenCalibrationAlgorithm);
     $: series = calibrationSeries(progress, $chosenCalibrationAlgorithm);
@@ -60,82 +53,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         chosenCalibrationAlgorithm.set(value as SchedulingAlgorithm);
     }
 
-    function stopPolling(): void {
-        if (pollTimer !== undefined) {
-            window.clearTimeout(pollTimer);
-            pollTimer = undefined;
-        }
-    }
-
-    function cancelJob(): void {
-        if (stillComputing(progress) && progress) {
-            postProto(
-                "reviewMetricsCancel",
-                new ReviewMetricsJob({ jobId: progress.jobId }),
-                ReviewMetricsProgress,
-                { alertOnError: false },
-            ).catch(() => undefined);
-        }
-    }
-
-    function failed(error: unknown): ReviewMetricsProgress {
-        return new ReviewMetricsProgress({
-            state: JobState.FAILED,
-            error: String(error),
-        });
-    }
-
-    async function load(search: string, days: number): Promise<void> {
-        const id = ++requestId;
-        stopPolling();
-        cancelJob();
-        progress = null;
-        let started: ReviewMetricsProgress;
-        try {
-            started = await postProto(
-                "reviewMetricsStart",
-                new ReviewMetricsRequest({ search, days }),
-                ReviewMetricsProgress,
-                { alertOnError: false },
-            );
-        } catch (error) {
-            started = failed(error);
-        }
-        show(started, id);
-    }
-
-    function show(next: ReviewMetricsProgress, id: number): void {
-        if (id !== requestId) {
-            return;
-        }
-        progress = next;
-        if (stillComputing(next)) {
-            pollTimer = window.setTimeout(() => poll(next.jobId, id), pollDelayMs);
-        }
-    }
-
-    async function poll(jobId: number, id: number): Promise<void> {
-        pollTimer = undefined;
-        let next: ReviewMetricsProgress;
-        try {
-            next = await postProto(
-                "reviewMetricsProgress",
-                new ReviewMetricsJob({ jobId }),
-                ReviewMetricsProgress,
-                { alertOnError: false },
-            );
-        } catch (error) {
-            next = failed(error);
-        }
-        show(next, id);
-    }
-
-    // leaving the page stops the job
-    onDestroy(() => {
-        requestId++;
-        stopPolling();
-        cancelJob();
-    });
+    onDestroy(poller.destroy);
 
     const title = tr.statisticsCalibrationTitle();
     const subtitle = tr.statisticsCalibrationSubtitle();
