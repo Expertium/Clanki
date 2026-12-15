@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::fmt::Display;
 use std::fmt::Write;
-use std::marker::PhantomData;
 
 use fluent_syntax::ast::Entry;
 use fluent_syntax::ast::Expression;
@@ -54,15 +53,14 @@ impl Translation {
 }
 
 pub fn get_modules(data: &TranslationsByLang) -> Vec<Module> {
-    let mut output = vec![];
-
-    for (module, translations_by_repo) in &data["templates"] {
-        output.push(Module {
+    let mut output: Vec<_> = data["templates"]
+        .iter()
+        .map(|(module, translations_by_repo)| Module {
             name: module.to_string(),
             translations: extract_metadata(translations_by_repo),
             index: 0,
-        });
-    }
+        })
+        .collect();
 
     output.sort_unstable();
 
@@ -81,32 +79,30 @@ fn extract_metadata(translations_by_repo: &TranslationsByRepo) -> Vec<Translatio
     for (repo, ftl_text) in translations_by_repo.iter() {
         let res = parse(ftl_text.clone()).unwrap();
         for entry in res.body {
-            if let Entry::Message(m) = entry {
-                if let Some(pattern) = m.value {
-                    let mut visitor = Visitor::default();
-                    visitor.visit_pattern(&pattern);
-                    let key = m.id.name.to_string();
+            let Entry::Message(m) = entry else { continue };
+            let Some(pattern) = m.value else { continue };
+            let mut visitor = Visitor::default();
+            visitor.visit_pattern(&pattern);
+            let key = m.id.name.to_string();
 
-                    // special case translations that were ported from gettext, and use embedded
-                    // terms that reference other variables that aren't visible to our visitor
-                    if key == "statistics-studied-today" {
-                        visitor.variables.push("amount".to_string());
-                        visitor.variables.push("cards".to_string());
-                    } else if key == "statistics-average-answer-time" {
-                        visitor.variables.push("cards-per-minute".to_string());
-                    }
-
-                    let (text, variables) = visitor.into_output();
-
-                    output.push(Translation {
-                        key,
-                        repo: repo.clone(),
-                        text,
-                        variables,
-                        index: 0,
-                    })
-                }
+            // special case translations that were ported from gettext, and use embedded
+            // terms that reference other variables that aren't visible to our visitor
+            if key == "statistics-studied-today" {
+                visitor.variables.push("amount".to_string());
+                visitor.variables.push("cards".to_string());
+            } else if key == "statistics-average-answer-time" {
+                visitor.variables.push("cards-per-minute".to_string());
             }
+
+            let (text, variables) = visitor.into_output();
+
+            output.push(Translation {
+                key,
+                repo: repo.clone(),
+                text,
+                variables,
+                index: 0,
+            })
         }
     }
     output.sort_unstable();
@@ -116,35 +112,25 @@ fn extract_metadata(translations_by_repo: &TranslationsByRepo) -> Vec<Translatio
 
 /// Gather variable names and (rough) text from Fluent AST.
 #[derive(Default)]
-struct Visitor<T> {
+struct Visitor {
     text: String,
     variables: Vec<String>,
-    _phantom: PhantomData<T>,
 }
 
-impl<T> Visitor<T>
-where
-    T: AsRef<str> + Display,
-{
+impl Visitor {
     fn into_output(self) -> (String, Vec<Variable>) {
         // make unique, preserving order
         let mut seen = HashSet::new();
         let vars: Vec<_> = self
             .variables
             .into_iter()
-            .filter(|v| {
-                if seen.contains(v) {
-                    false
-                } else {
-                    seen.insert(v.clone())
-                }
-            })
+            .filter(|v| seen.insert(v.clone()))
             .map(Into::into)
             .collect();
         (self.text, vars)
     }
 
-    fn visit_pattern(&mut self, pattern: &Pattern<T>) {
+    fn visit_pattern<T: AsRef<str> + Display>(&mut self, pattern: &Pattern<T>) {
         for element in &pattern.elements {
             match element {
                 PatternElement::TextElement { value } => self.text.push_str(value.as_ref()),
@@ -153,7 +139,11 @@ where
         }
     }
 
-    fn visit_inline_expression(&mut self, expr: &InlineExpression<T>, in_select: bool) {
+    fn visit_inline_expression<T: AsRef<str> + Display>(
+        &mut self,
+        expr: &InlineExpression<T>,
+        in_select: bool,
+    ) {
         match expr {
             InlineExpression::VariableReference { id } => {
                 if !in_select {
@@ -161,14 +151,12 @@ where
                 }
                 self.variables.push(id.name.to_string());
             }
-            InlineExpression::Placeable { expression } => {
-                self.visit_expression(expression);
-            }
+            InlineExpression::Placeable { expression } => self.visit_expression(expression),
             _ => {}
         }
     }
 
-    fn visit_expression(&mut self, expression: &Expression<T>) {
+    fn visit_expression<T: AsRef<str> + Display>(&mut self, expression: &Expression<T>) {
         match expression {
             Expression::Select { selector, variants } => {
                 self.visit_inline_expression(selector, true);

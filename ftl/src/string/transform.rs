@@ -88,16 +88,22 @@ fn transform_ftl_inner(
 fn transform_pattern(pattern: &mut Pattern<String>, regex: &Regex, args: &TransformArgs) -> bool {
     let mut changed = false;
     for element in &mut pattern.elements {
-        match args.target {
-            TransformTarget::Text => {
-                changed |= transform_text(element, regex, args);
-            }
-            TransformTarget::Variable => {
-                changed |= transform_variable(element, regex, args);
-            }
-        }
+        changed |= match args.target {
+            TransformTarget::Text => transform_text(element, regex, args),
+            TransformTarget::Variable => transform_variable(element, regex, args),
+        };
     }
     changed
+}
+
+fn replace_if_changed(val: &mut String, regex: &Regex, replacement: &str) -> bool {
+    match regex.replace_all(val, replacement) {
+        Cow::Owned(new_val) => {
+            *val = new_val;
+            true
+        }
+        Cow::Borrowed(_) => false,
+    }
 }
 
 fn transform_variable(
@@ -106,27 +112,20 @@ fn transform_variable(
     args: &TransformArgs,
 ) -> bool {
     let mut changed = false;
-    let mut maybe_update = |val: &mut String| {
-        if let Cow::Owned(new_val) = regex.replace_all(val, &args.replacement) {
-            changed = true;
-            *val = new_val;
-        }
-    };
     if let PatternElement::Placeable { expression } = pattern {
         match expression {
             Expression::Select { selector, variants } => {
                 if let InlineExpression::VariableReference { id } = selector {
-                    maybe_update(&mut id.name)
+                    changed |= replace_if_changed(&mut id.name, regex, &args.replacement);
                 }
                 for variant in variants {
                     changed |= transform_pattern(&mut variant.value, regex, args);
                 }
             }
-            Expression::Inline(expression) => {
-                if let InlineExpression::VariableReference { id } = expression {
-                    maybe_update(&mut id.name)
-                }
+            Expression::Inline(InlineExpression::VariableReference { id }) => {
+                changed |= replace_if_changed(&mut id.name, regex, &args.replacement);
             }
+            Expression::Inline(_) => {}
         }
     }
     changed
@@ -138,32 +137,26 @@ fn transform_text(
     args: &TransformArgs,
 ) -> bool {
     let mut changed = false;
-    let mut maybe_update = |val: &mut String| {
-        if let Cow::Owned(new_val) = regex.replace_all(val, &args.replacement) {
-            changed = true;
-            *val = new_val;
-        }
-    };
     match pattern {
         PatternElement::TextElement { value } => {
-            maybe_update(value);
+            changed |= replace_if_changed(value, regex, &args.replacement);
         }
-        PatternElement::Placeable { expression } => match expression {
-            Expression::Inline(val) => match val {
-                InlineExpression::StringLiteral { value } => maybe_update(value),
-                InlineExpression::NumberLiteral { value } => maybe_update(value),
-                InlineExpression::FunctionReference { .. } => {}
-                InlineExpression::MessageReference { .. } => {}
-                InlineExpression::TermReference { .. } => {}
-                InlineExpression::VariableReference { .. } => {}
-                InlineExpression::Placeable { .. } => {}
-            },
-            Expression::Select { variants, .. } => {
-                for variant in variants {
-                    changed |= transform_pattern(&mut variant.value, regex, args);
-                }
+        PatternElement::Placeable {
+            expression: Expression::Inline(val),
+        } => match val {
+            InlineExpression::StringLiteral { value }
+            | InlineExpression::NumberLiteral { value } => {
+                changed |= replace_if_changed(value, regex, &args.replacement);
             }
+            _ => {}
         },
+        PatternElement::Placeable {
+            expression: Expression::Select { variants, .. },
+        } => {
+            for variant in variants {
+                changed |= transform_pattern(&mut variant.value, regex, args);
+            }
+        }
     }
     changed
 }
