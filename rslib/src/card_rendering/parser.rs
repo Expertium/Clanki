@@ -55,14 +55,14 @@ impl<'a> Directive<'a> {
                 let mut blank = None;
                 let mut other_options = HashMap::new();
 
-                for option in options {
-                    match option.0 {
-                        "lang" => lang = option.1,
-                        "voices" => voices = option.1.split(',').collect(),
-                        "speed" => speed = option.1.parse().unwrap_or(1.0),
-                        "cloze_blank" => blank = Some(option.1),
+                for (key, val) in options {
+                    match key {
+                        "lang" => lang = val,
+                        "voices" => voices = val.split(',').collect(),
+                        "speed" => speed = val.parse().unwrap_or(1.0),
+                        "cloze_blank" => blank = Some(val),
                         _ => {
-                            other_options.insert(option.0, option.1);
+                            other_options.insert(key, val);
                         }
                     }
                 }
@@ -83,17 +83,6 @@ impl<'a> Directive<'a> {
             }),
         }
     }
-}
-
-/// Consume 0 or more of anything in " \t\r\n" after `parser`.
-fn trailing_whitespace0<I, O, E, P>(parser: P) -> impl Parser<I, Output = O, Error = E>
-where
-    I: Input,
-    <I as Input>::Item: nom::AsChar,
-    E: nom::error::ParseError<I>,
-    P: Parser<I, Output = O, Error = E>,
-{
-    terminated(parser, multispace0)
 }
 
 /// Parse until char in `arr` is found. Always succeeds.
@@ -152,12 +141,12 @@ fn tag_node(s: &str) -> IResult<'_, Node<'_>> {
                 .parse(s)
             }
 
-            many0(trailing_whitespace0(separated_pair(key, tag("="), val))).parse(s)
+            many0(terminated(separated_pair(key, tag("="), val), multispace0)).parse(s)
         }
 
         move |s| {
             delimited(
-                pair(tag("[anki:"), trailing_whitespace0(tag(name))),
+                pair(tag("[anki:"), terminated(tag(name), multispace0)),
                 options,
                 tag("]"),
             )

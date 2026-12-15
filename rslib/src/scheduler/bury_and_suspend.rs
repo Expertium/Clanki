@@ -16,15 +16,14 @@ use crate::search::StateKind;
 impl Card {
     /// True if card was buried/suspended prior to the call.
     pub(crate) fn restore_queue_after_bury_or_suspend(&mut self) -> bool {
-        if !matches!(
+        let restore = matches!(
             self.queue,
             CardQueue::Suspended | CardQueue::SchedBuried | CardQueue::UserBuried
-        ) {
-            false
-        } else {
+        );
+        if restore {
             self.restore_queue_from_type();
-            true
         }
+        restore
     }
 }
 
@@ -89,8 +88,7 @@ impl Collection {
     ) -> Result<usize> {
         let mut count = 0;
         let usn = self.usn()?;
-        let sched = self.scheduler_version();
-        if sched == SchedulerVersion::V1 {
+        if self.scheduler_version() == SchedulerVersion::V1 {
             return Err(AnkiError::SchedulerUpgradeRequired);
         }
         let desired_queue = match mode {
@@ -101,14 +99,13 @@ impl Collection {
 
         for original in cards {
             let mut card = original.clone();
-            if card.queue != desired_queue {
-                // do not bury suspended cards as that would unsuspend them
-                if card.queue != CardQueue::Suspended {
-                    card.queue = desired_queue;
-                    count += 1;
-                    self.update_card_inner(&mut card, original, usn)?;
-                }
+            // do not bury suspended cards as that would unsuspend them
+            if card.queue == desired_queue || card.queue == CardQueue::Suspended {
+                continue;
             }
+            card.queue = desired_queue;
+            count += 1;
+            self.update_card_inner(&mut card, original, usn)?;
         }
 
         Ok(count)

@@ -47,7 +47,7 @@ impl SqliteStorage {
 
     pub(crate) fn get_tag(&self, name: &str) -> Result<Option<Tag>> {
         self.db
-            .prepare_cached(&format!("{} where tag = ?", include_str!("get.sql")))?
+            .prepare_cached(concat!(include_str!("get.sql"), " where tag = ?"))?
             .query_and_then([name], row_to_tag)?
             .next()
             .transpose()
@@ -63,10 +63,11 @@ impl SqliteStorage {
     pub(crate) fn preferred_tag_case(&self, tag: &str) -> Result<Option<String>> {
         self.db
             .prepare_cached("select tag from tags where tag = ?")?
-            .query_and_then(params![tag], |row| row.get(0))?
+            .query_and_then(params![tag], |row| {
+                Ok::<_, crate::error::AnkiError>(row.get(0)?)
+            })?
             .next()
             .transpose()
-            .map_err(Into::into)
     }
 
     pub(crate) fn get_tags_by_predicate<F>(&self, mut want: F) -> Result<Vec<Tag>>
@@ -140,13 +141,11 @@ impl SqliteStorage {
     // Upgrading/downgrading
 
     pub(super) fn upgrade_tags_to_schema14(&self) -> Result<()> {
-        let tags = self
-            .db
-            .query_row_and_then("select tags from col", [], |row| {
-                let tags: Result<HashMap<String, Usn>> =
-                    serde_json::from_str(row.get_ref_unwrap(0).as_str()?).map_err(Into::into);
-                tags
-            })?;
+        let tags: HashMap<String, Usn> =
+            self.db
+                .query_row_and_then("select tags from col", [], |row| -> Result<_> {
+                    serde_json::from_str(row.get_ref_unwrap(0).as_str()?).map_err(Into::into)
+                })?;
         let mut stmt = self
             .db
             .prepare_cached("insert or ignore into tags (tag, usn) values (?, ?)")?;
@@ -176,7 +175,6 @@ impl SqliteStorage {
             .collect::<Result<Vec<Tag>>>()?;
         self.db
             .execute_batch(include_str!["../upgrades/schema17_upgrade.sql"])?;
-        tags.into_iter()
-            .try_for_each(|tag| -> Result<()> { self.register_tag(&tag) })
+        tags.into_iter().try_for_each(|tag| self.register_tag(&tag))
     }
 }

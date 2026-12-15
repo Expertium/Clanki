@@ -41,23 +41,15 @@ pub(crate) fn apply_filters<'a>(
 
     for (idx, &filter_name) in filters.iter().enumerate() {
         match apply_filter(filter_name, text.as_ref(), field_name, context) {
-            (true, None) => {
-                // filter did not change text
+            (true, Some(output)) => text = output.into(),
+            (false, _) if context.partial_for_python => {
+                // return current text and remaining filters
+                return (
+                    text,
+                    filters.iter().skip(idx).map(ToString::to_string).collect(),
+                );
             }
-            (true, Some(output)) => {
-                // text updated
-                text = output.into();
-            }
-            (false, _) => {
-                // unrecognized filter
-                if context.partial_for_python {
-                    //  return current text and remaining filters
-                    return (
-                        text,
-                        filters.iter().skip(idx).map(ToString::to_string).collect(),
-                    );
-                }
-            }
+            _ => {}
         }
     }
 
@@ -117,47 +109,39 @@ fn captured_sound(caps: &Captures) -> bool {
     caps.get(2).unwrap().as_str().starts_with("sound:")
 }
 
-fn kana_filter(text: &str) -> Cow<'_, str> {
+fn replace_furigana(text: &str, replacer: impl Fn(&Captures) -> String) -> Cow<'_, str> {
     FURIGANA
-        .replace_all(&text.replace("&nbsp;", " "), |caps: &Captures| {
-            if captured_sound(caps) {
-                caps.get(0).unwrap().as_str().to_owned()
-            } else {
-                caps.get(2).unwrap().as_str().to_owned()
-            }
-        })
+        .replace_all(&text.replace("&nbsp;", " "), replacer)
         .into_owned()
         .into()
+}
+
+fn kana_filter(text: &str) -> Cow<'_, str> {
+    replace_furigana(text, |caps| {
+        let group = if captured_sound(caps) { 0 } else { 2 };
+        caps.get(group).unwrap().as_str().to_owned()
+    })
 }
 
 fn kanji_filter(text: &str) -> Cow<'_, str> {
-    FURIGANA
-        .replace_all(&text.replace("&nbsp;", " "), |caps: &Captures| {
-            if captured_sound(caps) {
-                caps.get(0).unwrap().as_str().to_owned()
-            } else {
-                caps.get(1).unwrap().as_str().to_owned()
-            }
-        })
-        .into_owned()
-        .into()
+    replace_furigana(text, |caps| {
+        let group = if captured_sound(caps) { 0 } else { 1 };
+        caps.get(group).unwrap().as_str().to_owned()
+    })
 }
 
 fn furigana_filter(text: &str) -> Cow<'_, str> {
-    FURIGANA
-        .replace_all(&text.replace("&nbsp;", " "), |caps: &Captures| {
-            if captured_sound(caps) {
-                caps.get(0).unwrap().as_str().to_owned()
-            } else {
-                format!(
-                    "<ruby><rb>{}</rb><rt>{}</rt></ruby>",
-                    caps.get(1).unwrap().as_str(),
-                    caps.get(2).unwrap().as_str()
-                )
-            }
-        })
-        .into_owned()
-        .into()
+    replace_furigana(text, |caps| {
+        if captured_sound(caps) {
+            caps.get(0).unwrap().as_str().to_owned()
+        } else {
+            format!(
+                "<ruby><rb>{}</rb><rt>{}</rt></ruby>",
+                caps.get(1).unwrap().as_str(),
+                caps.get(2).unwrap().as_str()
+            )
+        }
+    })
 }
 
 // Other filters

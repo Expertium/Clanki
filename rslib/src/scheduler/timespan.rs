@@ -112,10 +112,7 @@ impl Timespan {
     }
 
     pub fn to_unit(self, unit: TimespanUnit) -> Timespan {
-        Timespan {
-            seconds: self.seconds,
-            unit,
-        }
+        Timespan { unit, ..self }
     }
 
     /// Round seconds and days to integers, otherwise
@@ -132,13 +129,10 @@ impl Timespan {
     /// Round seconds, minutes and days to integers, otherwise
     /// truncates to one decimal place.
     pub fn as_rounded_unit_for_answer_buttons(self) -> f32 {
-        match self.unit {
-            // seconds/minutes/days as integer
-            TimespanUnit::Seconds | TimespanUnit::Minutes | TimespanUnit::Days => {
-                self.as_unit().round()
-            }
-            // other values shown to 1 decimal place
-            _ => (self.as_unit() * 10.0).round() / 10.0,
+        if self.unit == TimespanUnit::Minutes {
+            self.as_unit().round()
+        } else {
+            self.as_rounded_unit()
         }
     }
 

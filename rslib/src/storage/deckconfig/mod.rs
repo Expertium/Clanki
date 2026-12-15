@@ -74,8 +74,7 @@ impl SqliteStorage {
     }
 
     pub(crate) fn add_deck_conf(&self, conf: &mut DeckConfig) -> Result<()> {
-        let mut conf_bytes = vec![];
-        deck_config_inner_for_storage(&conf.inner).encode(&mut conf_bytes)?;
+        let conf_bytes = deck_config_inner_for_storage(&conf.inner).encode_to_vec();
         self.db
             .prepare_cached(include_str!("add.sql"))?
             .execute(params![
@@ -85,16 +84,12 @@ impl SqliteStorage {
                 conf.usn,
                 conf_bytes,
             ])?;
-        let id = self.db.last_insert_rowid();
-        if conf.id.0 != id {
-            conf.id.0 = id;
-        }
+        conf.id.0 = self.db.last_insert_rowid();
         Ok(())
     }
 
     pub(crate) fn add_deck_conf_if_unique(&self, conf: &DeckConfig) -> Result<bool> {
-        let mut conf_bytes = vec![];
-        deck_config_inner_for_storage(&conf.inner).encode(&mut conf_bytes)?;
+        let conf_bytes = deck_config_inner_for_storage(&conf.inner).encode_to_vec();
         self.db
             .prepare_cached(include_str!("add_if_unique.sql"))?
             .execute(params![
@@ -109,8 +104,7 @@ impl SqliteStorage {
     }
 
     pub(crate) fn update_deck_conf(&self, conf: &DeckConfig) -> Result<()> {
-        let mut conf_bytes = vec![];
-        deck_config_inner_for_storage(&conf.inner).encode(&mut conf_bytes)?;
+        let conf_bytes = deck_config_inner_for_storage(&conf.inner).encode_to_vec();
         self.db
             .prepare_cached(include_str!("update.sql"))?
             .execute(params![
@@ -130,8 +124,7 @@ impl SqliteStorage {
         conf: &DeckConfig,
     ) -> Result<()> {
         require!(conf.id.0 != 0, "deck with id 0");
-        let mut conf_bytes = vec![];
-        deck_config_inner_for_storage(&conf.inner).encode(&mut conf_bytes)?;
+        let conf_bytes = deck_config_inner_for_storage(&conf.inner).encode_to_vec();
         self.db
             .prepare_cached(include_str!("add_or_update.sql"))?
             .execute(params![
@@ -179,10 +172,7 @@ impl SqliteStorage {
                 conf.usn,
                 &serde_json::to_vec(conf)?,
             ])?;
-        let id = self.db.last_insert_rowid();
-        if conf.id.0 != id {
-            conf.id.0 = id;
-        }
+        conf.id.0 = self.db.last_insert_rowid();
         Ok(())
     }
 
@@ -261,7 +251,7 @@ impl SqliteStorage {
         let allconf = self.all_deck_config()?;
         let confmap: HashMap<DeckConfigId, DeckConfSchema11> = allconf
             .into_iter()
-            .map(|c| -> DeckConfSchema11 { c.into() })
+            .map(DeckConfSchema11::from)
             .map(|c| (c.id, c))
             .collect();
         self.db.execute(

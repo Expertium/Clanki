@@ -91,7 +91,8 @@ fn write_search_node(node: &SearchNode) -> String {
         AddedInDays(u) => format!("added:{u}"),
         EditedInDays(u) => format!("edited:{u}"),
         IntroducedInDays(u) => format!("introduced:{u}"),
-        CardTemplate(t) => write_template(t),
+        CardTemplate(TemplateKind::Ordinal(u)) => format!("card:{}", u + 1),
+        CardTemplate(TemplateKind::Name(s)) => maybe_quote(&format!("card:{s}")),
         Deck(s) => maybe_quote(&format!("deck:{s}")),
         DeckIdsWithoutChildren(s) => format!("did:{s}"),
         NotetypeId(NotetypeIdType(i)) => format!("mid:{i}"),
@@ -99,7 +100,10 @@ fn write_search_node(node: &SearchNode) -> String {
         Rated { days, ease } => write_rated(days, ease),
         FirstGrade(button) => format!("firstgrade:{button}"),
         Tag { tag, mode } => write_single_field("tag", tag, *mode),
-        Duplicates { notetype_id, text } => write_dupe(notetype_id, text),
+        Duplicates { notetype_id, text } => {
+            let escaped = text.replace('\\', r"\\");
+            maybe_quote(&format!("dupe:{notetype_id},{escaped}"))
+        }
         State(k) => write_state(k),
         Flag(u) => format!("flag:{u}"),
         NoteIds(s) => format!("nid:{s}"),
@@ -153,13 +157,6 @@ fn write_single_field(field: &str, text: &str, mode: FieldSearchMode) -> String 
     maybe_quote(&format!("{}:{}{}", field.replace(':', "\\:"), prefix, text))
 }
 
-fn write_template(template: &TemplateKind) -> String {
-    match template {
-        TemplateKind::Ordinal(u) => format!("card:{}", u + 1),
-        TemplateKind::Name(s) => maybe_quote(&format!("card:{s}")),
-    }
-}
-
 fn write_rated(days: &u32, ease: &RatingKind) -> String {
     use RatingKind::*;
     match ease {
@@ -167,12 +164,6 @@ fn write_rated(days: &u32, ease: &RatingKind) -> String {
         AnyAnswerButton => format!("rated:{days}"),
         ManualReschedule => format!("resched:{days}"),
     }
-}
-
-/// Escape double quotes and backslashes: \"
-fn write_dupe(notetype_id: &NotetypeId, text: &str) -> String {
-    let esc = text.replace('\\', r"\\");
-    maybe_quote(&format!("dupe:{notetype_id},{esc}"))
 }
 
 fn write_state(kind: &StateKind) -> String {
@@ -214,9 +205,7 @@ fn write_property(operator: &str, kind: &PropertyKind) -> String {
             RatingKind::ManualReschedule => format!("prop:resched{operator}{u}"),
         },
         CustomDataNumber { key, value } => format!("prop:cdn:{key}{operator}{value}"),
-        CustomDataString { key, value } => {
-            maybe_quote(&format!("prop:cds:{key}{operator}{value}",))
-        }
+        CustomDataString { key, value } => maybe_quote(&format!("prop:cds:{key}{operator}{value}")),
     }
 }
 
