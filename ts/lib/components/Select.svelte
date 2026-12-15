@@ -38,11 +38,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         disabled?: boolean;
         /** A second, smaller line under the content in the open list. */
         description?: string;
-    } = (item) => {
-        return {
-            content: item as unknown as C,
-        };
-    };
+    } = (item) => ({
+        content: item as unknown as C,
+    });
     $: parsed = list
         .map(parser)
         .map(({ content, value: initialValue, disabled = false, description }, i) => {
@@ -64,10 +62,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         : `${clientWidth}px`;
     const buttons: HTMLButtonElement[] = Array(list.length);
     const last = list.length - 1;
-    const ids = {
-        popover: "popover",
-        focused: "focused",
-    };
 
     export let id: string | undefined = undefined;
 
@@ -94,22 +88,22 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     function onKeyDown(event: KeyboardEvent) {
         // In accordance with ARIA APG combobox (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/)
+        const { code } = event;
         const arrowDown = isArrowDown(event);
         const arrowUp = isArrowUp(event);
         const alt = altPressed(event);
-        if (arrowDown || arrowUp || event.code === "Space") {
+        if (arrowDown || arrowUp || code === "Space") {
             event.preventDefault();
         }
 
         if (
             !showFloating &&
-            ((arrowDown && alt) ||
-                event.code === "Enter" ||
-                event.code === "Space" ||
-                arrowDown ||
-                event.code === "Home" ||
+            (arrowDown ||
                 arrowUp ||
-                event.code === "End")
+                code === "Enter" ||
+                code === "Space" ||
+                code === "Home" ||
+                code === "End")
         ) {
             showFloating = true;
             // start from the current value, not from where the list was last
@@ -121,9 +115,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
 
         if (
-            event.code === "Enter" ||
-            event.code === "Space" ||
-            event.code === "Tab" ||
+            code === "Enter" ||
+            code === "Space" ||
+            code === "Tab" ||
             (arrowUp && alt)
         ) {
             showFloating = false;
@@ -135,14 +129,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             selectFocus(selected - 1);
         } else if (arrowDown) {
             selectFocus(selected + 1);
-        } else if (event.code === "Escape") {
+        } else if (code === "Escape") {
             // TODO This doesn't work as the window typically catches the Escape as well
             // and closes the window
             // - qt/aqt/browser/browser.py:377
             showFloating = false;
-        } else if (event.code === "Home") {
+        } else if (code === "Home") {
             selectFocus(0);
-        } else if (event.code === "End") {
+        } else if (code === "End") {
             selectFocus(last);
         }
     }
@@ -180,17 +174,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         if (num >= 0) {
             const el = buttons[num];
             el.classList.add("focus");
-            if (!isScrolledIntoView(el)) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top < 0 || rect.bottom > window.innerHeight) {
                 el.scrollIntoView();
             }
         }
         selected = num;
-    }
-
-    function isScrolledIntoView(el: HTMLElement) {
-        // This could probably be a helper function of some sort, I don't know where to put it
-        const rect = el.getBoundingClientRect();
-        return rect.top >= 0 && rect.bottom <= window.innerHeight;
     }
 </script>
 
@@ -215,9 +204,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         title={tooltip}
         tabindex="0"
         role="combobox"
-        aria-controls={ids.popover}
+        aria-controls="popover"
         aria-expanded={showFloating}
-        aria-activedescendant={ids.focused}
+        aria-activedescendant="focused"
         on:keydown={onKeyDown}
         on:mouseenter={() => (hover = true)}
         on:mouseleave={() => (hover = false)}
@@ -243,7 +232,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         scrollable
         --popover-width={popoverWidth}
         --dropdown-highlight-bg="color-mix(in srgb, var(--highlight-bg) 55%, transparent)"
-        id={ids.popover}
+        id="popover"
         on:revealed={revealed}
     >
         {#each parsed as { content, parsedValue, disabled, description }, idx (idx)}
@@ -252,7 +241,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 bind:element={buttons[idx]}
                 {disabled}
                 selected={idx === selected}
-                id={ids.focused}
+                id="focused"
             >
                 {#if description}
                     <span class="option-with-description">

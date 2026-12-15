@@ -122,19 +122,15 @@ function dynamicSlotting<
         const access = await accessPromise;
         const hostProps = makeProps();
 
-        function elementIsDynamicComponent(element: Element): boolean {
-            return !component.id || element.id === component.id;
-        }
-
-        async function callback(
+        function callback(
             mutations: MutationRecord[],
             observer: MutationObserver,
-        ): Promise<void> {
+        ): void {
             for (const mutation of mutations) {
                 for (const addedNode of mutation.addedNodes) {
                     if (
                         !nodeIsElement(addedNode)
-                        || !elementIsDynamicComponent(addedNode)
+                        || (component.id && addedNode.id !== component.id)
                     ) {
                         continue;
                     }
@@ -147,7 +143,8 @@ function dynamicSlotting<
                     }
 
                     resolveDynamicallySlotted(undefined);
-                    return observer.disconnect();
+                    observer.disconnect();
+                    return;
                 }
             }
         }
@@ -267,32 +264,30 @@ export function defaultInterface<T extends SlotHostProps, U extends Element>({
         );
     }
 
-    function show(id: Identifier): Promise<boolean> {
+    function updateDetach(
+        id: Identifier,
+        update: (detach: Writable<boolean>) => void,
+    ): Promise<boolean> {
         return updateProps((props: T): T => {
-            props.detach.set(false);
+            update(props.detach);
             return props;
         }, id);
+    }
+
+    function show(id: Identifier): Promise<boolean> {
+        return updateDetach(id, (detach) => detach.set(false));
     }
 
     function hide(id: Identifier): Promise<boolean> {
-        return updateProps((props: T): T => {
-            props.detach.set(true);
-            return props;
-        }, id);
+        return updateDetach(id, (detach) => detach.set(true));
     }
 
     function toggle(id: Identifier): Promise<boolean> {
-        return updateProps((props: T): T => {
-            props.detach.update((detached: boolean) => !detached);
-            return props;
-        }, id);
+        return updateDetach(id, (detach) => detach.update((detached: boolean) => !detached));
     }
 
     function setShown(id: Identifier, shown: boolean): Promise<boolean> {
-        return updateProps((props: T): T => {
-            props.detach.set(!shown);
-            return props;
-        }, id);
+        return updateDetach(id, (detach) => detach.set(!shown));
     }
 
     return {

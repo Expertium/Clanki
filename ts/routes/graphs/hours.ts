@@ -35,11 +35,8 @@ interface Hour {
 }
 
 function gatherData(data: GraphsResponse, range: GraphRange): Hour[] {
-    function convert(hours: GraphsResponse_Hours_Hour[]): Hour[] {
-        return hours.map((e, idx) => {
-            return { hour: idx, totalCount: e.total!, correctCount: e.correct! };
-        });
-    }
+    const convert = (hours: GraphsResponse_Hours_Hour[]): Hour[] =>
+        hours.map((e, idx) => ({ hour: idx, totalCount: e.total!, correctCount: e.correct! }));
     switch (range) {
         case GraphRange.Month:
             return convert(data.hours!.oneMonth);
@@ -68,9 +65,8 @@ export function renderHours(
     if (!yMax) {
         setDataAvailable(svg, false);
         return;
-    } else {
-        setDataAvailable(svg, true);
     }
+    setDataAvailable(svg, true);
 
     const x = scaleBand()
         .domain(data.map((d) => d.hour.toString()))
@@ -111,15 +107,14 @@ export function renderHours(
 
     // x bars
 
-    const updateBar = (sel: any): any => {
-        return sel
+    const updateBar = (sel: any): any =>
+        sel
             .attr("width", x.bandwidth())
             .transition(trans)
             .attr("x", (d: Hour) => x(d.hour.toString())!)
             .attr("y", (d: Hour) => y(d.totalCount)!)
             .attr("height", (d: Hour) => y(0)! - y(d.totalCount)!)
             .attr("fill", (d: Hour) => colour(d.totalCount!));
-    };
 
     svg.select("g.bars")
         .selectAll("rect")
@@ -156,9 +151,7 @@ export function renderHours(
             area<Hour>()
                 .curve(curveBasis)
                 .defined((d) => d.totalCount > 0)
-                .x((d: Hour) => {
-                    return x(d.hour.toString())! + x.bandwidth() / 2;
-                })
+                .x((d: Hour) => x(d.hour.toString())! + x.bandwidth() / 2)
                 .y0(bounds.height - bounds.marginBottom)
                 .y1((d: Hour) => {
                     const correctRatio = d.correctCount! / d.totalCount!;

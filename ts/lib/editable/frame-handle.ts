@@ -142,20 +142,17 @@ export abstract class FrameHandle extends HTMLElement {
             return;
         }
 
-        switch (name) {
-            case "data-frames":
-                this.frames = newValue;
-                break;
+        if (name === "data-frames") {
+            this.frames = newValue;
         }
     }
 
     abstract getFrameRange(): Range;
 
     invalidSpace(): boolean {
-        return (
-            !this.firstChild
-            || !(nodeIsText(this.firstChild) && this.firstChild.data === spaceCharacter)
-        );
+        return !this.firstChild
+            || !nodeIsText(this.firstChild)
+            || this.firstChild.data !== spaceCharacter;
     }
 
     refreshSpace(): void {
@@ -240,12 +237,7 @@ export abstract class FrameHandle extends HTMLElement {
 
 export class FrameStart extends FrameHandle {
     static tagName = "frame-start";
-    placement: Placement;
-
-    constructor() {
-        super();
-        this.placement = "beforebegin";
-    }
+    placement: Placement = "beforebegin";
 
     getFrameRange(): Range {
         const range = new Range();
@@ -287,12 +279,7 @@ export class FrameStart extends FrameHandle {
 
 export class FrameEnd extends FrameHandle {
     static tagName = "frame-end";
-    placement: Placement;
-
-    constructor() {
-        super();
-        this.placement = "afterend";
-    }
+    placement: Placement = "afterend";
 
     getFrameRange(): Range {
         const range = new Range();

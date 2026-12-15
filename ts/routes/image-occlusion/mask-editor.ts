@@ -100,28 +100,28 @@ function initCanvas(): fabric.Canvas {
     tagsWritable.set([]);
     globalThis.canvas = canvas;
     undoStack.setCanvas(canvas);
-    // find object per-pixel basis rather than according to bounding box,
-    // allow click through transparent area
-    fabric.Object.prototype.perPixelTargetFind = true;
+    // find objects per pixel rather than by bounding box, allowing clicks through transparent areas
+    // disable object caching and show a border on corners to blend with controls
+    // snap rotation around 0 by +-3deg
+    Object.assign(fabric.Object.prototype, {
+        perPixelTargetFind: true,
+        objectCaching: false,
+        transparentCorners: false,
+        cornerStyle: "circle",
+        cornerStrokeColor: "#000000",
+        padding: 8,
+        snapAngle: 360,
+        snapThreshold: 3,
+    });
     // Disable uniform scaling
     canvas.uniformScaling = false;
     canvas.uniScaleKey = "none";
-    // disable object caching
-    fabric.Object.prototype.objectCaching = false;
-    // add a border to corner to handle blend of control
-    fabric.Object.prototype.transparentCorners = false;
-    fabric.Object.prototype.cornerStyle = "circle";
-    fabric.Object.prototype.cornerStrokeColor = "#000000";
-    fabric.Object.prototype.padding = 8;
-    // snap rotation around 0 by +-3deg
-    fabric.Object.prototype.snapAngle = 360;
-    fabric.Object.prototype.snapThreshold = 3;
     // populate canvas.targets with subtargets during mouse events
     fabric.Group.prototype.subTargetCheck = true;
     // disable rotation when selecting
     canvas.on("selection:created", () => {
         const g = canvas.getActiveObject();
-        if (g && g instanceof fabric.Group) { g.setControlsVisibility({ mtr: false }); }
+        if (g instanceof fabric.Group) { g.setControlsVisibility({ mtr: false }); }
     });
     canvas.on("object:modified", (evt) => {
         if (evt.target instanceof fabric.Polygon) {
@@ -129,16 +129,9 @@ function initCanvas(): fabric.Canvas {
             undoStack.onObjectModified();
         }
     });
-    canvas.on("text:editing:entered", function() {
-        textEditingState.set(true);
-    });
-
-    canvas.on("text:editing:exited", function() {
-        textEditingState.set(false);
-    });
-    canvas.on("object:removed", () => {
-        saveNeededStore.set(true);
-    });
+    canvas.on("text:editing:entered", () => textEditingState.set(true));
+    canvas.on("text:editing:exited", () => textEditingState.set(false));
+    canvas.on("object:removed", () => saveNeededStore.set(true));
     return canvas;
 }
 
@@ -166,7 +159,6 @@ const setupBoundingBox = (canvas: fabric.Canvas, size: Size): fabric.Rect => {
 };
 
 const getImageData = (imageData, path): string => {
-    const b64encoded = protoBase64.enc(imageData);
     const extension = path.split(".").pop();
     const mimeTypes = {
         "jpg": "jpeg",
@@ -179,7 +171,7 @@ const getImageData = (imageData, path): string => {
     };
 
     const type = mimeTypes[extension] || "png";
-    return `data:image/${type};base64,${b64encoded}`;
+    return `data:image/${type};base64,${protoBase64.enc(imageData)}`;
 };
 
 const addClozeNotesToTextEditor = (header: string, backExtra: string, tags: string[]) => {
@@ -193,10 +185,8 @@ const addClozeNotesToTextEditor = (header: string, backExtra: string, tags: stri
     tagsWritable.set(tags);
 
     noteFieldsData.forEach((note) => {
-        const divId = `${note.id}--div`;
-        const textAreaId = `${note.id}--textarea`;
-        const divElement = document.getElementById(divId)!;
-        const textAreaElement = document.getElementById(textAreaId)! as HTMLTextAreaElement;
+        const divElement = document.getElementById(`${note.id}--div`)!;
+        const textAreaElement = document.getElementById(`${note.id}--textarea`)! as HTMLTextAreaElement;
         divElement.innerHTML = note.divValue;
         textAreaElement.value = note.textareaValue;
     });

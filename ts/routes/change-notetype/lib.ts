@@ -45,9 +45,8 @@ export class ChangeNotetypeInfoWrapper {
     /** Return index of old fields/templates, with null values mapped to "Nothing"
     at the end.*/
     getOldIndex(ctx: MapContext, newIdx: number): number {
-        const map = this.mapForContext(ctx);
-        const val = map[newIdx];
-        return val ?? this.getOldNamesIncludingNothing(ctx).length - 1;
+        return this.mapForContext(ctx)[newIdx]
+            ?? this.getOldNamesIncludingNothing(ctx).length - 1;
     }
 
     /** Return all the old names, with "Nothing" at the end. */
@@ -76,12 +75,7 @@ export class ChangeNotetypeInfoWrapper {
 
     unusedItems(ctx: MapContext): string[] {
         const usedEntries = new Set(this.mapForContext(ctx).filter((v) => v !== null));
-        const oldNames = this.getOldNames(ctx);
-        const unusedIdxs = [...Array(oldNames.length).keys()].filter(
-            (idx) => !usedEntries.has(idx),
-        );
-        const unusedNames = unusedIdxs.map((idx) => oldNames[idx]);
-        return unusedNames;
+        return this.getOldNames(ctx).filter((_, idx) => !usedEntries.has(idx));
     }
 
     unchanged(): boolean {
@@ -139,7 +133,6 @@ export class ChangeNotetypeState {
         this.notetypeNames = notetypes;
         this.notetypes = readable(this.buildNotetypeList(), (set) => {
             this.notetypesSetter = set;
-            return;
         });
     }
 
@@ -152,7 +145,6 @@ export class ChangeNotetypeState {
             newNotetypeId,
         });
         this.info_ = new ChangeNotetypeInfoWrapper(newInfo);
-        this.info_.unusedItems(MapContext.Field);
         this.infoSetter(this.info_);
     }
 
@@ -189,12 +181,10 @@ export class ChangeNotetypeState {
 
     private buildNotetypeList(): NotetypeListEntry[] {
         const currentId = this.info_.input().newNotetypeId;
-        return this.notetypeNames.entries.map(
-            (entry, idx) => ({
-                idx,
-                name: entry.name,
-                current: entry.id === currentId,
-            } satisfies NotetypeListEntry),
-        );
+        return this.notetypeNames.entries.map((entry, idx) => ({
+            idx,
+            name: entry.name,
+            current: entry.id === currentId,
+        }));
     }
 }

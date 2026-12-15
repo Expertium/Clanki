@@ -137,11 +137,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let richTextDiv: HTMLElement;
 
     async function getInputAPI(target: EventTarget): Promise<FocusableInputAPI | null> {
-        if (target === richTextDiv) {
-            return api;
-        }
-
-        return null;
+        return target === richTextDiv ? api : null;
     }
 
     export const api: RichTextInputAPI = {
@@ -206,9 +202,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    $: {
-        api.isClozeField = isClozeField;
-    }
+    $: api.isClozeField = isClozeField;
 
     onMount(() => {
         $editingInputs.push(api);
