@@ -21,7 +21,7 @@ impl ServerMediaDatabase {
     /// Does not return a deletion entry.
     pub fn get_nonempty_entry(&self, nfc_filename: &str) -> error::Result<Option<MediaEntry>> {
         self.get_entry(nfc_filename)
-            .map(|e| e.filter(|e| !e.is_deleted()))
+            .map(|e| e.filter(|e| e.size > 0))
     }
 
     pub fn get_entry(&self, nfc_filename: &str) -> error::Result<Option<MediaEntry>> {
@@ -114,9 +114,5 @@ impl MediaEntry {
             usn: row.get(3)?,
             mtime: TimestampSecs(row.get(4)?),
         })
-    }
-
-    fn is_deleted(&self) -> bool {
-        self.size == 0
     }
 }

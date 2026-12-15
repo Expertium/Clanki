@@ -98,14 +98,12 @@ impl<'py> RowPacker<'py> {
             &mut presence,
         )?;
         let retentions = review.getattr(intern!(py, "target_retentions"))?;
-        let mut retention = [0f32; 4];
-        for (index, slot) in retention.iter_mut().enumerate() {
-            *slot = self.optional_f32(
-                &retentions.get_item(index)?,
-                9 + index as u32,
-                &mut presence,
-            )?;
-        }
+        let retention = [
+            self.optional_f32(&retentions.get_item(0)?, 9, &mut presence)?,
+            self.optional_f32(&retentions.get_item(1)?, 10, &mut presence)?,
+            self.optional_f32(&retentions.get_item(2)?, 11, &mut presence)?,
+            self.optional_f32(&retentions.get_item(3)?, 12, &mut presence)?,
+        ];
         // the card id is packed as it is, without int(), as "q" takes it
         let card_id = self.q(&identity.getattr(intern!(py, "card_id"))?)?;
         let enforce_grade_order = review
@@ -151,10 +149,9 @@ impl<'py> RowPacker<'py> {
         }
         *presence |= 1 << bit;
         if value.is_exact_instance_of::<PyInt>() {
-            self.q(&value)
-        } else {
-            self.q(&self.int_type.call1((value,))?)
+            return self.q(&value);
         }
+        self.q(&self.int_type.call1((value,))?)
     }
 
     /// `optional_f32(value, bit)`: 0.0 for None, else `float(value)` packed
@@ -186,22 +183,20 @@ impl<'py> RowPacker<'py> {
     /// An integer as "q" packs it: an int in the i64 range, else
     /// struct.error.
     fn q(&self, value: &Bound<'py, PyAny>) -> PyResult<i64> {
-        match value.extract::<i64>() {
-            Ok(value) => Ok(value),
-            Err(err) if err.is_instance_of::<PyOverflowError>(self.py) => {
-                Err(self.error("argument out of range"))
+        value.extract::<i64>().map_err(|err| {
+            if err.is_instance_of::<PyOverflowError>(self.py) {
+                self.error("argument out of range")
+            } else if err.is_instance_of::<PyTypeError>(self.py) {
+                self.error("required argument is not an integer")
+            } else {
+                err
             }
-            Err(err) if err.is_instance_of::<PyTypeError>(self.py) => {
-                Err(self.error("required argument is not an integer"))
-            }
-            Err(err) => Err(err),
-        }
+        })
     }
 
     fn error(&self, message: &str) -> PyErr {
-        match self.struct_error.call1((message,)) {
-            Ok(instance) => PyErr::from_value(instance),
-            Err(err) => err,
-        }
+        self.struct_error
+            .call1((message,))
+            .map_or_else(|err| err, PyErr::from_value)
     }
 }

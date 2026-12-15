@@ -95,10 +95,7 @@ fn lookup<'py>(
     map: Option<&Bound<'py, PyDict>>,
     key: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Bound<'py, PyAny>>> {
-    match map {
-        Some(map) => map.get_item(key),
-        None => Ok(None),
-    }
+    map.map_or(Ok(None), |map| map.get_item(key))
 }
 
 /// `value` as an f32 field when aqt's `_valid_probability` accepts it.
@@ -110,10 +107,8 @@ fn probability(value: &Bound<'_, PyAny>) -> PyResult<Option<f32>> {
     }
     // an int too large for a double raises, as math.isfinite does
     let probability = value.extract::<f64>()?;
-    Ok(
-        (probability.is_finite() && (0.0..=1.0).contains(&probability))
-            .then_some(probability as f32),
-    )
+    let in_range = probability.is_finite() && (0.0..=1.0).contains(&probability);
+    Ok(in_range.then_some(probability as f32))
 }
 
 /// The protobuf library's error for an int its field cannot hold.

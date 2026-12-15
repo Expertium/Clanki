@@ -118,6 +118,7 @@ pub fn server_start(
 /// The current sync protocol is stateful, so unfortunately we need to
 /// retain a bunch of information across requests. These are set either
 /// on start, or on subsequent methods.
+#[derive(Default)]
 pub struct ServerSyncState {
     /// The session key. This is sent on every http request, but is ignored for
     /// methods where there is not active sync state.
@@ -136,10 +137,7 @@ impl ServerSyncState {
     pub fn new(skey: impl Into<String>) -> Self {
         Self {
             skey: skey.into(),
-            server_usn: Default::default(),
-            client_usn: Default::default(),
-            client_is_newer: false,
-            server_chunk_ids: None,
+            ..Default::default()
         }
     }
 }
@@ -185,5 +183,5 @@ where
                 .map_err(serde::de::Error::custom)
                 .map(Into::into)
         })
-        .collect::<Result<Vec<T>, E>>()
+        .collect()
 }

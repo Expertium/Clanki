@@ -93,10 +93,9 @@ where
     }
 
     pub fn skey(&self) -> HttpResult<&str> {
-        if self.session_key.is_empty() {
-            None.or_bad_request("missing skey")?;
-        }
-        Ok(&self.session_key)
+        (!self.session_key.is_empty())
+            .then_some(self.session_key.as_str())
+            .or_bad_request("missing skey")
     }
 }
 
@@ -152,14 +151,11 @@ where
     where
         Self: Sized + 'static,
     {
-        // A not-very-elegant workaround for the fact that a separate impl for vec<u8>
-        // would conflict with this generic one.
-        let is_data = (&self as &dyn Any).is::<Vec<u8>>();
-        let data = if is_data {
-            let boxed_self = (Box::new(self) as Box<dyn Any>)
-                .downcast::<Vec<u8>>()
-                .unwrap();
-            *boxed_self
+        // A not-very-elegant workaround for the fact that a separate impl for
+        // vec<u8> would conflict with this generic one.
+        let data = if (&self as &dyn Any).is::<Vec<u8>>() {
+            let boxed: Box<dyn Any> = Box::new(self);
+            *boxed.downcast::<Vec<u8>>().unwrap()
         } else {
             serde_json::to_vec(&self)?
         };
