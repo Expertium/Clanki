@@ -25,16 +25,7 @@ impl CardStateUpdater {
         self.card.due = next.position as i32;
         self.card.original_position = None;
         self.card.memory_state = None;
-
-        RevlogEntryPartial::new(
-            current,
-            next.into(),
-            self.card
-                .memory_state
-                .map(|d| d.difficulty_shifted())
-                .unwrap_or_default(),
-            self.secs_until_rollover(),
-        )
+        self.revlog_partial(current, next.into())
     }
 
     pub(super) fn apply_learning_state(
@@ -63,15 +54,18 @@ impl CardStateUpdater {
             }
         }
 
-        Ok(RevlogEntryPartial::new(
+        Ok(self.revlog_partial(current, next.into()))
+    }
+
+    fn revlog_partial(&self, current: CardState, next: CardState) -> RevlogEntryPartial {
+        RevlogEntryPartial::new(
             current,
-            next.into(),
+            next,
             self.card
                 .memory_state
-                .map(|d| d.difficulty_shifted())
-                .unwrap_or_default(),
+                .map_or(0.0, |d| d.difficulty_shifted()),
             self.secs_until_rollover(),
-        ))
+        )
     }
 
     /// Adds secs + fuzz to current time

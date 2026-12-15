@@ -65,18 +65,15 @@ impl Collection {
 
         let rollover_hour = match self.scheduler_version() {
             SchedulerVersion::V1 => None,
-            SchedulerVersion::V2 => {
-                let configured_rollover = self.get_v2_rollover();
-                match configured_rollover {
-                    None => {
-                        // an older Anki version failed to set this; correct
-                        // the issue
-                        self.set_v2_rollover(4)?;
-                        Some(4)
-                    }
-                    val => val,
+            SchedulerVersion::V2 => match self.get_v2_rollover() {
+                Some(hour) => Some(hour),
+                None => {
+                    // an older Anki version failed to set this; correct
+                    // the issue
+                    self.set_v2_rollover(4)?;
+                    Some(4)
                 }
-            }
+            },
         };
 
         sched_timing_today(

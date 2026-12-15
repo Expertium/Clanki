@@ -76,7 +76,7 @@ impl CardState {
     }
 
     pub(crate) fn leeched(self) -> bool {
-        self.review_state().map(|r| r.leeched).unwrap_or_default()
+        self.review_state().is_some_and(|r| r.leeched)
     }
 
     /// Returns the position if it's a [NewState].

@@ -44,32 +44,17 @@ impl Collection {
 
         let subtree = get_deck_in_tree(self.deck_tree(Some(TimestampSecs::now()))?, deck_id)
             .or_not_found(deck_id)?;
-        let available_new_including_children =
-            sum_deck_tree_node(&subtree, |node| node.new_uncapped);
-        let available_review_including_children =
-            sum_deck_tree_node(&subtree, |node| node.review_uncapped);
-        let (
-            available_new,
-            available_new_in_children,
-            available_review,
-            available_review_in_children,
-        ) = (
-            subtree.new_uncapped,
-            available_new_including_children - subtree.new_uncapped,
-            subtree.review_uncapped,
-            available_review_including_children - subtree.review_uncapped,
-        );
+        let available_new = subtree.new_uncapped;
+        let available_review = subtree.review_uncapped;
+        let available_new_in_children =
+            sum_deck_tree_node(&subtree, |node| node.new_uncapped) - available_new;
+        let available_review_in_children =
+            sum_deck_tree_node(&subtree, |node| node.review_uncapped) - available_review;
         // tags
-        let include_tags: HashSet<String> = self.get_config_default(
-            DeckConfigKey::CustomStudyIncludeTags
-                .for_deck(deck_id)
-                .as_str(),
-        );
-        let exclude_tags: HashSet<String> = self.get_config_default(
-            DeckConfigKey::CustomStudyExcludeTags
-                .for_deck(deck_id)
-                .as_str(),
-        );
+        let include_key = DeckConfigKey::CustomStudyIncludeTags.for_deck(deck_id);
+        let exclude_key = DeckConfigKey::CustomStudyExcludeTags.for_deck(deck_id);
+        let include_tags: HashSet<String> = self.get_config_default(include_key.as_str());
+        let exclude_tags: HashSet<String> = self.get_config_default(exclude_key.as_str());
         let mut all_tags: Vec<_> = self.all_tags_in_deck(deck_id)?.into_iter().collect();
         all_tags.sort_unstable();
         let tags: Vec<anki_proto::scheduler::custom_study_defaults_response::Tag> = all_tags
@@ -101,34 +86,14 @@ impl Collection {
         &mut self,
         input: anki_proto::scheduler::CustomStudyRequest,
     ) -> Result<()> {
-        let mut deck = self
+        let deck = self
             .storage
             .get_deck(input.deck_id.into())?
             .or_not_found(input.deck_id)?;
 
         match input.value.or_invalid("missing oneof value")? {
-            CustomStudyValue::NewLimitDelta(delta) => {
-                let today = self.current_due_day(0)?;
-                self.extend_limits(today, self.usn()?, deck.id, delta, 0)?;
-                if delta > 0 {
-                    deck = self.storage.get_deck(deck.id)?.or_not_found(deck.id)?;
-                    let original = deck.clone();
-                    deck.normal_mut()?.extend_new = delta as u32;
-                    self.update_deck_inner(&mut deck, original, self.usn()?)?;
-                }
-                Ok(())
-            }
-            CustomStudyValue::ReviewLimitDelta(delta) => {
-                let today = self.current_due_day(0)?;
-                self.extend_limits(today, self.usn()?, deck.id, 0, delta)?;
-                if delta > 0 {
-                    deck = self.storage.get_deck(deck.id)?.or_not_found(deck.id)?;
-                    let original = deck.clone();
-                    deck.normal_mut()?.extend_review = delta as u32;
-                    self.update_deck_inner(&mut deck, original, self.usn()?)?;
-                }
-                Ok(())
-            }
+            CustomStudyValue::NewLimitDelta(delta) => self.extend_limit(deck.id, delta, true),
+            CustomStudyValue::ReviewLimitDelta(delta) => self.extend_limit(deck.id, delta, false),
             CustomStudyValue::ForgotDays(days) => {
                 self.create_custom_study_deck(forgot_config(deck.human_name(), days))
             }
@@ -140,21 +105,31 @@ impl Collection {
             }
             CustomStudyValue::Cram(cram) => {
                 self.create_custom_study_deck(cram_config(deck.human_name(), &cram)?)?;
-                self.set_config(
-                    DeckConfigKey::CustomStudyIncludeTags
-                        .for_deck(deck.id)
-                        .as_str(),
-                    &cram.tags_to_include,
-                )?;
-                self.set_config(
-                    DeckConfigKey::CustomStudyExcludeTags
-                        .for_deck(deck.id)
-                        .as_str(),
-                    &cram.tags_to_exclude,
-                )?;
+                let include_key = DeckConfigKey::CustomStudyIncludeTags.for_deck(deck.id);
+                let exclude_key = DeckConfigKey::CustomStudyExcludeTags.for_deck(deck.id);
+                self.set_config(include_key.as_str(), &cram.tags_to_include)?;
+                self.set_config(exclude_key.as_str(), &cram.tags_to_exclude)?;
                 Ok(())
             }
         }
+    }
+
+    fn extend_limit(&mut self, deck_id: DeckId, delta: i32, new_limit: bool) -> Result<()> {
+        let today = self.current_due_day(0)?;
+        let (new_delta, review_delta) = if new_limit { (delta, 0) } else { (0, delta) };
+        self.extend_limits(today, self.usn()?, deck_id, new_delta, review_delta)?;
+        if delta > 0 {
+            let mut deck = self.storage.get_deck(deck_id)?.or_not_found(deck_id)?;
+            let original = deck.clone();
+            let normal = deck.normal_mut()?;
+            if new_limit {
+                normal.extend_new = delta as u32;
+            } else {
+                normal.extend_review = delta as u32;
+            }
+            self.update_deck_inner(&mut deck, original, self.usn()?)?;
+        }
+        Ok(())
     }
 
     /// Reuse existing one or create new one if missing.

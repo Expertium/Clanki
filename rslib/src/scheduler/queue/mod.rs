@@ -115,6 +115,18 @@ pub struct QueuedCards {
     pub rwkv_scores_pending: bool,
 }
 
+impl QueuedCards {
+    fn new(cards: Vec<QueuedCard>, counts: Counts, rwkv_scores_pending: bool) -> Self {
+        Self {
+            cards,
+            new_count: counts.new,
+            learning_count: counts.learning,
+            review_count: counts.review,
+            rwkv_scores_pending,
+        }
+    }
+}
+
 /// When we encounter a card with new or review burying enabled, all future
 /// siblings need to be buried, regardless of their own settings.
 #[derive(Default, Debug, Clone, Copy)]
@@ -149,7 +161,7 @@ impl Collection {
             queues.iter().take(fetch_limit).collect()
         };
         if fetch_limit == 1 && !intraday_learning_only {
-            queues.mark_top_card_shown(entries.first().map(QueueEntry::card_id));
+            queues.shown_top_card = entries.first().map(QueueEntry::card_id);
         }
         let cards: Vec<_> = entries
             .into_iter()
@@ -181,13 +193,7 @@ impl Collection {
                 })
             })
             .collect::<Result<_>>()?;
-        Ok(QueuedCards {
-            cards,
-            new_count: counts.new,
-            learning_count: counts.learning,
-            review_count: counts.review,
-            rwkv_scores_pending,
-        })
+        Ok(QueuedCards::new(cards, counts, rwkv_scores_pending))
     }
 }
 
@@ -238,10 +244,6 @@ impl CardQueues {
             .any(|deferred| deferred.is_ready(now))
     }
 
-    fn mark_top_card_shown(&mut self, card_id: Option<CardId>) {
-        self.shown_top_card = card_id;
-    }
-
     fn preserve_current_card(&mut self, card_id: CardId) -> Result<()> {
         if let Some(position) = self.main.iter().position(|entry| entry.id == card_id) {
             let entry = self.main.remove(position).unwrap();
@@ -254,7 +256,7 @@ impl CardQueues {
                 "current card missing from rebuilt queue"
             );
         }
-        self.mark_top_card_shown(Some(card_id));
+        self.shown_top_card = Some(card_id);
         Ok(())
     }
 
@@ -278,7 +280,7 @@ impl CardQueues {
             self.counts.learning = self.counts.learning.saturating_sub(1);
             self.shown_top_card = None;
             Ok(entry.into())
-        } else if self.main.front().filter(|e| e.id == id).is_some() {
+        } else if self.main.front().is_some_and(|e| e.id == id) {
             self.shown_top_card = None;
             Ok(self.pop_main().unwrap().into())
         } else {
@@ -325,13 +327,7 @@ impl Collection {
         let counts = queues.counts();
         let rwkv_scores_pending = queues.rwkv_scores_pending;
         self.state.card_queues = Some(queues);
-        Ok(QueuedCards {
-            cards: vec![],
-            new_count: counts.new,
-            learning_count: counts.learning,
-            review_count: counts.review,
-            rwkv_scores_pending,
-        })
+        Ok(QueuedCards::new(vec![], counts, rwkv_scores_pending))
     }
 
     /// This is automatically done when transact() is called for everything
@@ -379,13 +375,11 @@ impl Collection {
     pub(crate) fn get_queues(&mut self) -> Result<&mut CardQueues> {
         let deck = self.get_current_deck()?;
         self.clear_queues_if_day_changed()?;
-        if self.state.card_queues.is_none()
-            || self
-                .state
-                .card_queues
-                .as_ref()
-                .map(|queues| queues.deferred_rwkv_review_is_ready())
-                .unwrap_or(false)
+        if self
+            .state
+            .card_queues
+            .as_ref()
+            .map_or(true, |queues| queues.deferred_rwkv_review_is_ready())
         {
             self.state.card_queues = Some(self.build_queues(deck.id)?);
         }
@@ -404,8 +398,7 @@ impl Collection {
             .state
             .card_queues
             .as_ref()
-            .map(|q| q.build_time == build_time)
-            .unwrap_or_default();
+            .is_some_and(|q| q.build_time == build_time);
         if same_build {
             Ok(self.state.card_queues.as_mut())
         } else {
@@ -420,8 +413,7 @@ impl Collection {
             .state
             .card_queues
             .as_ref()
-            .map(|q| q.is_stale(timing.days_elapsed))
-            .unwrap_or(false);
+            .is_some_and(|q| q.is_stale(timing.days_elapsed));
         if day_rolled_over {
             self.discard_undo_and_study_queues();
             self.unbury_on_day_rollover(timing.days_elapsed)?;

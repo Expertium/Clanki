@@ -353,6 +353,16 @@ mod test {
             .with_ymd_and_hms(2019, 1, 1, 2, 0, 0)
             .latest()
             .unwrap();
+        let timing_at = |now: chrono::DateTime<Local>| {
+            sched_timing_today_v2_new(
+                TimestampSecs(crt.timestamp()),
+                *crt.offset(),
+                TimestampSecs(now.timestamp()),
+                *now.offset(),
+                rollhour as u8,
+            )
+            .unwrap()
+        };
 
         // before the rollover, the next day should be later on the same day
         let now = Local
@@ -363,15 +373,7 @@ mod test {
             .with_ymd_and_hms(2019, 1, 3, rollhour, 0, 0)
             .latest()
             .unwrap();
-        let today = sched_timing_today_v2_new(
-            TimestampSecs(crt.timestamp()),
-            *crt.offset(),
-            TimestampSecs(now.timestamp()),
-            *now.offset(),
-            rollhour as u8,
-        )
-        .unwrap();
-        assert_eq!(today.next_day_at.0, next_day_at.timestamp());
+        assert_eq!(timing_at(now).next_day_at.0, next_day_at.timestamp());
 
         // after the rollover, the next day should be the next day
         let now = Local
@@ -382,15 +384,7 @@ mod test {
             .with_ymd_and_hms(2019, 1, 4, rollhour, 0, 0)
             .latest()
             .unwrap();
-        let today = sched_timing_today_v2_new(
-            TimestampSecs(crt.timestamp()),
-            *crt.offset(),
-            TimestampSecs(now.timestamp()),
-            *now.offset(),
-            rollhour as u8,
-        )
-        .unwrap();
-        assert_eq!(today.next_day_at.0, next_day_at.timestamp());
+        assert_eq!(timing_at(now).next_day_at.0, next_day_at.timestamp());
 
         // after the rollover, the next day should be the next day
         let now = Local
@@ -401,15 +395,7 @@ mod test {
             .with_ymd_and_hms(2019, 1, 4, rollhour, 0, 0)
             .latest()
             .unwrap();
-        let today = sched_timing_today_v2_new(
-            TimestampSecs(crt.timestamp()),
-            *crt.offset(),
-            TimestampSecs(now.timestamp()),
-            *now.offset(),
-            rollhour as u8,
-        )
-        .unwrap();
-        assert_eq!(today.next_day_at.0, next_day_at.timestamp());
+        assert_eq!(timing_at(now).next_day_at.0, next_day_at.timestamp());
     }
 
     #[test]

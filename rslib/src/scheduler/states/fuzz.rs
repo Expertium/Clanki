@@ -248,7 +248,7 @@ pub(crate) fn constrained_fuzz_bounds(
 
     if upper == lower && upper > 2 && upper < maximum {
         upper = lower + 1;
-    };
+    }
 
     (lower, upper)
 }
@@ -353,12 +353,7 @@ mod test {
 
     #[test]
     fn zero_review_fuzz_disables_delta() {
-        let none = ReviewFuzzConfig {
-            base: 0.0,
-            factor_short: 0.0,
-            factor_mid: 0.0,
-            factor_long: 0.0,
-        };
+        let none = ReviewFuzzConfig::none();
         assert_eq!(fuzz_bounds(7.0, none), (7, 7));
         assert_eq!(fuzz_bounds(37.0, none), (37, 37));
     }

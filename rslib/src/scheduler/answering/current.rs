@@ -89,6 +89,16 @@ impl CardStateUpdater {
             }
         };
 
+        let review_state = |elapsed_days: u32| ReviewState {
+            scheduled_days: interval,
+            fuzz_delta_days: 0,
+            elapsed_days,
+            ease_factor,
+            lapses,
+            leeched: false,
+            memory_state,
+        };
+
         match self.card.ctype {
             CardType::New => NormalState::New(NewState {
                 position: due.max(0) as u32,
@@ -103,30 +113,16 @@ impl CardStateUpdater {
                 }
             }
             .into(),
-            CardType::Review => ReviewState {
-                scheduled_days: interval,
-                fuzz_delta_days: 0,
-                elapsed_days: ((interval as i32) - (due - self.timing.days_elapsed as i32)).max(0)
-                    as u32,
-                ease_factor,
-                lapses,
-                leeched: false,
-                memory_state,
-            }
+            CardType::Review => review_state(
+                ((interval as i32) - (due - self.timing.days_elapsed as i32)).max(0) as u32,
+            )
             .into(),
             // a passing answer gave the card a sub-day interval, so it left
             // relearning: its next answer is a review, and Again a lapse
             // (spec sched.sub-day-pass-then-again)
-            CardType::Relearn if self.relearning_left_by_passing_answer => ReviewState {
-                scheduled_days: interval,
-                fuzz_delta_days: 0,
-                elapsed_days: interval,
-                ease_factor,
-                lapses,
-                leeched: false,
-                memory_state,
+            CardType::Relearn if self.relearning_left_by_passing_answer => {
+                review_state(interval).into()
             }
-            .into(),
             CardType::Relearn => {
                 let last_ivl = self.relearn_steps().current_delay_secs(remaining_steps);
                 RelearnState {
@@ -136,15 +132,7 @@ impl CardStateUpdater {
                         remaining_steps,
                         memory_state,
                     },
-                    review: ReviewState {
-                        scheduled_days: interval,
-                        fuzz_delta_days: 0,
-                        elapsed_days: interval,
-                        ease_factor,
-                        lapses,
-                        leeched: false,
-                        memory_state,
-                    },
+                    review: review_state(interval),
                 }
             }
             .into(),

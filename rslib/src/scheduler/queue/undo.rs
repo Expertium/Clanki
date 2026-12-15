@@ -39,22 +39,16 @@ impl Collection {
                     queues.push_undo_entry(update.entry);
                 }
 
-                if let Some(card_queues) = self.state.card_queues.as_mut() {
-                    if let Some(load_balancer) = card_queues.load_balancer.as_mut() {
-                        match &update.entry {
-                            QueueEntry::IntradayLearning(entry) => {
-                                load_balancer.remove_card(entry.id);
-                            }
-                            QueueEntry::Main(entry) => {
-                                load_balancer.remove_card(entry.id);
-                            }
-                        }
-                    }
+                if let Some(load_balancer) = self
+                    .state
+                    .card_queues
+                    .as_mut()
+                    .and_then(|queues| queues.load_balancer.as_mut())
+                {
+                    load_balancer.remove_card(update.entry.card_id());
                 }
 
                 self.save_undo(UndoableQueueChange::CardAnswerUndone(update));
-
-                Ok(())
             }
             UndoableQueueChange::CardAnswerUndone(update) => {
                 if let Some(queues) = self.get_or_invalidate_queues(update.queue_build_time)? {
@@ -65,10 +59,9 @@ impl Collection {
                     queues.restore_cutoff(&update.cutoff_snapshot);
                 }
                 self.save_undo(UndoableQueueChange::CardAnswered(update));
-
-                Ok(())
             }
         }
+        Ok(())
     }
 
     pub(super) fn save_queue_update_undo(&mut self, change: Box<QueueUpdate>) {

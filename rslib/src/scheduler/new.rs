@@ -64,19 +64,16 @@ impl Card {
 
     /// If the card is new, change its position, and return true.
     fn set_new_position(&mut self, position: u32) -> bool {
-        if self.ctype == CardType::New {
-            if self.is_filtered() {
-                self.original_due = position as i32;
-            } else {
-                self.due = position as i32;
-            }
-            true
-        } else if self.queue == CardQueue::New {
-            self.due = position as i32;
-            true
-        } else {
-            false
+        if self.ctype != CardType::New && self.queue != CardQueue::New {
+            return false;
         }
+        let due = if self.ctype == CardType::New && self.is_filtered() {
+            &mut self.original_due
+        } else {
+            &mut self.due
+        };
+        *due = position as i32;
+        true
     }
 }
 pub(crate) struct NewCardSorter {
@@ -111,28 +108,27 @@ impl NewCardSorter {
     pub(crate) fn position(&self, card: &Card) -> u32 {
         self.position
             .get(&card.note_id)
-            .cloned()
+            .copied()
             .unwrap_or_default()
     }
 }
 
 fn nids_in_desired_order(cards: &[Card], order: NewCardDueOrder) -> Vec<NoteId> {
     if order == NewCardDueOrder::Preserve {
-        nids_in_preserved_order(cards)
-    } else {
-        let nids: HashSet<_> = cards.iter().map(|c| c.note_id).collect();
-        let mut nids: Vec<_> = nids.into_iter().collect();
-        match order {
-            NewCardDueOrder::NoteId => {
-                nids.sort_unstable();
-            }
-            NewCardDueOrder::Random => {
-                nids.shuffle(&mut rand::rng());
-            }
-            NewCardDueOrder::Preserve => unreachable!(),
-        }
-        nids
+        return nids_in_preserved_order(cards);
     }
+    let mut nids: Vec<_> = cards
+        .iter()
+        .map(|c| c.note_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if order == NewCardDueOrder::NoteId {
+        nids.sort_unstable();
+    } else {
+        nids.shuffle(&mut rand::rng());
+    }
+    nids
 }
 
 fn nids_in_preserved_order(cards: &[Card]) -> Vec<NoteId> {
@@ -147,6 +143,18 @@ fn nids_in_preserved_order(cards: &[Card]) -> Vec<NoteId> {
             }
         })
         .collect()
+}
+
+fn schedule_as_new_keys(context: ScheduleAsNewContext) -> (BoolKey, BoolKey) {
+    match context {
+        ScheduleAsNewContext::Browser => {
+            (BoolKey::RestorePositionBrowser, BoolKey::ResetCountsBrowser)
+        }
+        ScheduleAsNewContext::Reviewer => (
+            BoolKey::RestorePositionReviewer,
+            BoolKey::ResetCountsReviewer,
+        ),
+    }
 }
 
 impl Collection {
@@ -174,16 +182,10 @@ impl Collection {
             }
             col.set_next_card_position(position)?;
 
-            match context {
-                Some(ScheduleAsNewContext::Browser) => {
-                    col.set_config_bool_inner(BoolKey::RestorePositionBrowser, restore_position)?;
-                    col.set_config_bool_inner(BoolKey::ResetCountsBrowser, reset_counts)?;
-                }
-                Some(ScheduleAsNewContext::Reviewer) => {
-                    col.set_config_bool_inner(BoolKey::RestorePositionReviewer, restore_position)?;
-                    col.set_config_bool_inner(BoolKey::ResetCountsReviewer, reset_counts)?;
-                }
-                None => (),
+            if let Some(context) = context {
+                let (restore_key, reset_key) = schedule_as_new_keys(context);
+                col.set_config_bool_inner(restore_key, restore_position)?;
+                col.set_config_bool_inner(reset_key, reset_counts)?;
             }
 
             Ok(())
@@ -194,15 +196,10 @@ impl Collection {
         &self,
         context: ScheduleAsNewContext,
     ) -> ScheduleCardsAsNewDefaultsResponse {
-        match context {
-            ScheduleAsNewContext::Browser => ScheduleCardsAsNewDefaultsResponse {
-                restore_position: self.get_config_bool(BoolKey::RestorePositionBrowser),
-                reset_counts: self.get_config_bool(BoolKey::ResetCountsBrowser),
-            },
-            ScheduleAsNewContext::Reviewer => ScheduleCardsAsNewDefaultsResponse {
-                restore_position: self.get_config_bool(BoolKey::RestorePositionReviewer),
-                reset_counts: self.get_config_bool(BoolKey::ResetCountsReviewer),
-            },
+        let (restore_key, reset_key) = schedule_as_new_keys(context);
+        ScheduleCardsAsNewDefaultsResponse {
+            restore_position: self.get_config_bool(restore_key),
+            reset_counts: self.get_config_bool(reset_key),
         }
     }
 
