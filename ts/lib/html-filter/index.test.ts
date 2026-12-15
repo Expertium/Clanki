@@ -9,7 +9,6 @@ import { filterHTML } from ".";
 describe("filterHTML", () => {
     test("zero input creates zero output", () => {
         expect(filterHTML("", true, false)).toBe("");
-        expect(filterHTML("", true, false)).toBe("");
         expect(filterHTML("", false, false)).toBe("");
     });
     test("internal filtering", () => {
