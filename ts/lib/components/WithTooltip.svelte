@@ -21,9 +21,6 @@
 
     export let placement: "auto" | "top" | "bottom" | "left" | "right" = "top";
     export let html = true;
-    export let offset: Tooltip.Offset = [0, 0];
-    export let showDelay = 0;
-    export let hideDelay = 0;
 
     let tooltipElement: HTMLElement;
 
@@ -34,8 +31,8 @@
         tooltipObject = new Tooltip(element, {
             placement,
             html,
-            offset,
-            delay: { show: showDelay, hide: hideDelay },
+            offset: [0, 0],
+            delay: { show: 0, hide: 0 },
             trigger,
         });
     }

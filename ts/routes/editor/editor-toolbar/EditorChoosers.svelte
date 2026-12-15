@@ -7,20 +7,17 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import NotetypeChooser from "$lib/components/NotetypeChooser.svelte";
     import DeckChooser from "$lib/components/DeckChooser.svelte";
     import type { NotetypeNameId } from "@generated/anki/notetypes_pb";
-    import type { DeckNameId } from "@generated/anki/decks_pb";
     import * as tr from "@generated/ftl";
 
     interface Props {
         notetypeChooser?: NotetypeChooser;
         deckChooser?: DeckChooser;
         onNotetypeChange?: (notetype: NotetypeNameId) => void;
-        onDeckChange?: (deck: DeckNameId) => void;
     }
     let {
         notetypeChooser = $bindable(),
         deckChooser = $bindable(),
         onNotetypeChange,
-        onDeckChange,
     }: Props = $props();
 </script>
 
@@ -31,7 +28,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     </div>
     <p>{tr.decksDeck()}</p>
     <div class="deck-chooser">
-        <DeckChooser bind:this={deckChooser} onChange={onDeckChange} />
+        <DeckChooser bind:this={deckChooser} />
     </div>
 </div>
 

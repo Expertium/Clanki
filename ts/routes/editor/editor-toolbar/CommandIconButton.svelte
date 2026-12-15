@@ -21,8 +21,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     $: theTooltip = shortcut ? `${tooltip} (${getPlatformString(shortcut)})` : tooltip;
 
-    export let withoutState = false;
-
     const { focusedInput } = noteEditorContext.get();
 
     async function action() {
@@ -33,36 +31,26 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     $: disabled = !$focusedInput || !editingInputIsRichText($focusedInput);
 </script>
 
-{#if withoutState}
-    <IconButton tooltip={theTooltip} {disabled} on:click={action}>
+<WithState {key} update={async () => queryCommandState(key)} let:state={active}>
+    <IconButton
+        tooltip={theTooltip}
+        {active}
+        {disabled}
+        on:click={(event) => {
+            action();
+            modeVariantKeys.map((key) => updateStateByKey(key, event));
+        }}
+    >
         <slot />
     </IconButton>
 
     {#if shortcut}
-        <Shortcut keyCombination={shortcut} on:action={action} />
-    {/if}
-{:else}
-    <WithState {key} update={async () => queryCommandState(key)} let:state={active}>
-        <IconButton
-            tooltip={theTooltip}
-            {active}
-            {disabled}
-            on:click={(event) => {
+        <Shortcut
+            keyCombination={shortcut}
+            on:action={(event) => {
                 action();
                 modeVariantKeys.map((key) => updateStateByKey(key, event));
             }}
-        >
-            <slot />
-        </IconButton>
-
-        {#if shortcut}
-            <Shortcut
-                keyCombination={shortcut}
-                on:action={(event) => {
-                    action();
-                    modeVariantKeys.map((key) => updateStateByKey(key, event));
-                }}
-            />
-        {/if}
-    </WithState>
-{/if}
+        />
+    {/if}
+</WithState>

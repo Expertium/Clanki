@@ -33,10 +33,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         );
     }
 
-    export function resetAllState(state: boolean): void {
-        updateAllStateWithCallback((): Promise<boolean> => Promise.resolve(state));
-    }
-
     export function updateStateByKey(key: KeyType, event: Event): void {
         stateStore.update((map: StateMap): StateMap => {
             map.set(key, updaterMap.get(key)!(event));
