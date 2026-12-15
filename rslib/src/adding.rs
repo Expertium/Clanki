@@ -26,23 +26,23 @@ impl Collection {
         &mut self,
         home_deck_of_reviewer_card: DeckId,
     ) -> Result<DeckAndNotetype> {
-        let deck_id;
-        let notetype_id;
-        if self.get_config_bool(BoolKey::AddingDefaultsToCurrentDeck) {
-            deck_id = self
+        let (deck_id, notetype_id) = if self.get_config_bool(BoolKey::AddingDefaultsToCurrentDeck) {
+            let deck_id = self
                 .get_current_deck_for_adding(home_deck_of_reviewer_card)?
                 .id;
-            notetype_id = self.default_notetype_for_deck(deck_id)?.id;
+            (deck_id, self.default_notetype_for_deck(deck_id)?.id)
         } else {
-            notetype_id = self.get_current_notetype_for_adding()?.id;
-            deck_id = if let Some(deck_id) = self.default_deck_for_notetype(notetype_id)? {
-                deck_id
-            } else {
+            let notetype_id = self.get_current_notetype_for_adding()?.id;
+            let deck_id = match self.default_deck_for_notetype(notetype_id)? {
+                Some(deck_id) => deck_id,
                 // default not set in notetype; fall back to current deck
-                self.get_current_deck_for_adding(home_deck_of_reviewer_card)?
-                    .id
+                None => {
+                    self.get_current_deck_for_adding(home_deck_of_reviewer_card)?
+                        .id
+                }
             };
-        }
+            (deck_id, notetype_id)
+        };
 
         Ok(DeckAndNotetype {
             deck_id,
@@ -103,15 +103,11 @@ impl Collection {
     /// a previous deck is not set, we want to keep the current selection,
     /// instead of resetting it.
     pub(crate) fn default_deck_for_notetype(&mut self, ntid: NotetypeId) -> Result<Option<DeckId>> {
-        if let Some(last_deck_id) = self.get_last_deck_added_to_for_notetype(ntid) {
-            if let Some(deck) = self.get_deck(last_deck_id)? {
-                if !deck.is_filtered() {
-                    return Ok(Some(deck.id));
-                }
-            }
-        }
-
-        Ok(None)
+        let deck = match self.get_last_deck_added_to_for_notetype(ntid) {
+            Some(last_deck_id) => self.get_deck(last_deck_id)?,
+            None => None,
+        };
+        Ok(deck.filter(|d| !d.is_filtered()).map(|d| d.id))
     }
 }
 
@@ -120,20 +116,18 @@ mod test {
     use crate::config::ConfigKey;
     use crate::prelude::*;
 
-    fn normal_deck(col: &mut Collection, name: &str) -> Result<Deck> {
-        let mut deck = Deck::new_normal();
+    fn deck(col: &mut Collection, mut deck: Deck, name: &str) -> Result<Deck> {
         deck.name = NativeDeckName::from_human_name(name);
         col.add_deck(&mut deck)?;
-
         Ok(deck)
     }
 
-    fn filtered_deck(col: &mut Collection, name: &str) -> Result<Deck> {
-        let mut deck = Deck::new_filtered();
-        deck.name = NativeDeckName::from_human_name(name);
-        col.add_deck(&mut deck)?;
+    fn normal_deck(col: &mut Collection, name: &str) -> Result<Deck> {
+        deck(col, Deck::new_normal(), name)
+    }
 
-        Ok(deck)
+    fn filtered_deck(col: &mut Collection, name: &str) -> Result<Deck> {
+        deck(col, Deck::new_filtered(), name)
     }
 
     #[test]

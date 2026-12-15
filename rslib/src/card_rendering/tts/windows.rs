@@ -29,8 +29,7 @@ pub(super) fn all_voices(validate: bool) -> Result<Vec<TtsVoice>> {
 pub(super) fn write_stream(path: &str, voice_id: &str, speed: f32, text: &str) -> Result<()> {
     let voice = find_voice(voice_id)?;
     let stream = synthesize_stream(&voice, speed, text)?;
-    write_stream_to_path(stream, path)?;
-    Ok(())
+    write_stream_to_path(stream, path)
 }
 
 fn find_voice(voice_id: &str) -> Result<VoiceInformation> {
@@ -45,8 +44,7 @@ fn find_voice(voice_id: &str) -> Result<VoiceInformation> {
 }
 
 fn to_hstring(text: &str) -> HSTRING {
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    HSTRING::from_wide(&utf16)
+    HSTRING::from_wide(&text.encode_utf16().collect::<Vec<_>>())
 }
 
 fn synthesize_stream(
@@ -74,14 +72,14 @@ fn synthesize_stream(
 fn write_stream_to_path(stream: SpeechSynthesisStream, path: &str) -> Result<()> {
     let random_access_stream: IRandomAccessStream = stream.cast()?;
     let input_stream = random_access_stream.GetInputStreamAt(0)?;
-    let date_reader = DataReader::CreateDataReader(&input_stream)?;
+    let data_reader = DataReader::CreateDataReader(&input_stream)?;
     let stream_size = random_access_stream
         .Size()?
         .try_into()
         .or_invalid("stream too large")?;
-    date_reader.LoadAsync(stream_size)?;
+    data_reader.LoadAsync(stream_size)?;
     let mut file = File::create(path)?;
-    write_reader_to_file(date_reader, &mut file, stream_size as usize)
+    write_reader_to_file(data_reader, &mut file, stream_size as usize)
 }
 
 fn write_reader_to_file(reader: DataReader, file: &mut File, stream_size: usize) -> Result<()> {

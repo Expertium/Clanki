@@ -3,6 +3,10 @@
 
 use std::fmt::Write as _;
 
+use anki_proto::card_rendering::av_tag::Value;
+use anki_proto::card_rendering::AvTag;
+use anki_proto::card_rendering::TtsTag;
+
 use super::CardNodes;
 use super::Directive;
 use super::Node;
@@ -14,20 +18,20 @@ use crate::text::strip_html_for_tts;
 
 impl CardNodes<'_> {
     pub(super) fn write_without_av_tags(&self) -> String {
-        AvStripper::new().write(self)
+        AvStripper.write(self)
     }
 
     pub(super) fn write_and_extract_av_tags(
         &self,
         question_side: bool,
         tr: &I18n,
-    ) -> (String, Vec<anki_proto::card_rendering::AvTag>) {
+    ) -> (String, Vec<AvTag>) {
         let mut extractor = AvExtractor::new(question_side, tr);
         (extractor.write(self), extractor.tags)
     }
 
     pub(super) fn write_with_pretty_av_tags(&self) -> String {
-        AvPrettifier::new().write(self)
+        AvPrettifier.write(self)
     }
 }
 
@@ -88,7 +92,7 @@ trait Write {
             self.write_directive_option(buf, key, val);
         }
         buf.push(']');
-        self.write_directive_content(buf, directive.content);
+        buf.push_str(directive.content);
         write!(buf, "[/anki:{}]", directive.name).unwrap();
     }
 
@@ -99,19 +103,9 @@ trait Write {
             write!(buf, " {key}={val}").unwrap();
         }
     }
-
-    fn write_directive_content(&mut self, buf: &mut String, content: &str) {
-        buf.push_str(content);
-    }
 }
 
 struct AvStripper;
-
-impl AvStripper {
-    fn new() -> Self {
-        Self {}
-    }
-}
 
 impl Write for AvStripper {
     fn write_sound(&mut self, _buf: &mut String, _resource: &str) {}
@@ -121,7 +115,7 @@ impl Write for AvStripper {
 
 struct AvExtractor<'a> {
     side: char,
-    tags: Vec<anki_proto::card_rendering::AvTag>,
+    tags: Vec<AvTag>,
     tr: &'a I18n,
 }
 
@@ -149,58 +143,38 @@ impl<'a> AvExtractor<'a> {
 impl Write for AvExtractor<'_> {
     fn write_sound(&mut self, buf: &mut String, resource: &str) {
         self.write_play_tag(buf);
-        self.tags.push(anki_proto::card_rendering::AvTag {
-            value: Some(anki_proto::card_rendering::av_tag::Value::SoundOrVideo(
-                decode_entities(resource).into(),
-            )),
+        self.tags.push(AvTag {
+            value: Some(Value::SoundOrVideo(decode_entities(resource).into())),
         });
     }
 
     fn write_tts_directive(&mut self, buf: &mut String, directive: &TtsDirective) {
-        if let Some(error) = directive.error(self.tr) {
+        if directive.lang.is_empty() {
+            let error = self
+                .tr
+                .errors_bad_directive("anki:tts", self.tr.errors_option_not_set("lang"));
             write!(buf, "[{error}]").unwrap();
             return;
         }
 
         self.write_play_tag(buf);
-        self.tags.push(anki_proto::card_rendering::AvTag {
-            value: Some(anki_proto::card_rendering::av_tag::Value::Tts(
-                anki_proto::card_rendering::TtsTag {
-                    field_text: self.transform_tts_content(directive),
-                    lang: directive.lang.into(),
-                    voices: directive.voices.iter().map(ToString::to_string).collect(),
-                    speed: directive.speed,
-                    other_args: directive
-                        .options
-                        .iter()
-                        .map(|(key, val)| format!("{key}={val}"))
-                        .collect(),
-                },
-            )),
+        self.tags.push(AvTag {
+            value: Some(Value::Tts(TtsTag {
+                field_text: self.transform_tts_content(directive),
+                lang: directive.lang.into(),
+                voices: directive.voices.iter().map(ToString::to_string).collect(),
+                speed: directive.speed,
+                other_args: directive
+                    .options
+                    .iter()
+                    .map(|(key, val)| format!("{key}={val}"))
+                    .collect(),
+            })),
         });
     }
 }
 
-impl TtsDirective<'_> {
-    fn error(&self, tr: &I18n) -> Option<String> {
-        if self.lang.is_empty() {
-            Some(
-                tr.errors_bad_directive("anki:tts", tr.errors_option_not_set("lang"))
-                    .into(),
-            )
-        } else {
-            None
-        }
-    }
-}
-
 struct AvPrettifier;
-
-impl AvPrettifier {
-    fn new() -> Self {
-        Self {}
-    }
-}
 
 impl Write for AvPrettifier {
     fn write_sound(&mut self, buf: &mut String, resource: &str) {
@@ -218,20 +192,15 @@ mod test {
 
     struct Writer;
     impl Write for Writer {}
-    impl Writer {
-        fn new() -> Self {
-            Self {}
-        }
-    }
 
     /// Parse input, write it out, and assert equality with input or separately
     /// passed output.
     macro_rules! roundtrip {
         ($input:expr) => {
-            assert_eq!($input, Writer::new().write(&CardNodes::parse($input)));
+            assert_eq!($input, Writer.write(&CardNodes::parse($input)));
         };
         ($input:expr, $output:expr) => {
-            assert_eq!(Writer::new().write(&CardNodes::parse($input)), $output);
+            assert_eq!(Writer.write(&CardNodes::parse($input)), $output);
         };
     }
 

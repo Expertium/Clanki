@@ -26,18 +26,19 @@ pub struct RenderCardOutput {
 impl RenderCardOutput {
     /// The question text. This is only valid to call when partial_render=false.
     pub fn question(&self) -> Cow<'_, str> {
-        match self.qnodes.as_slice() {
-            [RenderedNode::Text { text }] => text.into(),
-            _ => "not fully rendered".into(),
-        }
+        rendered_text(&self.qnodes)
     }
 
     /// The answer text. This is only valid to call when partial_render=false.
     pub fn answer(&self) -> Cow<'_, str> {
-        match self.anodes.as_slice() {
-            [RenderedNode::Text { text }] => text.into(),
-            _ => "not fully rendered".into(),
-        }
+        rendered_text(&self.anodes)
+    }
+}
+
+fn rendered_text(nodes: &[RenderedNode]) -> Cow<'_, str> {
+    match nodes {
+        [RenderedNode::Text { text }] => text.into(),
+        _ => "not fully rendered".into(),
     }
 }
 
@@ -95,18 +96,15 @@ impl Collection {
         template_ord: Option<u32>,
         card_ord: u16,
     ) -> Result<Card> {
-        // fetch existing card
-        if let Some(ord) = template_ord {
-            if let Some(card) = self.storage.get_card_by_ordinal(nid, ord as u16)? {
-                return Ok(card);
-            }
-        }
-
+        let existing = match template_ord {
+            Some(ord) => self.storage.get_card_by_ordinal(nid, ord as u16)?,
+            None => None,
+        };
         // no existing card; synthesize one
-        Ok(Card {
+        Ok(existing.unwrap_or_else(|| Card {
             template_idx: card_ord,
             ..Default::default()
-        })
+        }))
     }
 
     pub fn render_card(
@@ -180,7 +178,7 @@ impl Collection {
         map.entry("Deck")
             .or_insert_with(|| deck_name.to_string().into());
         map.entry("CardFlag")
-            .or_insert_with(|| flag_name(card.flags).into());
+            .or_insert_with(|| format!("flag{}", card.flags).into());
         map.entry("Card")
             .or_insert_with(|| template.name.clone().into());
         map.entry("CardID")
@@ -190,22 +188,19 @@ impl Collection {
     }
 }
 
-fn flag_name(n: u8) -> String {
-    format!("flag{n}")
-}
-
 fn fill_empty_fields(note: &mut Note, qfmt: &str, nt: &Notetype, tr: &I18n) {
-    if let Ok(tmpl) = ParsedTemplate::from_text(qfmt) {
-        let cloze_fields = tmpl.all_referenced_cloze_field_names();
+    let Ok(tmpl) = ParsedTemplate::from_text(qfmt) else {
+        return;
+    };
+    let cloze_fields = tmpl.all_referenced_cloze_field_names();
 
-        for (val, field) in note.fields_mut().iter_mut().zip(nt.fields.iter()) {
-            if field_is_empty(val) {
-                if cloze_fields.contains(&field.name.as_str()) {
-                    *val = tr.card_templates_sample_cloze().into();
-                } else {
-                    *val = format!("({})", field.name);
-                }
-            }
+    for (val, field) in note.fields_mut().iter_mut().zip(nt.fields.iter()) {
+        if field_is_empty(val) {
+            *val = if cloze_fields.contains(&field.name.as_str()) {
+                tr.card_templates_sample_cloze().into()
+            } else {
+                format!("({})", field.name)
+            };
         }
     }
 }
@@ -223,15 +218,14 @@ mod test {
         let mut note = Note::new(&nt);
         note.set_field(0, "front")?;
         note.set_field(1, "back")?;
-        let out: RenderCardOutput =
-            col.render_uncommitted_card(&mut note, &nt.templates[0], 0, false, false)?;
+        let out = col.render_uncommitted_card(&mut note, &nt.templates[0], 0, false, false)?;
         assert_eq!(&out.question(), "front");
         assert_eq!(&out.answer(), "front\n\n<hr id=answer>\n\nback");
 
         // should work even if unknown filters are encountered
         let mut tmpl = nt.templates[0].clone();
         tmpl.config.q_format = "{{some_filter:Front}}{{another_filter:}}".into();
-        let out = col.render_uncommitted_card(&mut note, &nt.templates[0], 0, false, false)?;
+        let out = col.render_uncommitted_card(&mut note, &tmpl, 0, false, false)?;
         assert_eq!(&out.question(), "front");
 
         Ok(())

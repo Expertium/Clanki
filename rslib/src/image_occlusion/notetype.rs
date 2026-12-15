@@ -19,16 +19,17 @@ impl Collection {
     }
 
     pub fn add_image_occlusion_notetype_inner(&mut self) -> Result<()> {
-        if self.get_first_io_notetype()?.is_none() {
-            let mut nt = image_occlusion_notetype(&self.tr);
-            let usn = self.usn()?;
-            nt.set_modified(usn);
-            let current_id = self.get_current_notetype_id();
-            self.add_notetype_inner(&mut nt, usn, false)?;
-            if let Some(current_id) = current_id {
-                // preserve previous default
-                self.set_current_notetype_id(current_id)?;
-            }
+        if self.get_first_io_notetype()?.is_some() {
+            return Ok(());
+        }
+        let mut nt = image_occlusion_notetype(&self.tr);
+        let usn = self.usn()?;
+        nt.set_modified(usn);
+        let current_id = self.get_current_notetype_id();
+        self.add_notetype_inner(&mut nt, usn, false)?;
+        if let Some(current_id) = current_id {
+            // preserve previous default
+            self.set_current_notetype_id(current_id)?;
         }
         Ok(())
     }
@@ -44,15 +45,11 @@ impl Collection {
     }
 
     pub(crate) fn get_first_io_notetype(&mut self) -> Result<Option<Arc<Notetype>>> {
-        for nt in self.get_all_notetypes()? {
-            if nt.config.original_stock_kind() == OriginalStockKind::ImageOcclusion {
-                if let Ok(nt) = io_notetype_if_valid(nt) {
-                    return Ok(Some(nt));
-                }
-            }
-        }
-
-        Ok(None)
+        Ok(self
+            .get_all_notetypes()?
+            .into_iter()
+            .filter(|nt| nt.config.original_stock_kind() == OriginalStockKind::ImageOcclusion)
+            .find_map(|nt| io_notetype_if_valid(nt).ok()))
     }
 }
 
@@ -66,29 +63,22 @@ pub(crate) fn image_occlusion_notetype(tr: &I18n) -> Notetype {
     nt.config.css = IMAGE_CLOZE_CSS.to_string();
 
     let occlusion = tr.notetypes_occlusion();
-    let mut config = nt.add_field(occlusion.as_ref());
-    config.tag = Some(ImageOcclusionField::Occlusions as u32);
-    config.prevent_deletion = true;
-
     let image = tr.notetypes_image();
-    config = nt.add_field(image.as_ref());
-    config.tag = Some(ImageOcclusionField::Image as u32);
-    config.prevent_deletion = true;
-
     let header = tr.notetypes_header();
-    config = nt.add_field(header.as_ref());
-    config.tag = Some(ImageOcclusionField::Header as u32);
-    config.prevent_deletion = true;
-
     let back_extra = tr.notetypes_back_extra_field();
-    config = nt.add_field(back_extra.as_ref());
-    config.tag = Some(ImageOcclusionField::BackExtra as u32);
-    config.prevent_deletion = true;
-
     let comments = tr.notetypes_comments_field();
-    config = nt.add_field(comments.as_ref());
-    config.tag = Some(ImageOcclusionField::Comments as u32);
-    config.prevent_deletion = false;
+
+    for (name, tag, prevent_deletion) in [
+        (occlusion.as_ref(), ImageOcclusionField::Occlusions, true),
+        (image.as_ref(), ImageOcclusionField::Image, true),
+        (header.as_ref(), ImageOcclusionField::Header, true),
+        (back_extra.as_ref(), ImageOcclusionField::BackExtra, true),
+        (comments.as_ref(), ImageOcclusionField::Comments, false),
+    ] {
+        let config = nt.add_field(name);
+        config.tag = Some(tag as u32);
+        config.prevent_deletion = prevent_deletion;
+    }
 
     let err_loading = tr.notetypes_error_loading_image_occlusion();
     let qfmt = format!(
