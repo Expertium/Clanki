@@ -9,16 +9,15 @@ use nom::branch::alt;
 use nom::bytes::complete::escaped;
 use nom::bytes::complete::is_not;
 use nom::bytes::complete::tag;
+use nom::bytes::complete::take_while;
 use nom::character::complete::alphanumeric1;
 use nom::character::complete::anychar;
 use nom::character::complete::char;
 use nom::character::complete::none_of;
-use nom::character::complete::one_of;
 use nom::combinator::map;
 use nom::combinator::recognize;
 use nom::combinator::verify;
 use nom::error::ErrorKind as NomErrorKind;
-use nom::multi::many0;
 use nom::sequence::preceded;
 use nom::sequence::separated_pair;
 use nom::Parser;
@@ -195,6 +194,9 @@ pub fn parse(input: &str) -> Result<Vec<Node>> {
 }
 
 fn normalize_whitespace(input: &str) -> Cow<'_, str> {
+    if !input.chars().any(|c| c.is_whitespace() && c != ' ') {
+        return Cow::Borrowed(input);
+    }
     static WHITESPACE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s").unwrap());
     WHITESPACE_RE.replace_all(input, " ")
 }
@@ -246,8 +248,8 @@ fn group_inner(input: &str) -> IResult<'_, Vec<Node>> {
     Ok((remaining, nodes))
 }
 
-fn whitespace0(s: &str) -> IResult<'_, Vec<char>> {
-    many0(one_of(" \u{3000}")).parse(s)
+fn whitespace0(s: &str) -> IResult<'_, &str> {
+    take_while(|c| c == ' ' || c == '\u{3000}').parse(s)
 }
 
 /// Optional leading space, then a (negated) group or text
