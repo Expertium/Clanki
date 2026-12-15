@@ -62,11 +62,7 @@ impl crate::services::DecksService for Collection {
         &mut self,
         input: anki_proto::decks::DeckTreeRequest,
     ) -> error::Result<anki_proto::decks::DeckTreeNode> {
-        let now = if input.now == 0 {
-            None
-        } else {
-            Some(TimestampSecs(input.now))
-        };
+        let now = (input.now != 0).then_some(TimestampSecs(input.now));
         self.deck_tree(now)
     }
 
@@ -81,16 +77,12 @@ impl crate::services::DecksService for Collection {
 
     fn deck_tree_legacy(&mut self) -> error::Result<generic::Json> {
         let tree = self.legacy_deck_tree()?;
-        serde_json::to_vec(&tree)
-            .map_err(Into::into)
-            .map(Into::into)
+        Ok(serde_json::to_vec(&tree)?.into())
     }
 
     fn get_all_decks_legacy(&mut self) -> error::Result<generic::Json> {
         let decks = self.storage.get_all_decks_as_schema11()?;
-        serde_json::to_vec(&decks)
-            .map_err(Into::into)
-            .map(Into::into)
+        Ok(serde_json::to_vec(&decks)?.into())
     }
 
     fn get_deck_id_by_name(
@@ -133,9 +125,7 @@ impl crate::services::DecksService for Collection {
         let did = input.into();
 
         let deck: DeckSchema11 = self.storage.get_deck(did)?.or_not_found(did)?.into();
-        serde_json::to_vec(&deck)
-            .map_err(Into::into)
-            .map(Into::into)
+        Ok(serde_json::to_vec(&deck)?.into())
     }
 
     fn get_deck_names(
@@ -165,9 +155,7 @@ impl crate::services::DecksService for Collection {
             Deck::new_normal()
         };
         let schema11: DeckSchema11 = deck.into();
-        serde_json::to_vec(&schema11)
-            .map_err(Into::into)
-            .map(Into::into)
+        Ok(serde_json::to_vec(&schema11)?.into())
     }
 
     fn remove_decks(
@@ -183,11 +171,7 @@ impl crate::services::DecksService for Collection {
         input: anki_proto::decks::ReparentDecksRequest,
     ) -> error::Result<anki_proto::collection::OpChangesWithCount> {
         let deck_ids: Vec<_> = input.deck_ids.into_iter().map(Into::into).collect();
-        let new_parent = if input.new_parent == 0 {
-            None
-        } else {
-            Some(input.new_parent.into())
-        };
+        let new_parent = (input.new_parent != 0).then_some(input.new_parent.into());
         self.reparent_decks(&deck_ids, new_parent).map(Into::into)
     }
 
@@ -352,6 +336,39 @@ mod tests {
         .map(|d| d.did)
     }
 
+    fn legacy_value(json: &generic::Json) -> serde_json::Value {
+        serde_json::from_slice(&json.json).unwrap()
+    }
+
+    fn legacy_json(value: &serde_json::Value) -> generic::Json {
+        generic::Json {
+            json: serde_json::to_vec(value).unwrap(),
+        }
+    }
+
+    fn deck_names(
+        col: &mut Collection,
+        skip_empty_default: bool,
+        include_filtered: bool,
+    ) -> HashSet<String> {
+        let names = DecksService::get_deck_names(
+            col,
+            anki_proto::decks::GetDeckNamesRequest {
+                skip_empty_default,
+                include_filtered,
+            },
+        )
+        .unwrap();
+        names.entries.into_iter().map(|entry| entry.name).collect()
+    }
+
+    fn assert_not_found(err: AnkiError) {
+        assert!(
+            matches!(err, AnkiError::NotFound { .. }),
+            "expected a not-found error, got {err:?}"
+        );
+    }
+
     // ----------------------------------------------------------------------
     // Conversions (pure, no Collection)
     // ----------------------------------------------------------------------
@@ -487,10 +504,7 @@ mod tests {
     fn get_deck_with_unknown_id_errors() {
         let mut col = Collection::new();
         let err = DecksService::get_deck(&mut col, DeckId(999_999).into()).unwrap_err();
-        assert!(
-            matches!(err, AnkiError::NotFound { .. }),
-            "unknown id should be a not-found error, got {err:?}"
-        );
+        assert_not_found(err);
     }
 
     #[test]
@@ -503,10 +517,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(
-            matches!(err, AnkiError::NotFound { .. }),
-            "unknown name should be a not-found error, got {err:?}"
-        );
+        assert_not_found(err);
     }
 
     // ----------------------------------------------------------------------
@@ -560,8 +571,7 @@ mod tests {
             deck_id_by_name(&mut col, "After::Child").unwrap(),
             child.id.0
         );
-        let error = deck_id_by_name(&mut col, "Before").unwrap_err();
-        assert!(matches!(error, AnkiError::NotFound { .. }));
+        assert_not_found(deck_id_by_name(&mut col, "Before").unwrap_err());
     }
 
     // ----------------------------------------------------------------------
@@ -585,11 +595,7 @@ mod tests {
         .unwrap();
         assert_eq!(out.count, 1, "one card should have been removed");
 
-        let error = DecksService::get_deck(&mut col, deck.id.into()).unwrap_err();
-        assert!(
-            matches!(error, AnkiError::NotFound { .. }),
-            "removed deck should produce a not-found error, got {error:?}"
-        );
+        assert_not_found(DecksService::get_deck(&mut col, deck.id.into()).unwrap_err());
         assert!(
             col.storage.get_card(cids[0]).unwrap().is_none(),
             "card should be gone"
@@ -618,8 +624,7 @@ mod tests {
             deck_id_by_name(&mut col, "Parent::Child").unwrap(),
             child.id.0
         );
-        let error = deck_id_by_name(&mut col, "Child").unwrap_err();
-        assert!(matches!(error, AnkiError::NotFound { .. }));
+        assert_not_found(deck_id_by_name(&mut col, "Child").unwrap_err());
     }
 
     #[test]
@@ -636,8 +641,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(deck_id_by_name(&mut col, "Child").unwrap(), child.id.0);
-        let error = deck_id_by_name(&mut col, "Parent::Child").unwrap_err();
-        assert!(matches!(error, AnkiError::NotFound { .. }));
+        assert_not_found(deck_id_by_name(&mut col, "Parent::Child").unwrap_err());
     }
 
     // ----------------------------------------------------------------------
@@ -650,48 +654,23 @@ mod tests {
         DeckAdder::new("NormalDeck").add(&mut col);
         DeckAdder::new("FilteredDeck").filtered(true).add(&mut col);
 
-        let normal_only = DecksService::get_deck_names(
-            &mut col,
-            anki_proto::decks::GetDeckNamesRequest {
-                skip_empty_default: false,
-                include_filtered: false,
-            },
-        )
-        .unwrap();
-        let names: Vec<&str> = normal_only
-            .entries
-            .iter()
-            .map(|e| e.name.as_str())
-            .collect();
-        assert!(names.contains(&"NormalDeck"));
-        assert!(!names.contains(&"FilteredDeck"), "filtered deck excluded");
+        let normal_only = deck_names(&mut col, false, false);
+        assert!(normal_only.contains("NormalDeck"));
+        assert!(
+            !normal_only.contains("FilteredDeck"),
+            "filtered deck excluded"
+        );
 
-        let all = DecksService::get_deck_names(
-            &mut col,
-            anki_proto::decks::GetDeckNamesRequest {
-                skip_empty_default: false,
-                include_filtered: true,
-            },
-        )
-        .unwrap();
-        let names: Vec<&str> = all.entries.iter().map(|e| e.name.as_str()).collect();
-        assert!(names.contains(&"FilteredDeck"), "filtered deck included");
+        let all = deck_names(&mut col, false, true);
+        assert!(all.contains("FilteredDeck"), "filtered deck included");
     }
 
     #[test]
     fn get_deck_names_skips_empty_default() {
         let mut col = Collection::new();
-        let names = DecksService::get_deck_names(
-            &mut col,
-            anki_proto::decks::GetDeckNamesRequest {
-                skip_empty_default: true,
-                include_filtered: false,
-            },
-        )
-        .unwrap();
-        let names: Vec<&str> = names.entries.iter().map(|e| e.name.as_str()).collect();
+        let names = deck_names(&mut col, true, false);
         assert!(
-            !names.contains(&"Default"),
+            !names.contains("Default"),
             "empty default deck should be skipped"
         );
     }
@@ -701,18 +680,9 @@ mod tests {
         let mut col = Collection::new();
         NoteAdder::basic(&mut col).add(&mut col);
 
-        let names = DecksService::get_deck_names(
-            &mut col,
-            anki_proto::decks::GetDeckNamesRequest {
-                skip_empty_default: true,
-                include_filtered: true,
-            },
-        )
-        .unwrap();
-        let names: Vec<&str> = names.entries.iter().map(|e| e.name.as_str()).collect();
-
+        let names = deck_names(&mut col, true, true);
         assert!(
-            names.contains(&"Default"),
+            names.contains("Default"),
             "nonempty default deck should not be skipped"
         );
     }
@@ -784,7 +754,7 @@ mod tests {
         let json = DecksService::deck_tree_legacy(&mut col).unwrap();
         // LegacyDueCounts serializes as a tuple: [name, deck_id, review, learn,
         // new, children]; children (index 5) is an array of the same shape.
-        let value: serde_json::Value = serde_json::from_slice(&json.json).unwrap();
+        let value = legacy_value(&json);
         let names: Vec<&str> = value[5]
             .as_array()
             .expect("legacy tree should have a children array at index 5")
@@ -840,34 +810,25 @@ mod tests {
     fn new_deck_legacy_reflects_filtered_flag() {
         let mut col = Collection::new();
         let normal = DecksService::new_deck_legacy(&mut col, generic::Bool { val: false }).unwrap();
-        let normal: serde_json::Value = serde_json::from_slice(&normal.json).unwrap();
-        assert_eq!(normal["dyn"], 0);
+        assert_eq!(legacy_value(&normal)["dyn"], 0);
 
         let filtered =
             DecksService::new_deck_legacy(&mut col, generic::Bool { val: true }).unwrap();
-        let filtered: serde_json::Value = serde_json::from_slice(&filtered.json).unwrap();
-        assert_eq!(filtered["dyn"], 1);
+        assert_eq!(legacy_value(&filtered)["dyn"], 1);
     }
 
     #[test]
     fn add_deck_legacy_round_trips_through_get_deck_legacy() {
         let mut col = Collection::new();
         let json = DecksService::new_deck_legacy(&mut col, generic::Bool { val: false }).unwrap();
-        let mut value: serde_json::Value = serde_json::from_slice(&json.json).unwrap();
+        let mut value = legacy_value(&json);
         value["name"] = serde_json::json!("LegacyDeck");
 
-        let added = DecksService::add_deck_legacy(
-            &mut col,
-            generic::Json {
-                json: serde_json::to_vec(&value).unwrap(),
-            },
-        )
-        .unwrap();
+        let added = DecksService::add_deck_legacy(&mut col, legacy_json(&value)).unwrap();
         assert!(added.id > 0);
 
         let fetched = DecksService::get_deck_legacy(&mut col, DeckId(added.id).into()).unwrap();
-        let fetched: serde_json::Value = serde_json::from_slice(&fetched.json).unwrap();
-        assert_eq!(fetched["name"], "LegacyDeck");
+        assert_eq!(legacy_value(&fetched)["name"], "LegacyDeck");
     }
 
     #[test]
@@ -911,8 +872,7 @@ mod tests {
     fn get_all_decks_legacy_includes_default() {
         let mut col = Collection::new();
         let json = DecksService::get_all_decks_legacy(&mut col).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&json.json).unwrap();
-        assert_eq!(value["1"]["name"], "Default");
+        assert_eq!(legacy_value(&json)["1"]["name"], "Default");
     }
 
     #[test]
@@ -920,16 +880,10 @@ mod tests {
         let mut col = Collection::new();
         let deck = DeckAdder::new("LegacyUpdate").add(&mut col);
         let fetched = DecksService::get_deck_legacy(&mut col, deck.id.into()).unwrap();
-        let mut value: serde_json::Value = serde_json::from_slice(&fetched.json).unwrap();
+        let mut value = legacy_value(&fetched);
         value["name"] = serde_json::json!("LegacyRenamed");
 
-        let _ = DecksService::update_deck_legacy(
-            &mut col,
-            generic::Json {
-                json: serde_json::to_vec(&value).unwrap(),
-            },
-        )
-        .unwrap();
+        let _ = DecksService::update_deck_legacy(&mut col, legacy_json(&value)).unwrap();
 
         let after = DecksService::get_deck(&mut col, deck.id.into()).unwrap();
         assert_eq!(after.name, "LegacyRenamed");
@@ -939,14 +893,14 @@ mod tests {
     fn add_or_update_deck_legacy_adds_when_id_is_zero() {
         let mut col = Collection::new();
         let json = DecksService::new_deck_legacy(&mut col, generic::Bool { val: false }).unwrap();
-        let mut value: serde_json::Value = serde_json::from_slice(&json.json).unwrap();
+        let mut value = legacy_value(&json);
         value["name"] = serde_json::json!("AddOrUpdateLegacy");
 
         // branch: !preserve_usn_and_mtime -> add_or_update_deck
         let added = DecksService::add_or_update_deck_legacy(
             &mut col,
             anki_proto::decks::AddOrUpdateDeckLegacyRequest {
-                deck: serde_json::to_vec(&value).unwrap(),
+                deck: legacy_json(&value).json,
                 preserve_usn_and_mtime: false,
             },
         )
@@ -965,7 +919,7 @@ mod tests {
         let mut col = Collection::new();
         let deck = DeckAdder::new("PreserveMetadata").add(&mut col);
         let fetched = DecksService::get_deck_legacy(&mut col, deck.id.into()).unwrap();
-        let mut value: serde_json::Value = serde_json::from_slice(&fetched.json).unwrap();
+        let mut value = legacy_value(&fetched);
         value["name"] = serde_json::json!("PreservedName");
         value["mod"] = serde_json::json!(123);
         value["usn"] = serde_json::json!(456);
@@ -973,7 +927,7 @@ mod tests {
         let updated = DecksService::add_or_update_deck_legacy(
             &mut col,
             anki_proto::decks::AddOrUpdateDeckLegacyRequest {
-                deck: serde_json::to_vec(&value).unwrap(),
+                deck: legacy_json(&value).json,
                 preserve_usn_and_mtime: true,
             },
         )
@@ -981,7 +935,7 @@ mod tests {
         assert_eq!(updated.did, deck.id.0);
 
         let fetched = DecksService::get_deck_legacy(&mut col, deck.id.into()).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&fetched.json).unwrap();
+        let value = legacy_value(&fetched);
         assert_eq!(value["name"], "PreservedName");
         assert_eq!(value["mod"], 123);
         assert_eq!(value["usn"], 456);
@@ -1056,10 +1010,7 @@ mod tests {
         let mut col = Collection::new();
         let err = DecksService::get_or_create_filtered_deck(&mut col, DeckId(999_999).into())
             .unwrap_err();
-        assert!(
-            matches!(err, AnkiError::NotFound { .. }),
-            "unknown id should be a not-found error, got {err:?}"
-        );
+        assert_not_found(err);
     }
 
     #[test]
