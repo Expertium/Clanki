@@ -88,8 +88,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { clearableArray } from "./destroyable";
     import DuplicateLink from "./DuplicateLink.svelte";
     import EditorToolbar from "./editor-toolbar";
-    import type { FieldData } from "./EditorField.svelte";
-    import EditorField from "./EditorField.svelte";
+    import EditorField, { type FieldData } from "./EditorField.svelte";
     import Fields from "./Fields.svelte";
     import ImageOverlay from "./image-overlay";
     import { shrinkImagesByDefault } from "./image-overlay/ImageOverlay.svelte";
@@ -111,10 +110,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     function quoteFontFamily(fontFamily: string): string {
         // generic families (e.g. sans-serif) must not be quoted
-        if (!/^[-a-z]+$/.test(fontFamily)) {
-            fontFamily = `"${fontFamily}"`;
-        }
-        return fontFamily;
+        return /^[-a-z]+$/.test(fontFamily) ? fontFamily : `"${fontFamily}"`;
     }
 
     const size = 1.6;
@@ -145,11 +141,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             newStore.subscribe((value) => updateField(i, value));
         }
 
-        for (
-            let i = fieldStores.length;
-            i > fieldValues.length;
-            i = fieldStores.length
-        ) {
+        while (fieldStores.length > fieldValues.length) {
             fieldStores.pop();
         }
 
@@ -258,11 +250,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export function focusField(index: number | null): void {
         tick().then(() => {
             if (typeof index === "number") {
-                if (!(index in fields)) {
-                    return;
+                if (index in fields) {
+                    fields[index].editingArea?.refocus();
                 }
-
-                fields[index].editingArea?.refocus();
             } else {
                 $focusedInput?.refocus();
             }
@@ -364,7 +354,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         fontSize: fonts[index][1],
         direction: fonts[index][2] ? "rtl" : "ltr",
         collapsed: fieldsCollapsed[index],
-        hidden: hideFieldInOcclusionType(index, ioFields),
+        hidden:
+            isImageOcclusion &&
+            (index === ioFields.occlusions || index === ioFields.image),
         isClozeField: clozeFields[index],
     })) as FieldData[];
 
@@ -415,26 +407,32 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
+    async function saveFieldContent(
+        index: number,
+        content: string,
+        action: "key" | "blur",
+    ): Promise<void> {
+        if (isLegacy) {
+            bridgeCommand(
+                `${action}:${index}:${getNoteId()}:${await transformContentBeforeSave(
+                    content,
+                )}`,
+            );
+        } else {
+            bridgeCommand(`${action}:${index}`);
+            note!.fields[index] = await transformContentBeforeSave(content);
+            await updateCurrentNote();
+            await updateDuplicateDisplay();
+        }
+    }
+
     async function updateField(index: number, content: string): Promise<void> {
         let timer = fieldSaves.get(index);
         if (!timer) {
             timer = new ChangeTimer();
             fieldSaves.set(index, timer);
         }
-        timer.schedule(async () => {
-            if (isLegacy) {
-                bridgeCommand(
-                    `key:${index}:${getNoteId()}:${await transformContentBeforeSave(
-                        content,
-                    )}`,
-                );
-            } else {
-                bridgeCommand(`key:${index}`);
-                note!.fields[index] = await transformContentBeforeSave(content);
-                await updateCurrentNote();
-                await updateDuplicateDisplay();
-            }
-        }, 600);
+        timer.schedule(() => saveFieldContent(index, content, "key"), 600);
     }
 
     async function saveFieldNow() {
@@ -461,21 +459,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     async function shouldPromptBeforeClosing(): Promise<boolean> {
         const brPattern = /<br\s*\/?>/gi;
-        for (let c = 0; c < note.fields.length; c++) {
-            const field = note.fields[c].replace(brPattern, "").trim();
+        const strip = (value: string) => value.replace(brPattern, "").trim();
+        return note.fields.some((field, index) => {
             const notChangedValues = new Set(["", "<br>"]);
-            if (lastAddedNote && stickies[c]) {
-                const previousFieldValue = lastAddedNote.fields[c]
-                    .replace(brPattern, "")
-                    .trim();
-                notChangedValues.add(previousFieldValue);
+            if (lastAddedNote && stickies[index]) {
+                notChangedValues.add(strip(lastAddedNote.fields[index]));
             }
-            if (!notChangedValues.has(field)) {
-                return true;
-            }
-        }
-
-        return false;
+            return !notChangedValues.has(strip(field));
+        });
     }
 
     async function closeAddCards() {
@@ -504,15 +495,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let history: HistoryEntry[] = [];
 
     export async function addNoteToHistory(note: Note) {
-        let text = (
+        const rawText = (
             await htmlToTextLine({
                 text: note.fields.join(", "),
                 preserveMediaFilenames: true,
             })
         ).val;
-        if (text.length > 30) {
-            text = `${text.slice(0, 30)}...`;
-        }
+        const text = rawText.length > 30 ? `${rawText.slice(0, 30)}...` : rawText;
         history = [
             ...history,
             {
@@ -547,7 +536,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             hint = tr.addingClozeOutsideClozeField();
         }
         setBackgrounds(cols);
-        setClozeHint(hint);
     }
 
     async function noteCanBeAdded(): Promise<boolean> {
@@ -651,7 +639,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     export function getNoteInfo() {
         return {
-            id: note.id.toString() ?? null,
+            id: note.id.toString(),
             mid: notetypeMeta!.id.toString(),
             fields: note.fields ?? [],
         };
@@ -698,6 +686,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
+    function onInputFocusout(): void {
+        saveFieldNow();
+        $focusedInput = null;
+    }
+
     const toolbar: Partial<EditorToolbarAPI> = {};
 
     function setShrinkImages(shrinkByDefault: boolean) {
@@ -724,8 +717,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import {
         Notetype_Config_Kind,
         StockNotetype_OriginalStockKind,
+        type Notetype,
     } from "@generated/anki/notetypes_pb";
-    import type { Notetype } from "@generated/anki/notetypes_pb";
     import {
         getFieldNames,
         getClozeFieldOrds,
@@ -860,20 +853,19 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         isIOImageLoaded = true;
     }
 
+    async function addImageFromPath(path: string): Promise<string> {
+        const html = filenameToLink((await addMediaFromPath({ path })).val);
+        $lastIOImagePath = await extractImagePathFromHtml(html);
+        return html;
+    }
+
     async function setupMaskEditorForNewNote(imagePath: string) {
-        const imageFieldHtml = filenameToLink(
-            (
-                await addMediaFromPath({
-                    path: imagePath,
-                })
-            ).val,
-        );
-        $lastIOImagePath = await extractImagePathFromHtml(imageFieldHtml);
+        const imageFieldHtml = await addImageFromPath(imagePath);
         setupMaskEditorWithOptions({
             html: imageFieldHtml,
             mode: {
                 kind: "add",
-                imagePath: imagePath,
+                imagePath,
                 notetypeId: notetypeMeta!.id,
             },
         });
@@ -881,14 +873,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     async function setupMaskEditorForExistingNote(imagePath: string | null = null) {
         if (imagePath) {
-            const imageFieldHtml = filenameToLink(
-                (
-                    await addMediaFromPath({
-                        path: imagePath,
-                    })
-                ).val,
-            );
-            $lastIOImagePath = await extractImagePathFromHtml(imageFieldHtml);
+            const imageFieldHtml = await addImageFromPath(imagePath);
             resetIOImage(imagePath, () => {});
             setImageField(imageFieldHtml);
         }
@@ -910,7 +895,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    function setImageField(html) {
+    function setImageField(html: string) {
         fieldStores[ioFields.image].set(html);
     }
 
@@ -935,19 +920,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         if (page) {
             page.remove();
         }
-    }
-
-    /** hide occlusions and image */
-    function hideFieldInOcclusionType(
-        index: number,
-        ioFields: ImageOcclusionFieldIndexes,
-    ) {
-        if (isImageOcclusion) {
-            if (index === ioFields.occlusions || index === ioFields.image) {
-                return true;
-            }
-        }
-        return false;
     }
 
     // Signal image occlusion image loading to Python
@@ -1003,21 +975,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     ) {
         signal.throwIfAborted();
         // Convert values coming from Python
-        if (nid) {
-            nid = BigInt(nid);
-        }
-        if (notetypeId) {
-            notetypeId = BigInt(notetypeId);
-        }
-        if (deckId) {
-            deckId = BigInt(deckId);
-        }
-        if (originalNoteId) {
-            originalNoteId = BigInt(originalNoteId);
-        }
-        if (reviewerCardId) {
-            reviewerCardId = BigInt(reviewerCardId);
-        }
+        const toBigInt = (value: bigint | null) => (value ? BigInt(value) : value);
+        nid = toBigInt(nid);
+        notetypeId = toBigInt(notetypeId);
+        deckId = toBigInt(deckId);
+        originalNoteId = toBigInt(originalNoteId);
+        reviewerCardId = toBigInt(reviewerCardId);
 
         let homeDeckId = 0n;
         if (reviewerCardId) {
@@ -1172,10 +1135,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
         saveSession();
         setFields(fieldNames, fieldValues);
-        setIsImageOcclusion(
+        const imageOcclusionNotetype =
             notetype.config?.originalStockKind ===
-                StockNotetype_OriginalStockKind.IMAGE_OCCLUSION,
-        );
+            StockNotetype_OriginalStockKind.IMAGE_OCCLUSION;
+        setIsImageOcclusion(imageOcclusionNotetype);
         setNotetypeMeta(notetype);
         setCollapsed(notetype.fields.map((field) => field.config?.collapsed ?? false));
         setClozeFields(clozeFields);
@@ -1194,8 +1157,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         toolbar.inlineButtons?.setColorButtons([lastTextColor, lastHighlightColor]);
         await toolbar.toolbar?.setShown(
             "image-occlusion-button",
-            notetype.config?.originalStockKind ===
-                StockNotetype_OriginalStockKind.IMAGE_OCCLUSION,
+            imageOcclusionNotetype,
         );
         await toolbar.toolbar?.setShown(
             "cloze",
@@ -1269,10 +1231,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     function checkNonLegacy(value: any): any | undefined {
-        if (isLegacy) {
-            return value;
-        }
-        return undefined;
+        return isLegacy ? value : undefined;
     }
 
     function preventDefaultIfNonLegacy(event: Event) {
@@ -1495,6 +1454,8 @@ components and functionality for general note editing.
         <Fields>
             {#each fieldsData as field, index}
                 {@const content = fieldStores[index]}
+                {@const apiRef = fields[index]}
+                {@const active = apiRef === $hoveredField || apiRef === $focusedField}
 
                 <EditorField
                     {field}
@@ -1514,20 +1475,7 @@ components and functionality for general note editing.
                             $focusedField = null;
                             focusedFieldIndex = 0;
                             setAddonButtonsDisabled(true);
-                            if (isLegacy) {
-                                bridgeCommand(
-                                    `blur:${index}:${getNoteId()}:${await transformContentBeforeSave(
-                                        get(content),
-                                    )}`,
-                                );
-                            } else {
-                                bridgeCommand(`blur:${index}`);
-                                note!.fields[index] = await transformContentBeforeSave(
-                                    get(content),
-                                );
-                                await updateCurrentNote();
-                                await updateDuplicateDisplay();
-                            }
+                            await saveFieldContent(index, get(content), "blur");
                         })}
                     on:mouseenter={() => {
                         $hoveredField = fields[index];
@@ -1560,23 +1508,18 @@ components and functionality for general note editing.
                                         bind:active={stickies[index]}
                                         {index}
                                         {note}
-                                        show={fields[index] === $hoveredField ||
-                                            fields[index] === $focusedField}
+                                        show={active}
                                     />
                                 {/if}
                                 {#if plainTextDefaults[index]}
                                     <RichTextBadge
-                                        show={!fieldsCollapsed[index] &&
-                                            (fields[index] === $hoveredField ||
-                                                fields[index] === $focusedField)}
+                                        show={!fieldsCollapsed[index] && active}
                                         bind:off={richTextsHidden[index]}
                                         on:toggle={() => toggleRichTextInput(index)}
                                     />
                                 {:else}
                                     <PlainTextBadge
-                                        show={!fieldsCollapsed[index] &&
-                                            (fields[index] === $hoveredField ||
-                                                fields[index] === $focusedField)}
+                                        show={!fieldsCollapsed[index] && active}
                                         bind:off={plainTextsHidden[index]}
                                         on:toggle={() => togglePlainTextInput(index)}
                                     />
@@ -1592,10 +1535,7 @@ components and functionality for general note editing.
                         >
                             <RichTextInput
                                 {hidden}
-                                on:focusout={() => {
-                                    saveFieldNow();
-                                    $focusedInput = null;
-                                }}
+                                on:focusout={onInputFocusout}
                                 bind:this={richTextInputs[index]}
                                 isClozeField={field.isClozeField}
                             />
@@ -1610,10 +1550,7 @@ components and functionality for general note editing.
                             <PlainTextInput
                                 {hidden}
                                 fieldCollapsed={fieldsCollapsed[index]}
-                                on:focusout={() => {
-                                    saveFieldNow();
-                                    $focusedInput = null;
-                                }}
+                                on:focusout={onInputFocusout}
                                 bind:this={plainTextInputs[index]}
                             />
                         </Collapsible>
@@ -1650,9 +1587,6 @@ components and functionality for general note editing.
     {#if !isLegacy}
         <ActionButtons {mode} {onClose} {onAdd} {onHistory} {history} />
         <HistoryModal bind:modal={historyModal} {history} />
-    {/if}
-
-    {#if !isLegacy}
         <ContextMenu bind:this={contextMenu}>
             {#each contextMenuItems as item}
                 <Item
