@@ -68,7 +68,6 @@ class DeckChooser(QHBoxLayout):
     @property
     def selected_deck_id(self) -> DeckId:
         self._ensure_selected_deck_valid()
-
         return self._selected_deck_id
 
     @selected_deck_id.setter
@@ -103,8 +102,7 @@ class DeckChooser(QHBoxLayout):
                 return
             deck = self.mw.col.decks.by_name(ret.name)
             assert deck is not None
-            new_selected_deck_id = deck["id"]
-            if self.selected_deck_id != new_selected_deck_id:
+            if (new_selected_deck_id := deck["id"]) != self.selected_deck_id:
                 self.selected_deck_id = new_selected_deck_id
                 if func := self.on_deck_changed:
                     func(new_selected_deck_id)

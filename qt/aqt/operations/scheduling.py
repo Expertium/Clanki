@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import aqt
 import aqt.forms
@@ -53,6 +53,35 @@ def _run_preserving_rwkv_state(
     )
 
 
+def _collection_op(
+    parent: QWidget,
+    op: Callable[[Collection], _T],
+    *,
+    card_ids: Sequence[int] = (),
+    note_ids: Sequence[int] = (),
+    require_no_preset_overlay: bool = False,
+    changes_decks: bool = False,
+) -> CollectionOp[Any]:
+    return CollectionOp(
+        parent,
+        lambda col: _run_preserving_rwkv_state(
+            col,
+            lambda: op(col),
+            card_ids=card_ids,
+            note_ids=note_ids,
+            require_no_preset_overlay=require_no_preset_overlay,
+            changes_decks=changes_decks,
+        ),
+    )
+
+
+def _reviewer_for_col(col: Collection) -> object:
+    mw = aqt.mw
+    if mw is not None and getattr(mw, "col", None) is col:
+        return getattr(mw, "reviewer", None) or SimpleNamespace(mw=mw)
+    return SimpleNamespace(mw=SimpleNamespace(col=col))
+
+
 def set_due_date_dialog(
     *,
     parent: QWidget,
@@ -80,20 +109,16 @@ def set_due_date_dialog(
     )
     if not success or not days.strip():
         return None
-    else:
-        return CollectionOp(
-            parent,
-            lambda col: _run_preserving_rwkv_state(
-                col,
-                lambda: col.sched.set_due_date(card_ids, days, config_key),
-                card_ids=card_ids,
-            ),
-        ).success(
-            lambda _: tooltip(
-                tr.scheduling_set_due_date_done(cards=len(card_ids)),
-                parent=parent,
-            )
+    return _collection_op(
+        parent,
+        lambda col: col.sched.set_due_date(card_ids, days, config_key),
+        card_ids=card_ids,
+    ).success(
+        lambda _: tooltip(
+            tr.scheduling_set_due_date_done(cards=len(card_ids)),
+            parent=parent,
         )
+    )
 
 
 @dataclass(frozen=True)
@@ -124,12 +149,7 @@ def grade_cards_now(
     from aqt import rwkv_scheduler
 
     if reviewer is None:
-        mw = aqt.mw
-        reviewer = (
-            getattr(mw, "reviewer", None) or SimpleNamespace(mw=mw)
-            if mw is not None and getattr(mw, "col", None) is col
-            else SimpleNamespace(mw=SimpleNamespace(col=col))
-        )
+        reviewer = _reviewer_for_col(col)
     cards = rwkv_scheduler.rwkv_grade_now_cards(
         reviewer, card_ids, ease, tuple(card_options)
     )
@@ -157,17 +177,17 @@ def grade_now(
 ) -> CollectionOp[OpChanges]:
     card_ids = tuple(card_ids)
     card_options = tuple(card_options or ())
-    result: list[GradeNowResult] = []
+    result: GradeNowResult | None = None
 
     def grade_now_v3(col: Collection) -> OpChanges:
-        result.append(grade_cards_now(col, card_ids, ease, card_options))
-        return result[0].changes
+        nonlocal result
+        result = grade_cards_now(col, card_ids, ease, card_options)
+        return result.changes
 
     def done(_: OpChanges) -> None:
-        lines = [
-            tr.scheduling_graded_cards_done(cards=len(result[0].answered_card_ids))
-        ]
-        if skipped := len(result[0].unanswered_card_ids):
+        assert result is not None
+        lines = [tr.scheduling_graded_cards_done(cards=len(result.answered_card_ids))]
+        if skipped := len(result.unanswered_card_ids):
             lines.append(tr.qt_misc_rwkv_curve_grade_now_skipped(cards=skipped))
         tooltip("<br>".join(lines), parent=parent)
 
@@ -198,18 +218,15 @@ def forget_cards(
     restore_position = form.restore_position.isChecked()
     reset_counts = form.reset_counts.isChecked()
 
-    return CollectionOp(
+    return _collection_op(
         parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.schedule_cards_as_new(
-                card_ids,
-                restore_position=restore_position,
-                reset_counts=reset_counts,
-                context=context,
-            ),
-            card_ids=card_ids,
+        lambda col: col.sched.schedule_cards_as_new(
+            card_ids,
+            restore_position=restore_position,
+            reset_counts=reset_counts,
+            context=context,
         ),
+        card_ids=card_ids,
     ).success(
         lambda _: tooltip(
             tr.scheduling_forgot_cards(cards=len(card_ids)), parent=parent
@@ -278,20 +295,17 @@ def reposition_new_cards(
     randomize: bool,
     shift_existing: bool,
 ) -> CollectionOp[OpChangesWithCount]:
-    return CollectionOp(
+    return _collection_op(
         parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.reposition_new_cards(
-                card_ids=card_ids,
-                starting_from=starting_from,
-                step_size=step_size,
-                randomize=randomize,
-                shift_existing=shift_existing,
-            ),
+        lambda col: col.sched.reposition_new_cards(
             card_ids=card_ids,
-            require_no_preset_overlay=shift_existing,
+            starting_from=starting_from,
+            step_size=step_size,
+            randomize=randomize,
+            shift_existing=shift_existing,
         ),
+        card_ids=card_ids,
+        require_no_preset_overlay=shift_existing,
     ).success(
         lambda out: tooltip(
             tr.browsing_changed_new_position(count=out.count), parent=parent
@@ -304,13 +318,8 @@ def suspend_cards(
     parent: QWidget,
     card_ids: Sequence[CardId],
 ) -> CollectionOp[OpChangesWithCount]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.suspend_cards(card_ids),
-            card_ids=card_ids,
-        ),
+    return _collection_op(
+        parent, lambda col: col.sched.suspend_cards(card_ids), card_ids=card_ids
     )
 
 
@@ -319,26 +328,16 @@ def suspend_note(
     parent: QWidget,
     note_ids: Sequence[NoteId],
 ) -> CollectionOp[OpChangesWithCount]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.suspend_notes(note_ids),
-            note_ids=note_ids,
-        ),
+    return _collection_op(
+        parent, lambda col: col.sched.suspend_notes(note_ids), note_ids=note_ids
     )
 
 
 def unsuspend_cards(
     *, parent: QWidget, card_ids: Sequence[CardId]
 ) -> CollectionOp[OpChanges]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.unsuspend_cards(card_ids),
-            card_ids=card_ids,
-        ),
+    return _collection_op(
+        parent, lambda col: col.sched.unsuspend_cards(card_ids), card_ids=card_ids
     )
 
 
@@ -347,13 +346,8 @@ def bury_cards(
     parent: QWidget,
     card_ids: Sequence[CardId],
 ) -> CollectionOp[OpChangesWithCount]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.bury_cards(card_ids),
-            card_ids=card_ids,
-        ),
+    return _collection_op(
+        parent, lambda col: col.sched.bury_cards(card_ids), card_ids=card_ids
     )
 
 
@@ -362,26 +356,16 @@ def bury_notes(
     parent: QWidget,
     note_ids: Sequence[NoteId],
 ) -> CollectionOp[OpChangesWithCount]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.bury_notes(note_ids),
-            note_ids=note_ids,
-        ),
+    return _collection_op(
+        parent, lambda col: col.sched.bury_notes(note_ids), note_ids=note_ids
     )
 
 
 def unbury_cards(
     *, parent: QWidget, card_ids: Sequence[CardId]
 ) -> CollectionOp[OpChanges]:
-    return CollectionOp(
-        parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.unbury_cards(card_ids),
-            card_ids=card_ids,
-        ),
+    return _collection_op(
+        parent, lambda col: col.sched.unbury_cards(card_ids), card_ids=card_ids
     )
 
 
@@ -392,13 +376,10 @@ def rebuild_filtered_deck(
 
 
 def empty_filtered_deck(*, parent: QWidget, deck_id: DeckId) -> CollectionOp[OpChanges]:
-    return CollectionOp(
+    return _collection_op(
         parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.empty_filtered_deck(deck_id),
-            require_no_preset_overlay=True,
-        ),
+        lambda col: col.sched.empty_filtered_deck(deck_id),
+        require_no_preset_overlay=True,
     )
 
 
@@ -443,19 +424,14 @@ def _prepare_filtered_deck_retrievability_scores(
 ) -> None:
     from aqt import rwkv_scheduler
 
-    mw = aqt.mw
-    if mw is not None and mw.col is col:
-        reviewer = getattr(mw, "reviewer", None) or SimpleNamespace(mw=mw)
-    else:
-        reviewer = SimpleNamespace(mw=SimpleNamespace(col=col))
     status = rwkv_scheduler.prepare_filtered_deck_retrievability_scores(
-        reviewer,
+        _reviewer_for_col(col),
         config,
     )
-    if status in {
+    if status in (
         rwkv_scheduler.RwkvStatsPreparationStatus.PENDING,
         rwkv_scheduler.RwkvStatsPreparationStatus.FAILED,
-    }:
+    ):
         raise RuntimeError(_filtered_deck_preparation_failed_message(col))
 
 
@@ -473,13 +449,10 @@ def unbury_deck(
     deck_id: DeckId,
     mode: UnburyDeck.Mode.V = UnburyDeck.ALL,
 ) -> CollectionOp[OpChanges]:
-    return CollectionOp(
+    return _collection_op(
         parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.unbury_deck(deck_id=deck_id, mode=mode),
-            require_no_preset_overlay=True,
-        ),
+        lambda col: col.sched.unbury_deck(deck_id=deck_id, mode=mode),
+        require_no_preset_overlay=True,
     )
 
 
@@ -505,13 +478,10 @@ def custom_study(
     parent: QWidget,
     request: CustomStudyRequest,
 ) -> CollectionOp[OpChanges]:
-    return CollectionOp(
+    return _collection_op(
         parent,
-        lambda col: _run_preserving_rwkv_state(
-            col,
-            lambda: col.sched.custom_study(request),
-            require_no_preset_overlay=True,
-            # it can make the "Custom Study Session" filtered deck
-            changes_decks=True,
-        ),
+        lambda col: col.sched.custom_study(request),
+        require_no_preset_overlay=True,
+        # it can make the "Custom Study Session" filtered deck
+        changes_decks=True,
     )

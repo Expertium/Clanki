@@ -84,8 +84,7 @@ class CustomStudy(QDialog):
     def count_with_children(self, parent: int, children: int) -> str:
         if children:
             return f"{parent} {tr.custom_study_available_child_count(children)}"
-        else:
-            return str(parent)
+        return str(parent)
 
     def onRadioChange(self, idx: int) -> None:
         self.radioIdx = idx
@@ -127,7 +126,6 @@ class CustomStudy(QDialog):
             text_before_spinner = tr.custom_study_review_ahead_by()
         elif idx == RADIO_PREVIEW:
             text_before_spinner = tr.custom_study_preview_new_cards_added_in_the()
-            current_spinner_value = 1
         elif idx == RADIO_CRAM:
             text_before_spinner = tr.custom_study_select()
             ok = tr.custom_study_choose_tags()
@@ -142,10 +140,7 @@ class CustomStudy(QDialog):
         form.title.setVisible(bool(title_text))
         form.spin.setMinimum(min_spinner_value)
         form.spin.setMaximum(max_spinner_value)
-        if max_spinner_value > 0:
-            form.spin.setEnabled(True)
-        else:
-            form.spin.setEnabled(False)
+        form.spin.setEnabled(max_spinner_value > 0)
         form.spin.setValue(current_spinner_value)
         form.preSpin.setText(text_before_spinner)
         self.setTextAfterSpinner(current_spinner_value)
@@ -157,16 +152,9 @@ class CustomStudy(QDialog):
 
     def setTextAfterSpinner(self, newSpinValue) -> None:
         form = self.form
-        text_after_spinner = ""
-        if self.radioIdx == RADIO_NEW:
+        if self.radioIdx in (RADIO_NEW, RADIO_REV):
             text_after_spinner = tr.custom_study_cards(count=newSpinValue)
-        elif self.radioIdx == RADIO_REV:
-            text_after_spinner = tr.custom_study_cards(count=newSpinValue)
-        elif self.radioIdx == RADIO_FORGOT:
-            text_after_spinner = tr.custom_study_days(count=newSpinValue)
-        elif self.radioIdx == RADIO_AHEAD:
-            text_after_spinner = tr.custom_study_days(count=newSpinValue)
-        elif self.radioIdx == RADIO_PREVIEW:
+        elif self.radioIdx in (RADIO_FORGOT, RADIO_AHEAD, RADIO_PREVIEW):
             text_after_spinner = tr.custom_study_days(count=newSpinValue)
         elif self.radioIdx == RADIO_CRAM:
             text_after_spinner = tr.custom_study_cards_from_the_deck(count=newSpinValue)
