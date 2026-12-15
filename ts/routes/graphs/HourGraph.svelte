@@ -28,12 +28,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     $: if (sourceData) {
         renderHours(svg as SVGElement, bounds, sourceData, graphRange);
     }
-
-    const title = tr.statisticsHoursTitle();
-    const subtitle = tr.statisticsHoursSubtitle();
 </script>
 
-<Graph {title} {subtitle}>
+<Graph title={tr.statisticsHoursTitle()} subtitle={tr.statisticsHoursSubtitle()}>
     <InputBox>
         <GraphRangeRadios bind:graphRange {revlogRange} followRevlog={true} />
     </InputBox>

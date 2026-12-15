@@ -44,22 +44,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         );
     }
 
-    const title = tr.statisticsReviewsTitle();
-    const time = tr.statisticsReviewsTimeCheckbox();
-
-    let subtitle = "";
-    $: if (showTime) {
-        subtitle = tr.statisticsReviewsTimeSubtitle();
-    } else {
-        subtitle = tr.statisticsReviewsCountSubtitle();
-    }
+    $: subtitle = showTime
+        ? tr.statisticsReviewsTimeSubtitle()
+        : tr.statisticsReviewsCountSubtitle();
 </script>
 
-<Graph {title} {subtitle}>
+<Graph title={tr.statisticsReviewsTitle()} {subtitle}>
     <InputBox>
         <label>
             <input type="checkbox" bind:checked={showTime} />
-            {time}
+            {tr.statisticsReviewsTimeCheckbox()}
         </label>
 
         <GraphRangeRadios bind:graphRange {revlogRange} followRevlog={true} />

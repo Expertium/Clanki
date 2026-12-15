@@ -6,20 +6,17 @@ import { promiseWithResolver } from "@tslib/promise";
 import { handleCutOrCopy, handleDragover, handleDrop, handleKeydown, handlePaste } from "./data-transfer";
 
 function bridgeCopyPasteCommands(input: HTMLElement, isLegacy: boolean): { destroy(): void } {
-    const removePaste = on(input, "paste", (evt) => handlePaste(evt, isLegacy));
-    const removeCopy = on(input, "copy", (evt) => handleCutOrCopy(evt, isLegacy));
-    const removeCut = on(input, "cut", (evt) => handleCutOrCopy(evt, isLegacy));
-    const removeDragover = on(input, "dragover", handleDragover);
-    const removeDrop = on(input, "drop", handleDrop);
-    const removeKeydown = on(input, "keydown", handleKeydown);
+    const removers = [
+        on(input, "paste", (evt) => handlePaste(evt, isLegacy)),
+        on(input, "copy", (evt) => handleCutOrCopy(evt, isLegacy)),
+        on(input, "cut", (evt) => handleCutOrCopy(evt, isLegacy)),
+        on(input, "dragover", handleDragover),
+        on(input, "drop", handleDrop),
+        on(input, "keydown", handleKeydown),
+    ];
     return {
         destroy() {
-            removePaste();
-            removeCopy();
-            removeCut();
-            removeDragover();
-            removeDrop();
-            removeKeydown();
+            removers.forEach((remove) => remove());
         },
     };
 }

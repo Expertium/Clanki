@@ -10,22 +10,15 @@ export function clearableArray<T>(): (T & Destroyable)[] {
 
     return new Proxy(list, {
         get: function(target: (T & Destroyable)[], prop: string | symbol) {
-            if (!(typeof prop === "symbol") && !isNaN(Number(prop)) && !target[prop]) {
+            if (typeof prop !== "symbol" && !isNaN(Number(prop)) && !target[prop]) {
                 const item = {} as T & Destroyable;
-
                 const destroy = (): void => {
-                    const index = list.indexOf(item);
-                    list.splice(index, 1);
+                    list.splice(list.indexOf(item), 1);
                 };
 
                 target[prop] = new Proxy(item, {
-                    get: function(target: T & Destroyable, prop: string | symbol) {
-                        if (prop === "destroy") {
-                            return destroy;
-                        }
-
-                        return target[prop];
-                    },
+                    get: (target: T & Destroyable, prop: string | symbol) =>
+                        prop === "destroy" ? destroy : target[prop],
                 });
             }
 

@@ -37,37 +37,21 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let displayedSearch = $search;
 
-    $: {
-        switch (searchRange) {
-            case SearchRange.Deck:
-                $search = displayedSearch = "deck:current";
-                break;
-            case SearchRange.Collection:
-                $search = displayedSearch = "";
-                break;
-        }
+    $: if (searchRange === SearchRange.Deck) {
+        $search = displayedSearch = "deck:current";
+    } else if (searchRange === SearchRange.Collection) {
+        $search = displayedSearch = "";
     }
 
-    $: {
-        switch (revlogRange) {
-            case RevlogRange.Year:
-                $days = 365;
-                break;
-            case RevlogRange.All:
-                $days = 0;
-                break;
-        }
+    $: if (revlogRange === RevlogRange.Year) {
+        $days = 365;
+    } else if (revlogRange === RevlogRange.All) {
+        $days = 0;
     }
 
     function updateSearch(): void {
         $search = displayedSearch;
     }
-
-    const year = tr.statisticsRange1YearHistory();
-    const deck = tr.statisticsRangeDeck();
-    const collection = tr.statisticsRangeCollection();
-    const searchLabel = tr.statisticsRangeSearch();
-    const all = tr.statisticsRangeAllHistory();
 </script>
 
 <div class="range-box">
@@ -81,7 +65,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     <InputBox>
         <label>
             <input type="radio" bind:group={searchRange} value={SearchRange.Deck} />
-            {deck}
+            {tr.statisticsRangeDeck()}
         </label>
         <label>
             <input
@@ -89,7 +73,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 bind:group={searchRange}
                 value={SearchRange.Collection}
             />
-            {collection}
+            {tr.statisticsRangeCollection()}
         </label>
 
         <!-- This form is an external API and care should be taken when changed -
@@ -102,18 +86,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             on:focus={() => {
                 searchRange = SearchRange.Custom;
             }}
-            placeholder={searchLabel}
+            placeholder={tr.statisticsRangeSearch()}
         />
     </InputBox>
 
     <InputBox>
         <label>
             <input type="radio" bind:group={revlogRange} value={RevlogRange.Year} />
-            {year}
+            {tr.statisticsRange1YearHistory()}
         </label>
         <label>
             <input type="radio" bind:group={revlogRange} value={RevlogRange.All} />
-            {all}
+            {tr.statisticsRangeAllHistory()}
         </label>
     </InputBox>
 </div>

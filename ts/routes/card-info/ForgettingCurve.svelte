@@ -40,7 +40,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let fsrs7Revlog: RevlogEntry[] = [];
     let svg: HTMLElement | SVGElement | null = null;
     const bounds = defaultGraphBounds();
-    const title = tr.cardStatsFsrsForgettingCurveTitle();
 
     // the collection's algorithm first; the other one only on request
     let chosen = CurveAlgorithm.RwkvCurve;
@@ -156,7 +155,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             </div>
         </InputBox>
     {/if}
-    <Graph {title}>
+    <Graph title={tr.cardStatsFsrsForgettingCurveTitle()}>
         <svg bind:this={svg} viewBox={`0 0 ${bounds.width} ${bounds.height}`}>
             <AxisTicks {bounds} />
             <HoverColumns />

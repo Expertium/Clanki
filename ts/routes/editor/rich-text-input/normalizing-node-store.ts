@@ -21,8 +21,6 @@ function normalizeFragment(fragment: DocumentFragment): void {
     }
 }
 
-function getStore(): NodeStore<DocumentFragment> {
+export default function getStore(): NodeStore<DocumentFragment> {
     return nodeStore<DocumentFragment>(undefined, normalizeFragment);
 }
-
-export default getStore;

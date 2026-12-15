@@ -12,7 +12,7 @@ import ImageOcclusionPage from "./ImageOcclusionPage.svelte";
 import type { IOMode } from "./lib";
 import { hideAllGuessOne } from "./store";
 
-globalThis.anki = globalThis.anki || {};
+globalThis.anki ||= {};
 
 const i18n = setupI18n({
     modules: [
@@ -51,9 +51,7 @@ export async function setupImageOcclusion(mode: IOMode, target = document.body):
 if (window.location.hash.startsWith("#test-")) {
     const imagePath = window.location.hash.replace("#test-", "");
     setupImageOcclusion({ kind: "add", imagePath, notetypeId: 0n });
-}
-
-if (window.location.hash.startsWith("#testforedit-")) {
+} else if (window.location.hash.startsWith("#testforedit-")) {
     const noteId = BigInt(window.location.hash.replace("#testforedit-", ""));
     setupImageOcclusion({ kind: "edit", noteId });
 }

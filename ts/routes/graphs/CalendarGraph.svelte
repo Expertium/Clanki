@@ -61,11 +61,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             targetYear = minYear;
         }
     }
-
-    const title = tr.statisticsCalendarTitle();
 </script>
 
-<Graph {title}>
+<Graph title={tr.statisticsCalendarTitle()}>
     <InputBox dir="ltr">
         <span>
             <button on:click={() => targetYear--} disabled={minYear >= targetYear}>
