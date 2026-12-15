@@ -5,8 +5,7 @@ import * as tr from "@generated/ftl";
 
 import { ModuleName, setupI18n } from "@tslib/i18n";
 import { optimumPixelSizeForCanvas } from "./canvas-scale";
-import { Shape } from "./shapes";
-import { Ellipse, extractShapesFromRenderedClozes, Polygon, Rectangle, Text } from "./shapes";
+import { Ellipse, extractShapesFromRenderedClozes, Polygon, Rectangle, Shape, Text } from "./shapes";
 import { SHAPE_MASK_COLOR, TEXT_BACKGROUND_COLOR, TEXT_FONT_FAMILY, TEXT_PADDING } from "./tools/lib";
 import type { Size } from "./types";
 
@@ -185,7 +184,6 @@ function drawShapes(
     allowedShapes?: Array<typeof Shape>,
 ): void {
     const context: CanvasRenderingContext2D = canvas.getContext("2d")!;
-    const size = canvas;
     const filterByAllowedShapes = (el: Shape) =>
         (allowedShapes && allowedShapes.length > 0) ? allowedShapes.some(s => el instanceof s) : true;
 
@@ -205,7 +203,7 @@ function drawShapes(
     for (const shape of activeShapes) {
         drawShape({
             context,
-            size,
+            size: canvas,
             shape,
             fill: properties.activeShapeColor,
             stroke: properties.activeBorder.color,
@@ -215,7 +213,7 @@ function drawShapes(
     for (const shape of inactiveShapes.filter((s) => s.occludeInactive)) {
         drawShape({
             context,
-            size,
+            size: canvas,
             shape,
             fill: shape.fill !== SHAPE_MASK_COLOR ? shape.fill : properties.inActiveShapeColor,
             stroke: properties.inActiveBorder.color,
@@ -225,7 +223,7 @@ function drawShapes(
     for (const shape of highlightShapes) {
         drawShape({
             context,
-            size,
+            size: canvas,
             shape,
             fill: properties.highlightShapeColor,
             stroke: properties.highlightShapeBorder.color,
@@ -396,6 +394,23 @@ export type ShapeProperties = {
     inActiveBorder: { width: number; color: string };
     highlightShapeBorder: { width: number; color: string };
 };
+
+function parseBorder(
+    computedStyle: CSSStyleDeclaration,
+    variable: string,
+    defaultColor: string,
+): { width: number; color: string } {
+    const [widthText, color] = computedStyle
+        .getPropertyValue(variable)
+        .split(" ")
+        .filter((x) => x);
+    const width = parseFloat(widthText);
+    return {
+        width: !isNaN(width) ? width : 1,
+        color: color ? color : defaultColor,
+    };
+}
+
 function getShapeProperties(): ShapeProperties {
     const canvas = document.getElementById("image-occlusion-canvas");
     const computedStyle = window.getComputedStyle(canvas!);
@@ -411,27 +426,6 @@ function getShapeProperties(): ShapeProperties {
         const highlightShapeColor = computedStyle.getPropertyValue(
             "--highlight-shape-color",
         );
-        // inactive shape border
-        const inActiveShapeBorder = computedStyle.getPropertyValue(
-            "--inactive-shape-border",
-        );
-        const inActiveBorder = inActiveShapeBorder.split(" ").filter((x) => x);
-        const inActiveShapeBorderWidth = parseFloat(inActiveBorder[0]);
-        const inActiveShapeBorderColor = inActiveBorder[1];
-        // active shape border
-        const activeShapeBorder = computedStyle.getPropertyValue(
-            "--active-shape-border",
-        );
-        const activeBorder = activeShapeBorder.split(" ").filter((x) => x);
-        const activeShapeBorderWidth = parseFloat(activeBorder[0]);
-        const activeShapeBorderColor = activeBorder[1];
-        // highlight shape border
-        const highlightShapeBorder = computedStyle.getPropertyValue(
-            "--highlight-shape-border",
-        );
-        const highlightBorder = highlightShapeBorder.split(" ").filter((x) => x);
-        const highlightShapeBorderWidth = parseFloat(highlightBorder[0]);
-        const highlightShapeBorderColor = highlightBorder[1];
 
         return {
             activeShapeColor: activeShapeColor ? activeShapeColor : "#ff8e8e",
@@ -441,24 +435,21 @@ function getShapeProperties(): ShapeProperties {
             highlightShapeColor: highlightShapeColor
                 ? highlightShapeColor
                 : "#ff8e8e00",
-            activeBorder: {
-                width: !isNaN(activeShapeBorderWidth) ? activeShapeBorderWidth : 1,
-                color: activeShapeBorderColor
-                    ? activeShapeBorderColor
-                    : "#212121",
-            },
-            inActiveBorder: {
-                width: !isNaN(inActiveShapeBorderWidth) ? inActiveShapeBorderWidth : 1,
-                color: inActiveShapeBorderColor
-                    ? inActiveShapeBorderColor
-                    : "#212121",
-            },
-            highlightShapeBorder: {
-                width: !isNaN(highlightShapeBorderWidth) ? highlightShapeBorderWidth : 1,
-                color: highlightShapeBorderColor
-                    ? highlightShapeBorderColor
-                    : "#ff8e8e",
-            },
+            activeBorder: parseBorder(
+                computedStyle,
+                "--active-shape-border",
+                "#212121",
+            ),
+            inActiveBorder: parseBorder(
+                computedStyle,
+                "--inactive-shape-border",
+                "#212121",
+            ),
+            highlightShapeBorder: parseBorder(
+                computedStyle,
+                "--highlight-shape-border",
+                "#ff8e8e",
+            ),
         };
     } catch {
         // return default values
