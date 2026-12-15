@@ -249,14 +249,12 @@ impl Collection {
         let mut wrong = 0;
         for (cid, did) in self.storage.all_filtered_cards_by_deck()? {
             // we expect calling code to ensure all decks already exist
-            if let Some(deck) = decks.get(&did) {
-                if !deck.is_filtered() {
-                    let mut card = self.storage.get_card(cid)?.unwrap();
-                    card.original_deck_id.0 = 0;
-                    card.original_due = 0;
-                    self.storage.update_card(&card)?;
-                    wrong += 1;
-                }
+            if decks.get(&did).is_some_and(|deck| !deck.is_filtered()) {
+                let mut card = self.storage.get_card(cid)?.unwrap();
+                card.original_deck_id.0 = 0;
+                card.original_due = 0;
+                self.storage.update_card(&card)?;
+                wrong += 1;
             }
         }
 
@@ -404,22 +402,21 @@ impl Collection {
     ) -> Result<Note> {
         match self.storage.get_note(nid) {
             Ok(note) => Ok(note.unwrap()),
-            Err(err) => match err {
-                AnkiError::DbError {
-                    source:
-                        DbError {
-                            kind: DbErrorKind::Utf8,
-                            ..
-                        },
-                } => {
-                    // fix note then fetch again
-                    self.storage.fix_invalid_utf8_in_note(nid)?;
-                    out.invalid_utf8 += 1;
-                    Ok(self.storage.get_note(nid)?.unwrap())
-                }
-                // other errors are unhandled
-                _ => Err(err),
-            },
+            Err(AnkiError::DbError {
+                source:
+                    DbError {
+                        kind: DbErrorKind::Utf8,
+                        ..
+                    },
+                ..
+            }) => {
+                // fix note then fetch again
+                self.storage.fix_invalid_utf8_in_note(nid)?;
+                out.invalid_utf8 += 1;
+                Ok(self.storage.get_note(nid)?.unwrap())
+            }
+            // other errors are unhandled
+            Err(err) => Err(err),
         }
     }
 
@@ -469,10 +466,8 @@ impl Collection {
             .storage
             .highest_card_ordinal_for_notetype(previous_id)?;
         let mut basic = all_stock_notetypes(&self.tr).remove(0);
-        let mut field = 3;
-        while basic.fields.len() < field_count {
+        for field in 3..=field_count {
             basic.add_field(format!("{field}"));
-            field += 1;
         }
         basic.name = format!("db-check-{stamp}-{field_count}");
         let qfmt = basic.templates[0].config.q_format.clone();

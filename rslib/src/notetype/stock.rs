@@ -54,6 +54,14 @@ fn fieldref<S: AsRef<str>>(name: S) -> String {
     format!("{{{{{}}}}}", name.as_ref())
 }
 
+fn format_card(field: &str) -> String {
+    format!(
+        "{}\n\n<hr id=answer>\n\n{}",
+        fieldref("FrontSide"),
+        fieldref(field)
+    )
+}
+
 /// Create an empty notetype with a given name and stock kind.
 pub(crate) fn empty_stock(
     nt_kind: NotetypeKind,
@@ -111,11 +119,7 @@ pub(crate) fn basic(tr: &I18n) -> Notetype {
     nt.add_template(
         tr.notetypes_card_1_name(),
         fieldref(front),
-        format!(
-            "{}\n\n<hr id=answer>\n\n{}",
-            fieldref("FrontSide"),
-            fieldref(back),
-        ),
+        format_card(&back),
     );
     nt
 }
@@ -145,11 +149,7 @@ pub(crate) fn basic_forward_reverse(tr: &I18n) -> Notetype {
     nt.add_template(
         tr.notetypes_card_2_name(),
         fieldref(back),
-        format!(
-            "{}\n\n<hr id=answer>\n\n{}",
-            fieldref("FrontSide"),
-            fieldref(front),
-        ),
+        format_card(&front),
     );
     nt
 }

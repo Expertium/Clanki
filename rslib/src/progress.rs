@@ -110,10 +110,7 @@ impl<P: Into<Progress> + Default + Clone> ThrottlingProgressHandler<P> {
     pub(crate) fn media_db_fn(
         &mut self,
         count_map: impl 'static + Fn(usize) -> P,
-    ) -> Result<impl FnMut(usize) -> bool + '_>
-    where
-        P: Into<Progress>,
-    {
+    ) -> Result<impl FnMut(usize) -> bool + '_> {
         Ok(move |count| self.update(true, |p| *p = count_map(count)).is_ok())
     }
 }
@@ -161,8 +158,7 @@ pub(crate) fn progress_to_proto(
             }),
             Progress::NormalSync(p) => {
                 let stage = match p.stage {
-                    SyncStage::Connecting => tr.sync_syncing(),
-                    SyncStage::Syncing => tr.sync_syncing(),
+                    SyncStage::Connecting | SyncStage::Syncing => tr.sync_syncing(),
                     SyncStage::Finalizing => tr.sync_checking(),
                 }
                 .to_string();
