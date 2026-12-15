@@ -2,6 +2,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
@@ -79,36 +80,30 @@ impl References {
 
     fn add(&mut self, fname: String, nid: NoteId) {
         match self {
-            References::Sensitive(refs) => refs.entry(fname).or_insert_with(Vec::new).push(nid),
+            References::Sensitive(refs) => refs.entry(fname).or_default().push(nid),
+            References::Insensitive(refs) => refs.entry(UniCase::new(fname)).or_default().push(nid),
+        }
+    }
+
+    fn remove(&mut self, fname: String) -> Option<String> {
+        match self {
+            References::Sensitive(refs) => refs.remove(&fname).is_none().then_some(fname),
+            References::Insensitive(refs) => match refs.entry(UniCase::new(fname)) {
+                Entry::Occupied(entry) => {
+                    entry.remove();
+                    None
+                }
+                Entry::Vacant(entry) => Some(entry.into_key().into_inner()),
+            },
+        }
+    }
+
+    fn for_each(self, mut f: impl FnMut((String, Vec<NoteId>))) {
+        match self {
+            References::Sensitive(refs) => refs.into_iter().for_each(f),
             References::Insensitive(refs) => refs
-                .entry(UniCase::new(fname))
-                .or_insert_with(Vec::new)
-                .push(nid),
-        }
-    }
-
-    fn contains_key(&self, fname: &str) -> bool {
-        match self {
-            References::Sensitive(refs) => refs.contains_key(fname),
-            References::Insensitive(refs) => refs.contains_key(&UniCase::new(fname.to_string())),
-        }
-    }
-
-    fn remove(&mut self, fname: String) {
-        match self {
-            References::Sensitive(refs) => refs.remove(&fname),
-            References::Insensitive(refs) => refs.remove(&UniCase::new(fname)),
-        };
-    }
-
-    fn for_each(&self, mut f: impl FnMut((&String, &Vec<NoteId>))) {
-        match self {
-            References::Sensitive(refs) => {
-                refs.iter().for_each(f);
-            }
-            References::Insensitive(refs) => {
-                refs.iter().for_each(|(fname, notes)| f((fname, notes)));
-            }
+                .into_iter()
+                .for_each(|(fname, notes)| f((fname.into_inner(), notes))),
         }
     }
 }
@@ -577,17 +572,16 @@ impl UnusedAndMissingFiles {
     fn new(files: Vec<String>, mut references: References) -> Self {
         let mut unused = vec![];
         for file in files {
-            if !file.starts_with('_') && !references.contains_key(&file) {
-                unused.push(file);
-            } else {
-                references.remove(file);
+            match references.remove(file) {
+                Some(file) if !file.starts_with('_') => unused.push(file),
+                _ => {}
             }
         }
 
         let mut missing = Vec::new();
         let mut notes = HashSet::new();
         references.for_each(|(fname, nids)| {
-            missing.push(fname.to_string());
+            missing.push(fname);
             notes.extend(nids);
         });
 
