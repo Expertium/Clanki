@@ -18,7 +18,6 @@ pub(crate) mod undo;
 
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::iter::FromIterator;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
@@ -69,7 +68,7 @@ pub(crate) const DEFAULT_LATEX_HEADER: &str = include_str!("header.tex");
 pub(crate) const DEFAULT_LATEX_FOOTER: &str = r"\end{document}";
 /// New entries must be handled in render.rs/add_special_fields().
 static SPECIAL_FIELDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
-    HashSet::from_iter(vec![
+    HashSet::from([
         "FrontSide",
         "Card",
         "CardFlag",
@@ -122,9 +121,7 @@ impl Notetype {
         config.kind = NotetypeKind::Cloze as i32;
         config
     }
-}
 
-impl Notetype {
     pub fn new_note(&self) -> Note {
         Note::new(self)
     }
@@ -197,11 +194,9 @@ impl Collection {
     }
 
     pub fn get_notetype_by_name(&mut self, name: &str) -> Result<Option<Arc<Notetype>>> {
-        if let Some(ntid) = self.storage.get_notetype_id(name)? {
-            self.get_notetype(ntid)
-        } else {
-            Ok(None)
-        }
+        self.storage
+            .get_notetype_id(name)?
+            .map_or(Ok(None), |ntid| self.get_notetype(ntid))
     }
 
     pub fn get_notetype(&mut self, ntid: NotetypeId) -> Result<Option<Arc<Notetype>>> {
@@ -267,30 +262,19 @@ impl Collection {
     }
 }
 
+fn make_names_unique<'a>(names: impl Iterator<Item = &'a mut String>) {
+    let mut seen = HashSet::new();
+    for name in names {
+        while !seen.insert(UniCase::new(name.clone())) {
+            name.push('+');
+        }
+    }
+}
+
 impl Notetype {
     pub(crate) fn ensure_names_unique(&mut self) {
-        let mut names = HashSet::new();
-        for t in &mut self.templates {
-            loop {
-                let name = UniCase::new(t.name.clone());
-                if !names.contains(&name) {
-                    names.insert(name);
-                    break;
-                }
-                t.name.push('+');
-            }
-        }
-        names.clear();
-        for t in &mut self.fields {
-            loop {
-                let name = UniCase::new(t.name.clone());
-                if !names.contains(&name) {
-                    names.insert(name);
-                    break;
-                }
-                t.name.push('+');
-            }
-        }
+        make_names_unique(self.templates.iter_mut().map(|t| &mut t.name));
+        make_names_unique(self.fields.iter_mut().map(|f| &mut f.name));
     }
 
     pub(crate) fn set_modified(&mut self, usn: Usn) {
@@ -311,34 +295,22 @@ impl Notetype {
         parsed
             .iter()
             .enumerate()
-            .map(|(ord, (qtmpl, _atmpl))| {
-                if let Some(tmpl) = qtmpl {
-                    let mut req = match tmpl.requirements(&field_map) {
-                        FieldRequirements::Any(ords) => CardRequirement {
-                            card_ord: ord as u32,
-                            kind: CardRequirementKind::Any as i32,
-                            field_ords: ords.into_iter().map(|n| n as u32).collect(),
-                        },
-                        FieldRequirements::All(ords) => CardRequirement {
-                            card_ord: ord as u32,
-                            kind: CardRequirementKind::All as i32,
-                            field_ords: ords.into_iter().map(|n| n as u32).collect(),
-                        },
-                        FieldRequirements::None => CardRequirement {
-                            card_ord: ord as u32,
-                            kind: CardRequirementKind::None as i32,
-                            field_ords: vec![],
-                        },
-                    };
-                    req.field_ords.sort_unstable();
-                    req
-                } else {
+            .map(|(ord, (qtmpl, _))| {
+                let (kind, ords) = match qtmpl {
+                    Some(tmpl) => match tmpl.requirements(&field_map) {
+                        FieldRequirements::Any(ords) => (CardRequirementKind::Any, ords),
+                        FieldRequirements::All(ords) => (CardRequirementKind::All, ords),
+                        FieldRequirements::None => (CardRequirementKind::None, HashSet::new()),
+                    },
                     // template parsing failures make card unsatisfiable
-                    CardRequirement {
-                        card_ord: ord as u32,
-                        kind: CardRequirementKind::None as i32,
-                        field_ords: vec![],
-                    }
+                    None => (CardRequirementKind::None, HashSet::new()),
+                };
+                let mut field_ords: Vec<u32> = ords.into_iter().map(u32::from).collect();
+                field_ords.sort_unstable();
+                CardRequirement {
+                    card_ord: ord as u32,
+                    kind: kind as i32,
+                    field_ords,
                 }
             })
             .collect()
@@ -346,23 +318,16 @@ impl Notetype {
 
     /// Adjust sort index to match repositioned fields.
     fn reposition_sort_idx(&mut self) {
-        self.config.sort_field_idx = self
+        let new_idx = self
             .fields
             .iter()
-            .enumerate()
-            .find_map(|(idx, f)| {
-                if f.ord == Some(self.config.sort_field_idx) {
-                    Some(idx as u32)
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_else(|| {
-                // provided ordinal not on any existing field; cap to bounds
-                self.config
-                    .sort_field_idx
-                    .clamp(0, (self.fields.len() - 1) as u32)
-            });
+            .position(|f| f.ord == Some(self.config.sort_field_idx));
+        self.config.sort_field_idx = new_idx.map(|idx| idx as u32).unwrap_or_else(|| {
+            // provided ordinal not on any existing field; cap to bounds
+            self.config
+                .sort_field_idx
+                .clamp(0, (self.fields.len() - 1) as u32)
+        });
     }
 
     fn ensure_template_fronts_unique(&self) -> Result<(), CardTypeError> {
@@ -405,22 +370,21 @@ impl Notetype {
         &self,
         sides: &(Option<ParsedTemplate>, Option<ParsedTemplate>),
     ) -> Result<(), CardTypeErrorDetails> {
-        if let (Some(q), Some(a)) = sides {
-            let q_fields = q.all_referenced_field_names();
-            if q_fields.is_empty() {
-                return Err(CardTypeErrorDetails::NoFrontField);
-            }
-            if let Some(unknown_field) =
-                self.first_unknown_field_name(q_fields.union(&a.all_referenced_field_names()))
-            {
-                return Err(CardTypeErrorDetails::NoSuchField {
-                    field: unknown_field.to_string(),
-                });
-            }
-            Ok(())
-        } else {
-            Err(CardTypeErrorDetails::TemplateParseError)
+        let (Some(q), Some(a)) = sides else {
+            return Err(CardTypeErrorDetails::TemplateParseError);
+        };
+        let q_fields = q.all_referenced_field_names();
+        if q_fields.is_empty() {
+            return Err(CardTypeErrorDetails::NoFrontField);
         }
+        if let Some(unknown_field) =
+            self.first_unknown_field_name(q_fields.union(&a.all_referenced_field_names()))
+        {
+            return Err(CardTypeErrorDetails::NoSuchField {
+                field: unknown_field.to_string(),
+            });
+        }
+        Ok(())
     }
 
     /// Return the first non-empty name in names that does not denote a special
@@ -464,7 +428,7 @@ impl Notetype {
 
     pub(crate) fn add_field<S: Into<String>>(&mut self, name: S) -> &mut NoteFieldConfig {
         self.fields.push(NoteField::new(name));
-        self.fields.last_mut().map(|f| &mut f.config).unwrap()
+        &mut self.fields.last_mut().unwrap().config
     }
 
     pub(crate) fn add_template<S1, S2, S3>(&mut self, name: S1, qfmt: S2, afmt: S3)
@@ -483,10 +447,7 @@ impl Notetype {
     ) -> Result<()> {
         require!(!self.fields.is_empty(), "1 field required");
         require!(!self.templates.is_empty(), "1 template required");
-        let bad_chars = |c| c == '"';
-        if self.name.contains(bad_chars) {
-            self.name = self.name.replace(bad_chars, "");
-        }
+        self.name.retain(|c| c != '"');
         require!(!self.name.is_empty(), "Empty notetype name");
         self.normalize_names();
         self.fix_field_names()?;
@@ -521,10 +482,9 @@ impl Notetype {
         &self,
         parsed_templates: Vec<(Option<ParsedTemplate>, Option<ParsedTemplate>)>,
     ) -> Result<()> {
-        self.ensure_template_fronts_unique()
-            .and(self.ensure_valid_parsed_templates(&parsed_templates))
-            .and(self.ensure_cloze_if_cloze_notetype(&parsed_templates))?;
-        Ok(())
+        self.ensure_template_fronts_unique()?;
+        self.ensure_valid_parsed_templates(&parsed_templates)?;
+        Ok(self.ensure_cloze_if_cloze_notetype(&parsed_templates)?)
     }
 
     fn renamed_and_removed_fields(&self, current: &Notetype) -> HashMap<String, Option<String>> {
@@ -566,44 +526,24 @@ impl Notetype {
         let first_remaining_field_name = &self.fields.first().unwrap().name;
         let is_cloze = self.is_cloze();
 
-        let q_update_fields = |q_opt: &mut Option<ParsedTemplate>, template_target: &mut String| {
-            if let Some(q) = q_opt {
-                q.rename_and_remove_fields(&fields);
-                if !q.contains_field_replacement() || is_cloze && !q.contains_cloze_replacement() {
-                    q.add_missing_field_replacement(first_remaining_field_name, is_cloze);
+        let update = |tpl: &mut Option<ParsedTemplate>, target: &mut String, is_question: bool| {
+            if let Some(t) = tpl {
+                t.rename_and_remove_fields(&fields);
+                if is_question && !t.contains_field_replacement()
+                    || is_cloze && !t.contains_cloze_replacement()
+                {
+                    t.add_missing_field_replacement(first_remaining_field_name, is_cloze);
                 }
-                *template_target = q.template_to_string();
+                *target = t.template_to_string();
             }
         };
 
-        let a_update_fields = |a_opt: &mut Option<ParsedTemplate>, template_target: &mut String| {
-            if let Some(a) = a_opt {
-                a.rename_and_remove_fields(&fields);
-                if is_cloze && !a.contains_cloze_replacement() {
-                    a.add_missing_field_replacement(first_remaining_field_name, is_cloze);
-                }
-                *template_target = a.template_to_string();
-            }
-        };
-
-        // Update main templates
-        for (idx, (q_opt, a_opt)) in parsed.iter_mut().enumerate() {
-            q_update_fields(q_opt, &mut self.templates[idx].config.q_format);
-
-            a_update_fields(a_opt, &mut self.templates[idx].config.a_format);
-        }
-
-        // Update browser templates, if they exist
-        for (idx, (q_browser_opt, a_browser_opt)) in parsed_browser.iter_mut().enumerate() {
-            q_update_fields(
-                q_browser_opt,
-                &mut self.templates[idx].config.q_format_browser,
-            );
-
-            a_update_fields(
-                a_browser_opt,
-                &mut self.templates[idx].config.a_format_browser,
-            );
+        for (idx, ((q, a), (qb, ab))) in parsed.iter_mut().zip(parsed_browser).enumerate() {
+            let config = &mut self.templates[idx].config;
+            update(q, &mut config.q_format, true);
+            update(a, &mut config.a_format, false);
+            update(qb, &mut config.q_format_browser, true);
+            update(ab, &mut config.a_format_browser, false);
         }
     }
 
@@ -640,15 +580,7 @@ impl Notetype {
         let field_name = UniCase::new(field_name);
         self.fields
             .iter()
-            .enumerate()
-            .filter_map(|(idx, f)| {
-                if UniCase::new(&f.name) == field_name {
-                    Some(idx)
-                } else {
-                    None
-                }
-            })
-            .next()
+            .position(|f| UniCase::new(&f.name) == field_name)
     }
 
     pub(crate) fn is_cloze(&self) -> bool {
@@ -660,20 +592,20 @@ impl Notetype {
     /// template.
     pub(crate) fn cloze_fields(&self) -> HashSet<usize> {
         if !self.is_cloze() {
-            HashSet::new()
-        } else if let Some(front) = self
+            return HashSet::new();
+        }
+        let Some(front) = self
             .templates
             .first()
             .and_then(|template| template.parsed_question())
-        {
-            front
-                .all_referenced_cloze_field_names()
-                .iter()
-                .filter_map(|name| self.get_field_ord(name))
-                .collect()
-        } else {
-            HashSet::new()
-        }
+        else {
+            return HashSet::new();
+        };
+        front
+            .all_referenced_cloze_field_names()
+            .into_iter()
+            .filter_map(|name| self.get_field_ord(name))
+            .collect()
     }
 
     pub(crate) fn gather_media_names(&self, inserter: &mut impl FnMut(String)) {
@@ -727,18 +659,13 @@ impl Collection {
         notetype: &mut Notetype,
         usn: Usn,
     ) -> Result<()> {
-        loop {
-            match self.storage.get_notetype_id(&notetype.name)? {
-                Some(id) if id == notetype.id => {
-                    break;
-                }
-                None => break,
-                _ => (),
+        while let Some(id) = self.storage.get_notetype_id(&notetype.name)? {
+            if id == notetype.id {
+                break;
             }
             notetype.name += "+";
             notetype.set_modified(usn);
         }
-
         Ok(())
     }
 
@@ -788,9 +715,7 @@ impl Collection {
     }
 
     pub(crate) fn remove_notetype_inner(&mut self, ntid: NotetypeId) -> Result<()> {
-        let notetype = if let Some(notetype) = self.storage.get_notetype(ntid)? {
-            notetype
-        } else {
+        let Some(notetype) = self.storage.get_notetype(ntid)? else {
             // already removed
             return Ok(());
         };
@@ -825,21 +750,22 @@ impl Collection {
 mod test {
     use super::*;
 
-    #[test]
-    fn cloze_fields_reads_the_first_template_question_only() {
-        let mut nt = Notetype {
+    fn cloze_notetype() -> Notetype {
+        Notetype {
             config: Notetype::new_cloze_config(),
             ..Default::default()
-        };
+        }
+    }
+
+    #[test]
+    fn cloze_fields_reads_the_first_template_question_only() {
+        let mut nt = cloze_notetype();
         nt.add_field("Text");
         nt.add_field("Back Extra");
         nt.add_template("Cloze", "{{cloze:Text}}", "{{cloze:Back Extra}}");
         assert_eq!(nt.cloze_fields(), HashSet::from([0]));
 
-        let mut answer_only = Notetype {
-            config: Notetype::new_cloze_config(),
-            ..Default::default()
-        };
+        let mut answer_only = cloze_notetype();
         answer_only.add_field("Text");
         answer_only.add_field("Back Extra");
         answer_only.add_template("Cloze", "{{Text}}", "{{cloze:Back Extra}}");
@@ -871,10 +797,7 @@ mod test {
         assert_eq!(nt_norm.templates[0].config.a_format, "back ");
 
         // Cloze Test 1/2 (front and back cloze fields removed)
-        let mut nt_cloze = Notetype {
-            config: Notetype::new_cloze_config(),
-            ..Default::default()
-        };
+        let mut nt_cloze = cloze_notetype();
         nt_cloze.add_field("baz"); // Fields "foo" and "bar" were removed
         nt_cloze.fields[0].ord = Some(2);
 
@@ -895,10 +818,7 @@ mod test {
         assert_eq!(nt_cloze.templates[0].config.a_format, "back {{cloze:baz}}");
 
         // Cloze Test 2/2 (only back cloze field is removed)
-        let mut nt_cloze = Notetype {
-            config: Notetype::new_cloze_config(),
-            ..Default::default()
-        };
+        let mut nt_cloze = cloze_notetype();
         nt_cloze.add_field("foo");
         nt_cloze.fields[0].ord = Some(0);
         nt_cloze.add_field("baz");
@@ -923,10 +843,7 @@ mod test {
 
     #[test]
     fn renaming_field_in_cloze_conditional_does_not_duplicate_replacement() {
-        let mut nt_cloze = Notetype {
-            config: Notetype::new_cloze_config(),
-            ..Default::default()
-        };
+        let mut nt_cloze = cloze_notetype();
         nt_cloze.add_field("NewText");
         nt_cloze.fields[0].ord = Some(0);
 
