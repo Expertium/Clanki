@@ -71,55 +71,33 @@ class FlagManager:
     def _load_flags(self) -> None:
         labels = cast(dict[str, str], self.mw.col.get_config("flagLabels", {}))
         icon = ColoredIcon(path="icons:flag-variant.svg", color=colors.FG_DISABLED)
-
-        self._flags = [
-            Flag(
-                1,
-                labels["1"] if "1" in labels else tr.actions_flag_red(),
-                icon.with_color(colors.FLAG_1),
-                SearchNode(flag=SearchNode.FLAG_RED),
-                "actionRed_Flag",
+        flag_specs = [
+            (colors.FLAG_1, SearchNode.FLAG_RED, "Red", tr.actions_flag_red),
+            (colors.FLAG_2, SearchNode.FLAG_ORANGE, "Orange", tr.actions_flag_orange),
+            (colors.FLAG_3, SearchNode.FLAG_GREEN, "Green", tr.actions_flag_green),
+            (colors.FLAG_4, SearchNode.FLAG_BLUE, "Blue", tr.actions_flag_blue),
+            (colors.FLAG_5, SearchNode.FLAG_PINK, "Pink", tr.actions_flag_pink),
+            (
+                colors.FLAG_6,
+                SearchNode.FLAG_TURQUOISE,
+                "Turquoise",
+                tr.actions_flag_turquoise,
             ),
-            Flag(
-                2,
-                labels["2"] if "2" in labels else tr.actions_flag_orange(),
-                icon.with_color(colors.FLAG_2),
-                SearchNode(flag=SearchNode.FLAG_ORANGE),
-                "actionOrange_Flag",
-            ),
-            Flag(
-                3,
-                labels["3"] if "3" in labels else tr.actions_flag_green(),
-                icon.with_color(colors.FLAG_3),
-                SearchNode(flag=SearchNode.FLAG_GREEN),
-                "actionGreen_Flag",
-            ),
-            Flag(
-                4,
-                labels["4"] if "4" in labels else tr.actions_flag_blue(),
-                icon.with_color(colors.FLAG_4),
-                SearchNode(flag=SearchNode.FLAG_BLUE),
-                "actionBlue_Flag",
-            ),
-            Flag(
-                5,
-                labels["5"] if "5" in labels else tr.actions_flag_pink(),
-                icon.with_color(colors.FLAG_5),
-                SearchNode(flag=SearchNode.FLAG_PINK),
-                "actionPink_Flag",
-            ),
-            Flag(
-                6,
-                labels["6"] if "6" in labels else tr.actions_flag_turquoise(),
-                icon.with_color(colors.FLAG_6),
-                SearchNode(flag=SearchNode.FLAG_TURQUOISE),
-                "actionTurquoise_Flag",
-            ),
-            Flag(
-                7,
-                labels["7"] if "7" in labels else tr.actions_flag_purple(),
-                icon.with_color(colors.FLAG_7),
-                SearchNode(flag=SearchNode.FLAG_PURPLE),
-                "actionPurple_Flag",
-            ),
+            (colors.FLAG_7, SearchNode.FLAG_PURPLE, "Purple", tr.actions_flag_purple),
         ]
+
+        self._flags = []
+        for index, (color, search_flag, name, default_label) in enumerate(
+            flag_specs, start=1
+        ):
+            key = str(index)
+            label = labels[key] if key in labels else default_label()
+            self._flags.append(
+                Flag(
+                    index,
+                    label,
+                    icon.with_color(color),
+                    SearchNode(flag=search_flag),
+                    f"action{name}_Flag",
+                )
+            )
