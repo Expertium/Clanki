@@ -25,9 +25,7 @@ export const pageTheme = readable(getThemeFromRoot(), (set) => {
 get(pageTheme);
 
 // Update theme when root element's class changes.
-const observer = new MutationObserver((_mutationsList, _observer) => {
-    setPageTheme!(getThemeFromRoot());
-});
+const observer = new MutationObserver(() => setPageTheme?.(getThemeFromRoot()));
 observer.observe(document.documentElement, { attributeFilter: ["class"] });
 
 registerPackage("anki/theme", {

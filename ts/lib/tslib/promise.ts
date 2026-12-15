@@ -2,10 +2,9 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 export function promiseWithResolver<T>(): [Promise<T>, (value: T) => void] {
-    let resolve: (object: T) => void;
+    let resolve!: (value: T) => void;
     const promise = new Promise<T>((res) => (resolve = res));
-
-    return [promise, resolve!];
+    return [promise, resolve];
 }
 
 /**
@@ -22,10 +21,7 @@ export class SerialQueue {
         const result = this.tail.then(fn);
         this.tail = result.then(
             () => undefined,
-            (error) => {
-                console.error("SerialQueue task failed", error);
-                return undefined;
-            },
+            (error) => console.error("SerialQueue task failed", error),
         );
         return result;
     }

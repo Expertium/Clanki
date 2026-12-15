@@ -13,17 +13,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let breakpoint: Breakpoint | "fluid" = "fluid";
 </script>
 
-<div
-    {id}
-    class="container {className}"
-    class:container-xs={breakpoint === "xs"}
-    class:container-sm={breakpoint === "sm"}
-    class:container-md={breakpoint === "md"}
-    class:container-lg={breakpoint === "lg"}
-    class:container-xl={breakpoint === "xl"}
-    class:container-xxl={breakpoint === "xxl"}
-    class:container-fluid={breakpoint === "fluid"}
->
+<div {id} class="container {className} container-{breakpoint}">
     <slot />
 </div>
 

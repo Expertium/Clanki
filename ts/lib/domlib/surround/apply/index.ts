@@ -12,20 +12,10 @@ function iterate<T>(node: TreeNode, format: ApplyFormat<T>, leftShift: number): 
         innerShift += iterate(child, format, innerShift);
     }
 
-    return node instanceof FormattingNode
-        ? applyFormat(node, format, leftShift, innerShift)
-        : 0;
-}
+    if (!(node instanceof FormattingNode)) {
+        return 0;
+    }
 
-/**
- * @returns Inner shift.
- */
-function applyFormat<T>(
-    node: FormattingNode<T>,
-    format: ApplyFormat<T>,
-    leftShift: number,
-    innerShift: number,
-): number {
     node.range.startIndex += leftShift;
     node.range.endIndex += leftShift + innerShift;
 

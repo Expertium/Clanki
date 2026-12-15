@@ -13,15 +13,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let breakpoint: Breakpoint = "xs";
 </script>
 
-<div
-    class="col {className}"
-    class:col-xs={breakpoint === "xs"}
-    class:col-sm={breakpoint === "sm"}
-    class:col-md={breakpoint === "md"}
-    class:col-lg={breakpoint === "lg"}
-    class:col-xl={breakpoint === "xl"}
-    class:col-xxl={breakpoint === "xxl"}
->
+<div class="col {className} col-{breakpoint}">
     <slot />
 </div>
 
