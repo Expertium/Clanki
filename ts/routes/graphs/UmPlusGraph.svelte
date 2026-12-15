@@ -3,14 +3,8 @@ Copyright: Ankitects Pty Ltd and contributors
 License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
-    import {
-        ReviewMetricsJob,
-        ReviewMetricsProgress,
-        ReviewMetricsProgress_State as JobState,
-        ReviewMetricsRequest,
-    } from "@generated/anki/stats_pb";
+    import type { ReviewMetricsProgress } from "@generated/anki/stats_pb";
     import * as tr from "@generated/ftl";
-    import { postProto } from "@generated/post";
     import { getContext, onDestroy } from "svelte";
     import { type Readable, readable } from "svelte/store";
 
@@ -20,6 +14,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { umPlusExplanation, umPlusVerdict, withNotes } from "./metric-explanations";
     import { chosenUmPlusPair, showSmallUmPlusGroups } from "./metrics-choice";
     import NoDataOverlay from "./NoDataOverlay.svelte";
+    import { createReviewMetricsPoller } from "./review-metrics-poller";
     import { dataNotes, overlayText, stillComputing, unavailableNotes } from "./roc";
     import {
         chosenPair,
@@ -31,7 +26,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         umPlusView,
     } from "./um-plus";
 
-    const pollDelayMs = 500;
     const bounds = umPlusBounds();
     const search =
         getContext<Readable<string> | undefined>("graphsSearch") ??
@@ -41,10 +35,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let svg: SVGElement | null = null;
     let progress: ReviewMetricsProgress | null = null;
-    let requestId = 0;
-    let pollTimer: number | undefined;
+    const poller = createReviewMetricsPoller((next) => (progress = next));
 
-    $: load($search, $days);
+    $: poller.load($search, $days);
     $: options = pairOptions(progress);
     $: pair = chosenPair(progress, $chosenUmPlusPair);
     $: view = umPlusView(pair, $showSmallUmPlusGroups);
@@ -65,82 +58,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         chosenUmPlusPair.set((event.target as HTMLSelectElement).value);
     }
 
-    function stopPolling(): void {
-        if (pollTimer !== undefined) {
-            window.clearTimeout(pollTimer);
-            pollTimer = undefined;
-        }
-    }
-
-    function cancelJob(): void {
-        if (stillComputing(progress) && progress) {
-            postProto(
-                "reviewMetricsCancel",
-                new ReviewMetricsJob({ jobId: progress.jobId }),
-                ReviewMetricsProgress,
-                { alertOnError: false },
-            ).catch(() => undefined);
-        }
-    }
-
-    function failed(error: unknown): ReviewMetricsProgress {
-        return new ReviewMetricsProgress({
-            state: JobState.FAILED,
-            error: String(error),
-        });
-    }
-
-    async function load(search: string, days: number): Promise<void> {
-        const id = ++requestId;
-        stopPolling();
-        cancelJob();
-        progress = null;
-        let started: ReviewMetricsProgress;
-        try {
-            started = await postProto(
-                "reviewMetricsStart",
-                new ReviewMetricsRequest({ search, days }),
-                ReviewMetricsProgress,
-                { alertOnError: false },
-            );
-        } catch (error) {
-            started = failed(error);
-        }
-        show(started, id);
-    }
-
-    function show(next: ReviewMetricsProgress, id: number): void {
-        if (id !== requestId) {
-            return;
-        }
-        progress = next;
-        if (stillComputing(next)) {
-            pollTimer = window.setTimeout(() => poll(next.jobId, id), pollDelayMs);
-        }
-    }
-
-    async function poll(jobId: number, id: number): Promise<void> {
-        pollTimer = undefined;
-        let next: ReviewMetricsProgress;
-        try {
-            next = await postProto(
-                "reviewMetricsProgress",
-                new ReviewMetricsJob({ jobId }),
-                ReviewMetricsProgress,
-                { alertOnError: false },
-            );
-        } catch (error) {
-            next = failed(error);
-        }
-        show(next, id);
-    }
-
-    // leaving the page stops the job
-    onDestroy(() => {
-        requestId++;
-        stopPolling();
-        cancelJob();
-    });
+    onDestroy(poller.destroy);
 
     const title = tr.statisticsUmPlusTitle();
     const subtitle = tr.statisticsUmPlusSubtitle();
