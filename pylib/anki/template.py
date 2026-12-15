@@ -315,10 +315,10 @@ def apply_custom_filters(
     if len(rendered) == 1 and isinstance(rendered[0], str):
         return rendered[0]
 
-    res = ""
+    parts: list[str] = []
     for node in rendered:
         if isinstance(node, str):
-            res += node
+            parts.append(node)
         else:
             # do we need to inject in FrontSide?
             if node.field_name == "FrontSide" and front_side is not None:
@@ -339,5 +339,5 @@ def apply_custom_filters(
                     "",
                 )
 
-            res += field_text
-    return res
+            parts.append(field_text)
+    return "".join(parts)
