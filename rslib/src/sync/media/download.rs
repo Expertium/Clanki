@@ -24,8 +24,7 @@ pub(crate) fn extract_into_media_folder(
     media_folder: &Path,
     zip: Vec<u8>,
 ) -> error::Result<Vec<AddedFile>> {
-    let reader = io::Cursor::new(zip);
-    let mut zip = zip::ZipArchive::new(reader)?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(zip))?;
 
     let meta_file = zip.by_name("_meta")?;
     let fmap: HashMap<String, String> = serde_json::from_reader(meta_file)?;

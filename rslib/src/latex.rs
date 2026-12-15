@@ -85,14 +85,10 @@ pub fn extract_latex(text: &str, svg: bool) -> (Cow<'_, str>, Vec<ExtractedLatex
 }
 
 fn strip_html_for_latex(html: &str) -> Cow<'_, str> {
-    let mut out: Cow<str> = html.into();
-    if let Cow::Owned(o) = LATEX_NEWLINES.replace_all(html, "\n") {
+    let mut out = LATEX_NEWLINES.replace_all(html, "\n");
+    if let Cow::Owned(o) = strip_html(&out) {
         out = o.into();
     }
-    if let Cow::Owned(o) = strip_html(out.as_ref()) {
-        out = o.into();
-    }
-
     out
 }
 

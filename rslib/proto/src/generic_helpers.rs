@@ -1,47 +1,23 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-impl From<Vec<u8>> for crate::generic::Json {
-    fn from(json: Vec<u8>) -> Self {
-        crate::generic::Json { json }
-    }
+macro_rules! impl_from {
+    ($from:ty, $to:path, $field:ident) => {
+        impl From<$from> for $to {
+            fn from(val: $from) -> Self {
+                Self { $field: val }
+            }
+        }
+    };
 }
 
-impl From<String> for crate::generic::String {
-    fn from(val: String) -> Self {
-        crate::generic::String { val }
-    }
-}
-
-impl From<Vec<String>> for crate::generic::StringList {
-    fn from(vals: Vec<String>) -> Self {
-        crate::generic::StringList { vals }
-    }
-}
-
-impl From<bool> for crate::generic::Bool {
-    fn from(val: bool) -> Self {
-        crate::generic::Bool { val }
-    }
-}
-
-impl From<i32> for crate::generic::Int32 {
-    fn from(val: i32) -> Self {
-        crate::generic::Int32 { val }
-    }
-}
-
-impl From<i64> for crate::generic::Int64 {
-    fn from(val: i64) -> Self {
-        crate::generic::Int64 { val }
-    }
-}
-
-impl From<u32> for crate::generic::UInt32 {
-    fn from(val: u32) -> Self {
-        crate::generic::UInt32 { val }
-    }
-}
+impl_from!(Vec<u8>, crate::generic::Json, json);
+impl_from!(String, crate::generic::String, val);
+impl_from!(Vec<String>, crate::generic::StringList, vals);
+impl_from!(bool, crate::generic::Bool, val);
+impl_from!(i32, crate::generic::Int32, val);
+impl_from!(i64, crate::generic::Int64, val);
+impl_from!(u32, crate::generic::UInt32, val);
 
 impl From<usize> for crate::generic::UInt32 {
     fn from(val: usize) -> Self {

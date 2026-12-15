@@ -69,7 +69,7 @@ impl IntoResponse for HttpError {
     }
 }
 
-pub trait OrHttpErr {
+pub trait OrHttpErr: Sized {
     type Value;
 
     fn or_http_err(
@@ -78,45 +78,27 @@ pub trait OrHttpErr {
         context: impl Into<String>,
     ) -> Result<Self::Value, HttpError>;
 
-    fn or_bad_request(self, context: impl Into<String>) -> Result<Self::Value, HttpError>
-    where
-        Self: Sized,
-    {
+    fn or_bad_request(self, context: impl Into<String>) -> Result<Self::Value, HttpError> {
         self.or_http_err(StatusCode::BAD_REQUEST, context)
     }
 
-    fn or_internal_err(self, context: impl Into<String>) -> Result<Self::Value, HttpError>
-    where
-        Self: Sized,
-    {
+    fn or_internal_err(self, context: impl Into<String>) -> Result<Self::Value, HttpError> {
         self.or_http_err(StatusCode::INTERNAL_SERVER_ERROR, context)
     }
 
-    fn or_forbidden(self, context: impl Into<String>) -> Result<Self::Value, HttpError>
-    where
-        Self: Sized,
-    {
+    fn or_forbidden(self, context: impl Into<String>) -> Result<Self::Value, HttpError> {
         self.or_http_err(StatusCode::FORBIDDEN, context)
     }
 
-    fn or_conflict(self, context: impl Into<String>) -> Result<Self::Value, HttpError>
-    where
-        Self: Sized,
-    {
+    fn or_conflict(self, context: impl Into<String>) -> Result<Self::Value, HttpError> {
         self.or_http_err(StatusCode::CONFLICT, context)
     }
 
-    fn or_not_found(self, context: impl Into<String>) -> Result<Self::Value, HttpError>
-    where
-        Self: Sized,
-    {
+    fn or_not_found(self, context: impl Into<String>) -> Result<Self::Value, HttpError> {
         self.or_http_err(StatusCode::NOT_FOUND, context)
     }
 
-    fn or_permanent_redirect(self, context: impl Into<String>) -> Result<Self::Value, HttpError>
-    where
-        Self: Sized,
-    {
+    fn or_permanent_redirect(self, context: impl Into<String>) -> Result<Self::Value, HttpError> {
         self.or_http_err(StatusCode::PERMANENT_REDIRECT, context)
     }
 }
@@ -148,10 +130,6 @@ impl<T> OrHttpErr for Option<T> {
         code: StatusCode,
         context: impl Into<String>,
     ) -> Result<Self::Value, HttpError> {
-        self.ok_or_else(|| HttpError {
-            code,
-            context: context.into(),
-            source: None,
-        })
+        self.ok_or_else(|| HttpError::new_without_source(code, context))
     }
 }
