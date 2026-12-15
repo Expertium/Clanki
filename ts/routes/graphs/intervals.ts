@@ -10,10 +10,9 @@ import * as tr from "@generated/ftl";
 import { localizedNumber } from "@tslib/i18n";
 import { timeSpan } from "@tslib/time";
 import type { Bin } from "d3";
-import { bin, extent, interpolateBlues, quantile, scaleLinear, scaleSequential, sum } from "d3";
+import { bin, interpolateBlues, quantileSorted, scaleLinear, scaleSequential, sum } from "d3";
 
 import type { SearchDispatch, TableDatum } from "./graph-helpers";
-import { numericMap } from "./graph-helpers";
 import type { HistogramData } from "./histogram-graph";
 
 export interface IntervalGraphData {
@@ -39,24 +38,24 @@ export function gatherIntervalData(data: GraphsResponse_Intervals): IntervalGrap
     // This could be made more efficient - this graph currently expects a flat list of individual intervals which it
     // uses to calculate a percentile and then converts into a histogram, and the percentile/histogram calculations
     // in JS are relatively slow.
-    const map = numericMap(data.intervals);
-    const totalCards = sum(map, ([_k, v]) => v);
+    const entries = Object.entries(data.intervals)
+        .map(([key, count]): [number, number] => [Number(key), count])
+        .sort((a, b) => a[0] - b[0]);
+    const totalCards = entries.reduce((total, [, count]) => total + count, 0);
     const allIntervals: number[] = Array(totalCards);
     let position = 0;
-    for (const entry of map.entries()) {
-        allIntervals.fill(entry[0], position, position + entry[1]);
-        position += entry[1];
+    for (const [interval, count] of entries) {
+        allIntervals.fill(interval, position, position + count);
+        position += count;
     }
-    allIntervals.sort((a, b) => a - b);
     return { intervals: allIntervals };
 }
 
 export function intervalPercentileSummary(
     sortedIntervals: number[],
 ): IntervalPercentileSummary {
-    function roundedQuantile(percentile: number): number {
-        return Math.round(quantile(sortedIntervals, percentile) ?? 0);
-    }
+    const roundedQuantile = (percentile: number): number =>
+        Math.round(quantileSorted(sortedIntervals, percentile) ?? 0);
 
     return {
         p1: roundedQuantile(0.01),
@@ -124,7 +123,7 @@ export function prepareIntervalData(
     }
 
     const xMin = 0;
-    let [, xMax] = extent(allIntervals);
+    let xMax = allIntervals[allIntervals.length - 1];
     let niceNecessary = false;
 
     // cap max to selected range
@@ -133,11 +132,11 @@ export function prepareIntervalData(
             xMax = Math.min(xMax!, 30);
             break;
         case IntervalRange.Percentile50:
-            xMax = quantile(allIntervals, 0.5);
+            xMax = quantileSorted(allIntervals, 0.5)!;
             niceNecessary = true;
             break;
         case IntervalRange.Percentile95:
-            xMax = quantile(allIntervals, 0.95);
+            xMax = quantileSorted(allIntervals, 0.95)!;
             niceNecessary = true;
             break;
         case IntervalRange.All:
