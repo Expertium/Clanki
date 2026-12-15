@@ -411,6 +411,34 @@ def _batched(items: Sequence[_T], n: int) -> Iterable[Sequence[_T]]:
         yield items[start : start + n]
 
 
+_CARDS_DETAILS_FIELDS = (
+    "prop:r",
+    "prop:s",
+    "prop:d",
+    "due",
+    "queue",
+    "type",
+    "interval",
+    "reps",
+)
+_CARDS_INFO_FIELDS = ("prop:r", "prop:s", "prop:d")
+
+
+def _require_list(value: object, name: str) -> None:
+    if value is not None and not isinstance(value, list):
+        raise Exception("{} should be a list: {}".format(name, value))
+
+
+def _require_fields(fields: Sequence[str] | None, supported: Sequence[str]) -> None:
+    for field_name in fields or []:
+        if field_name not in supported:
+            raise Exception("unsupported field requested: {}".format(field_name))
+
+
+def _note_field_set(note_fields: list[str] | None) -> set[str] | None:
+    return set(note_fields) if note_fields is not None else None
+
+
 class AnkiConnect:
     """The actions. Names, parameters, results and error messages are the
     add-on's (and its fork's); a TypeError for a wrong parameter reads
@@ -724,6 +752,39 @@ class AnkiConnect:
         except NotFoundError:
             self.raiseNotFoundError("Note was not found: {}".format(note_id))
             raise
+
+    def _deck_names_by_id(self) -> dict[int, str]:
+        return {
+            deck.id: deck.name for deck in self.collection().decks.all_names_and_ids()
+        }
+
+    def _deck_name(self, card: Card, deck_names: dict[int, str]) -> str:
+        name = deck_names.get(card.did)
+        if name is None:
+            # decks.get falls back to the Default deck, or fails without one
+            return self.deckNameFromId(card.did)
+        return name
+
+    def _note_for_card(self, card: Card, notes: dict[int, Note]) -> Note:
+        note = notes.get(card.nid)
+        if note is None:
+            note = card.note()
+            notes[card.nid] = note
+        else:
+            card._note = note
+        return note
+
+    def _note_fields(
+        self, note: Note, model: Mapping[str, Any], requested: set[str] | None
+    ) -> dict[str, Any]:
+        fields: dict[str, Any] = {}
+        for info in model["flds"]:
+            order = info["ord"]
+            name = info["name"]
+            if requested is not None and name not in requested:
+                continue
+            fields[name] = {"value": note.fields[order], "order": order}
+        return fields
 
     def deckStatsToJson(self, due_tree: Any) -> dict[str, Any]:
         return {
@@ -2097,51 +2158,23 @@ class AnkiConnect:
         if requested_fields is None and requested_note_fields is None:
             return card_ids
 
-        if requested_fields is not None and not isinstance(requested_fields, list):
-            raise Exception("fields should be a list: {}".format(requested_fields))
-
-        if requested_note_fields is not None and not isinstance(
-            requested_note_fields, list
-        ):
-            raise Exception(
-                "noteFields should be a list: {}".format(requested_note_fields)
-            )
-        requested_note_fields_set = (
-            set(requested_note_fields) if requested_note_fields is not None else None
-        )
-
-        for field_name in requested_fields or []:
-            if field_name not in [
-                "prop:r",
-                "prop:s",
-                "prop:d",
-                "due",
-                "queue",
-                "type",
-                "interval",
-                "reps",
-            ]:
-                raise Exception("unsupported field requested: {}".format(field_name))
+        _require_list(requested_fields, "fields")
+        _require_list(requested_note_fields, "noteFields")
+        requested_note_fields_set = _note_field_set(requested_note_fields)
+        _require_fields(requested_fields, _CARDS_DETAILS_FIELDS)
 
         result = []
+        notes: dict[int, Note] = {}
         for cid in card_ids:
             card = self.getCard(cid)
             card_result: dict[str, Any] = {"cardId": card.id}
 
             if requested_note_fields is not None:
-                note = card.note()
+                note = self._note_for_card(card, notes)
                 model = card.note_type()
-                note_fields = {}
-                for info in model["flds"]:
-                    order = info["ord"]
-                    name = info["name"]
-                    if (
-                        requested_note_fields_set is not None
-                        and name not in requested_note_fields_set
-                    ):
-                        continue
-                    note_fields[name] = {"value": note.fields[order], "order": order}
-                card_result["fields"] = note_fields
+                card_result["fields"] = self._note_fields(
+                    note, model, requested_note_fields_set
+                )
 
             if requested_fields:
                 props = [f for f in requested_fields if f.startswith("prop:")]
@@ -2176,26 +2209,12 @@ class AnkiConnect:
         retrieved_info_mode: str = "ALL",
     ) -> list[Any]:
         requested_fields = fields
-        if requested_fields is not None:
-            if not isinstance(requested_fields, list):
-                raise Exception("fields should be a list: {}".format(requested_fields))
-
-            for field_name in requested_fields:
-                if field_name not in ["prop:r", "prop:s", "prop:d"]:
-                    raise Exception(
-                        "unsupported field requested: {}".format(field_name)
-                    )
+        _require_list(requested_fields, "fields")
+        _require_fields(requested_fields, _CARDS_INFO_FIELDS)
 
         requested_note_fields = noteFields
-        if requested_note_fields is not None and not isinstance(
-            requested_note_fields, list
-        ):
-            raise Exception(
-                "noteFields should be a list: {}".format(requested_note_fields)
-            )
-        requested_note_fields_set = (
-            set(requested_note_fields) if requested_note_fields is not None else None
-        )
+        _require_list(requested_note_fields, "noteFields")
+        requested_note_fields_set = _note_field_set(requested_note_fields)
 
         if not isinstance(retrieved_info_mode, str):
             raise Exception(
@@ -2206,21 +2225,20 @@ class AnkiConnect:
             raise Exception("invalid retrieved_info_mode: {}".format(info_mode))
 
         result: list[Any] = []
+        notes: dict[int, Note] = {}
+        deck_names: dict[int, str] | None = None
         for cid in cards:
             try:
                 card = self.getCard(cid)
+                note = self._note_for_card(card, notes)
                 model = card.note_type()
-                note = card.note()
-                note_fields = {}
-                for info in model["flds"]:
-                    order = info["ord"]
-                    name = info["name"]
-                    if (
-                        requested_note_fields_set is not None
-                        and name not in requested_note_fields_set
-                    ):
-                        continue
-                    note_fields[name] = {"value": note.fields[order], "order": order}
+                note_fields = self._note_fields(note, model, requested_note_fields_set)
+
+                deck_name = ""
+                if info_mode != "FIELDS_ONLY":
+                    if deck_names is None:
+                        deck_names = self._deck_names_by_id()
+                    deck_name = self._deck_name(card, deck_names)
 
                 card_result: dict[str, Any]
                 if info_mode == "ALL":
@@ -2233,7 +2251,7 @@ class AnkiConnect:
                         "answer": card.answer(),
                         "modelName": model["name"],
                         "ord": card.ord,
-                        "deckName": self.deckNameFromId(card.did),
+                        "deckName": deck_name,
                         "css": model["css"],
                         # 10 times the ease percentage: 310% is 3100
                         "factor": card.factor,
@@ -2255,7 +2273,7 @@ class AnkiConnect:
                         "fields": note_fields,
                         "fieldOrder": card.ord,
                         "ord": card.ord,
-                        "deckName": self.deckNameFromId(card.did),
+                        "deckName": deck_name,
                         "factor": card.factor,
                         "interval": card.ivl,
                         "note": card.nid,
@@ -2575,12 +2593,7 @@ class AnkiConnect:
             try:
                 note = self.getNote(nid)
                 model = note.note_type()
-
-                fields = {}
-                for info in model["flds"]:
-                    order = info["ord"]
-                    name = info["name"]
-                    fields[name] = {"value": note.fields[order], "order": order}
+                fields = self._note_fields(note, model, None)
 
                 result.append(
                     {
@@ -2831,12 +2844,7 @@ class AnkiConnect:
         card = reviewer.card
         model = card.note_type()
         note = card.note()
-
-        fields = {}
-        for info in model["flds"]:
-            order = info["ord"]
-            name = info["name"]
-            fields[name] = {"value": note.fields[order], "order": order}
+        fields = self._note_fields(note, model, None)
 
         buttonList = reviewer._answerButtonList()
         return {

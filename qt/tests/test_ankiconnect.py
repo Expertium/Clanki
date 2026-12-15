@@ -1116,6 +1116,62 @@ def test_cards_details(server: Server) -> None:
     )
 
 
+def test_cards_info_and_details_reuse_deck_names_and_shared_notes(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.invoke("createDeck", deck="Other")
+    nid = server.invoke(
+        "addNote",
+        note={
+            "deckName": "Default",
+            "modelName": "Basic (and reversed card)",
+            "fields": {"Front": "q", "Back": "a"},
+        },
+    )
+    cids = server.cards_of(nid)
+    assert len(cids) == 2
+    server.invoke("changeDeck", cards=[cids[1]], deck="Other")
+
+    calls = {"get_note": 0, "all_names_and_ids": 0, "decks_get": 0}
+    get_note = server.col.get_note
+
+    def counted_get_note(note_id: int) -> Any:
+        calls["get_note"] += 1
+        return get_note(note_id)
+
+    monkeypatch.setattr(server.col, "get_note", counted_get_note)
+    decks = server.col.decks
+    all_names_and_ids = decks.all_names_and_ids
+
+    def counted_all_names_and_ids(*args: Any, **kwargs: Any) -> Any:
+        calls["all_names_and_ids"] += 1
+        return all_names_and_ids(*args, **kwargs)
+
+    decks_get = decks.get
+
+    def counted_decks_get(*args: Any, **kwargs: Any) -> Any:
+        calls["decks_get"] += 1
+        return decks_get(*args, **kwargs)
+
+    monkeypatch.setattr(decks, "all_names_and_ids", counted_all_names_and_ids)
+    monkeypatch.setattr(decks, "get", counted_decks_get)
+
+    infos = server.invoke("cardsInfo", cards=cids)
+    assert {info["cardId"]: info["deckName"] for info in infos} == {
+        cids[0]: "Default",
+        cids[1]: "Other",
+    }
+    assert [info["note"] for info in infos] == [nid, nid]
+    assert calls == {"get_note": 1, "all_names_and_ids": 1, "decks_get": 0}
+
+    calls.update(get_note=0, all_names_and_ids=0, decks_get=0)
+    details = server.invoke("cardsDetails", cards=cids, noteFields=["Front"])
+    assert details == [
+        {"cardId": cid, "fields": {"Front": {"value": "q", "order": 0}}} for cid in cids
+    ]
+    assert calls == {"get_note": 1, "all_names_and_ids": 0, "decks_get": 0}
+
+
 def test_suspend(server: Server) -> None:
     cids = server.cards_of(server.add_basic("a")) + server.cards_of(
         server.add_basic("b")
