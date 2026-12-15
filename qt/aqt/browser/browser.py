@@ -237,32 +237,23 @@ class Browser(QMainWindow):
 
     def set_layout(self, mode: BrowserLayout, init: bool = False) -> None:
         self.mw.pm.set_browser_layout(mode)
-
+        self.auto_layout = mode == BrowserLayout.AUTO
+        self.form.actionLayoutAuto.setChecked(mode == BrowserLayout.AUTO)
+        self.form.actionLayoutVertical.setChecked(mode == BrowserLayout.VERTICAL)
+        self.form.actionLayoutHorizontal.setChecked(mode == BrowserLayout.HORIZONTAL)
         if mode == BrowserLayout.AUTO:
-            self.auto_layout = True
             self.maybe_update_layout(self.aspect_ratio, True)
-            self.form.actionLayoutAuto.setChecked(True)
-            self.form.actionLayoutVertical.setChecked(False)
-            self.form.actionLayoutHorizontal.setChecked(False)
-            if not init:
-                tooltip(tr.qt_misc_layout_auto_enabled())
+            message = tr.qt_misc_layout_auto_enabled()
+        elif mode == BrowserLayout.VERTICAL:
+            self.form.splitter.setOrientation(Qt.Orientation.Vertical)
+            message = tr.qt_misc_layout_vertical_enabled()
+        elif mode == BrowserLayout.HORIZONTAL:
+            self.form.splitter.setOrientation(Qt.Orientation.Horizontal)
+            message = tr.qt_misc_layout_horizontal_enabled()
         else:
-            self.auto_layout = False
-            self.form.actionLayoutAuto.setChecked(False)
-
-            if mode == BrowserLayout.VERTICAL:
-                self.form.splitter.setOrientation(Qt.Orientation.Vertical)
-                self.form.actionLayoutVertical.setChecked(True)
-                self.form.actionLayoutHorizontal.setChecked(False)
-                if not init:
-                    tooltip(tr.qt_misc_layout_vertical_enabled())
-
-            elif mode == BrowserLayout.HORIZONTAL:
-                self.form.splitter.setOrientation(Qt.Orientation.Horizontal)
-                self.form.actionLayoutHorizontal.setChecked(True)
-                self.form.actionLayoutVertical.setChecked(False)
-                if not init:
-                    tooltip(tr.qt_misc_layout_horizontal_enabled())
+            return
+        if not init:
+            tooltip(message)
 
     def maybe_update_layout(self, aspect_ratio: float, force: bool = False) -> None:
         if force or math.floor(aspect_ratio) != math.floor(self.aspect_ratio):
@@ -333,22 +324,9 @@ class Browser(QMainWindow):
 
         # view
         qconnect(f.actionFullScreen.triggered, self.mw.on_toggle_full_screen)
-        qconnect(
-            f.actionZoomIn.triggered,
-            lambda: self._editor_web_view().setZoomFactor(
-                self._editor_web_view().zoomFactor() + 0.1
-            ),
-        )
-        qconnect(
-            f.actionZoomOut.triggered,
-            lambda: self._editor_web_view().setZoomFactor(
-                self._editor_web_view().zoomFactor() - 0.1
-            ),
-        )
-        qconnect(
-            f.actionResetZoom.triggered,
-            lambda: self._editor_web_view().setZoomFactor(1),
-        )
+        qconnect(f.actionZoomIn.triggered, lambda: self._set_editor_zoom(0.1))
+        qconnect(f.actionZoomOut.triggered, lambda: self._set_editor_zoom(-0.1))
+        qconnect(f.actionResetZoom.triggered, self._reset_editor_zoom)
         qconnect(
             self.form.actionLayoutAuto.triggered,
             lambda: self.set_layout(BrowserLayout.AUTO),
@@ -432,6 +410,13 @@ class Browser(QMainWindow):
         editor_web_view = self.editor.web
         assert editor_web_view is not None
         return editor_web_view
+
+    def _set_editor_zoom(self, delta: float) -> None:
+        view = self._editor_web_view()
+        view.setZoomFactor(view.zoomFactor() + delta)
+
+    def _reset_editor_zoom(self) -> None:
+        self._editor_web_view().setZoomFactor(1)
 
     def closeEvent(self, evt: QCloseEvent | None) -> None:
         assert evt is not None
@@ -692,14 +677,10 @@ class Browser(QMainWindow):
 
     def _default_search(self, card: Card | None = None) -> None:
         default = self.col.get_config_string(Config.String.DEFAULT_SEARCH_TEXT)
-        if default.strip():
-            search = default
-            prompt = default
-        else:
-            search = self.col.build_search_string(SearchNode(deck="current"))
-            prompt = search
-        if card is not None:
-            search = gui_hooks.default_search(search, card)
+        prompt = default
+        if not default.strip():
+            prompt = self.col.build_search_string(SearchNode(deck="current"))
+        search = gui_hooks.default_search(prompt, card) if card is not None else prompt
         self.search_for(search, prompt)
 
     def onReset(self) -> None:
@@ -1247,11 +1228,8 @@ class Browser(QMainWindow):
         ).run_in_background(initiator=self)
 
     def _prompt_for_tags(self, prompt: str) -> str | None:
-        (tags, ok) = getTag(self, self.col, prompt)
-        if not ok:
-            return None
-        else:
-            return tags
+        tags, ok = getTag(self, self.col, prompt)
+        return tags if ok else None
 
     @no_arg_trigger
     @ensure_editor_saved
@@ -1284,12 +1262,11 @@ class Browser(QMainWindow):
     ######################################################################
 
     def _update_toggle_bury_action(self) -> None:
-        is_buried = bool(
-            self.current_card
+        self.form.action_toggle_bury.setChecked(
+            self.current_card is not None
             and self.current_card.queue
             in (QUEUE_TYPE_MANUALLY_BURIED, QUEUE_TYPE_SIBLING_BURIED)
         )
-        self.form.action_toggle_bury.setChecked(is_buried)
 
     @skip_if_selection_is_empty
     @ensure_editor_saved
@@ -1327,8 +1304,7 @@ class Browser(QMainWindow):
         ).run_in_background()
 
     def _update_flags_menu(self) -> None:
-        flag = self.current_card and self.current_card.user_flag()
-        flag = flag or 0
+        flag = self.current_card.user_flag() if self.current_card else 0
 
         for f in self.mw.flags.all():
             getattr(self.form, f.action).setChecked(flag == f.index)
@@ -1409,21 +1385,19 @@ class Browser(QMainWindow):
     @skip_if_selection_is_empty
     @ensure_editor_saved
     def advance_cards(self) -> None:
-        aqt.advance_postpone.advance_postpone(
-            parent=self,
-            mw=self.mw,
-            mode=aqt.advance_postpone.ADVANCE,
-            card_ids=self.selected_cards(),
-        )
+        self._advance_postpone(aqt.advance_postpone.ADVANCE)
 
     @no_arg_trigger
     @skip_if_selection_is_empty
     @ensure_editor_saved
     def postpone_cards(self) -> None:
+        self._advance_postpone(aqt.advance_postpone.POSTPONE)
+
+    def _advance_postpone(self, mode: int) -> None:
         aqt.advance_postpone.advance_postpone(
             parent=self,
             mw=self.mw,
-            mode=aqt.advance_postpone.POSTPONE,
+            mode=mode,
             card_ids=self.selected_cards(),
         )
 
