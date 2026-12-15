@@ -14,33 +14,17 @@ from unittest.mock import MagicMock
 import pytest
 
 import aqt.reviewer as reviewer_module
-from aqt.page_reveal import PageReveal, show_js
 from aqt.reviewer import Reviewer
 
-
-class _Reveal(PageReveal):
-    def _restart_timer(self) -> None:
-        pass
+from .page_reveal_doubles import NoTimerReveal, fake_web, shown
 
 
-def _web() -> Any:
-    page = SimpleNamespace(runJavaScript=MagicMock())
-    return SimpleNamespace(page=lambda: page, update=MagicMock(), repaint=MagicMock())
-
-
-def _shown(web: Any, token: str) -> bool:
-    return any(
-        call.args == (show_js(token),)
-        for call in web.page().runJavaScript.call_args_list
-    )
-
-
-def _reviewer(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Reveal, str, str]:
-    reveal = _Reveal()
+def _reviewer(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, NoTimerReveal, str, str]:
+    reveal = NoTimerReveal()
     monkeypatch.setattr(reviewer_module, "page_reveal", lambda: reveal)
     reviewer: Any = Reviewer.__new__(Reviewer)
-    reviewer.web = _web()
-    reviewer.bottom = SimpleNamespace(web=_web())
+    reviewer.web = fake_web()
+    reviewer.bottom = SimpleNamespace(web=fake_web())
     reviewer.state = "question"
     reviewer.card = SimpleNamespace(id=123)
     reviewer._question_update_id = 12
@@ -66,12 +50,12 @@ def test_the_first_card_gets_its_answer_button_before_both_pages_show(
 ) -> None:
     reviewer, reveal, main, bottom = _reviewer(monkeypatch)
     # the DOM of both pages is done, but the card is not in yet
-    assert not _shown(reviewer.web, main) and not _shown(reviewer.bottom.web, bottom)
+    assert not shown(reviewer.web, main) and not shown(reviewer.bottom.web, bottom)
 
     reviewer._linkHandler("qaHeld:question:12:123")
 
     reviewer._showAnswerButton.assert_called_once()
-    assert _shown(reviewer.web, main) and _shown(reviewer.bottom.web, bottom)
+    assert shown(reviewer.web, main) and shown(reviewer.bottom.web, bottom)
 
     # once the card is presented, the button is not drawn a second time
     reviewer._linkHandler("qaPresented:question:12:123")
@@ -100,7 +84,7 @@ def test_a_stale_first_card_only_shows_the_pages(
     reviewer._linkHandler("qaHeld:question:11:123")
 
     reviewer._showAnswerButton.assert_not_called()
-    assert _shown(reviewer.web, main) and _shown(reviewer.bottom.web, bottom)
+    assert shown(reviewer.web, main) and shown(reviewer.bottom.web, bottom)
 
 
 def test_study_now_draws_the_page_and_the_bottom_bar_held(
