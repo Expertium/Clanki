@@ -81,12 +81,6 @@ function upperCanvasElement(canvas: fabric.Canvas): HTMLElement {
     return canvas["upperCanvasEl"] as HTMLElement;
 }
 
-export const disablePinchZoom = (canvas: fabric.Canvas) => {
-    const hammer = new Hammer(upperCanvasElement(canvas));
-    hammer.get("pinch").set({ enable: false });
-    hammer.off("pinch pinchmove pinchend pinchcancel");
-};
-
 export const onResize = (canvas: fabric.Canvas) => {
     setCanvasSize(canvas);
     zoomReset(canvas);

@@ -29,10 +29,6 @@ export function checkIfModifierKey(event: KeyboardEvent): boolean {
     return isInputKey;
 }
 
-export function keyboardEventIsPrintableKey(event: KeyboardEvent): boolean {
-    return event.key.length === 1;
-}
-
 export const checkModifiers = (required: Modifier[], optional: Modifier[] = []) => (event: KeyboardEvent): boolean => {
     return allModifiers.reduce(
         (

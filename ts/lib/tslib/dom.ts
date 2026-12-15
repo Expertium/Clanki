@@ -68,12 +68,6 @@ export function elementIsBlock(element: Element): boolean {
     return BLOCK_ELEMENTS.includes(element.tagName) || hasBlockAttribute(element);
 }
 
-export const NO_SPLIT_TAGS = ["RUBY"];
-
-export function elementShouldNotBeSplit(element: Element): boolean {
-    return elementIsBlock(element) || NO_SPLIT_TAGS.includes(element.tagName);
-}
-
 // https://developer.mozilla.org/en-US/docs/Glossary/Empty_element
 export const EMPTY_ELEMENTS = [
     "AREA",
