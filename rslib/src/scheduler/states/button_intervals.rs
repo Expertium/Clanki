@@ -46,10 +46,7 @@ impl ButtonInput {
     /// The step's delay if a step decides the button, else the model's
     /// interval.
     pub(crate) fn new(step_secs: Option<u32>, model_days: f32) -> Self {
-        match step_secs {
-            Some(secs) => Self::Step { secs },
-            None => Self::Model { days: model_days },
-        }
+        step_secs.map_or(Self::Model { days: model_days }, |secs| Self::Step { secs })
     }
 }
 

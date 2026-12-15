@@ -59,12 +59,10 @@ pub(crate) struct RemainingLimits {
 
 impl RemainingLimits {
     pub(crate) fn new(deck: &Deck, config: Option<&DeckConfig>, today: u32) -> Self {
-        if let Ok(normal) = deck.normal() {
-            if let Some(config) = config {
-                return Self::new_for_normal_deck_v3(deck, today, normal, config);
-            }
+        match (deck.normal(), config) {
+            (Ok(normal), Some(config)) => Self::new_for_normal_deck_v3(deck, today, normal, config),
+            _ => Self::default(),
         }
-        Self::default()
     }
 
     fn new_for_normal_deck_v3(
@@ -104,7 +102,7 @@ impl RemainingLimits {
     }
 
     /// True if some limit was decremented to 0.
-    fn decrement(&mut self, kind: LimitKind) -> DecrementResult {
+    fn decrement(&mut self, kind: LimitKind) -> bool {
         let before = *self;
         match kind {
             LimitKind::Review => {
@@ -115,20 +113,7 @@ impl RemainingLimits {
             }
             LimitKind::New => self.new = self.new.saturating_sub(1),
         }
-        DecrementResult::new(&before, self)
-    }
-}
-
-struct DecrementResult {
-    count_reached_zero: bool,
-}
-
-impl DecrementResult {
-    fn new(before: &RemainingLimits, after: &RemainingLimits) -> Self {
-        Self {
-            count_reached_zero: before.review > 0 && after.review == 0
-                || before.new > 0 && after.new == 0,
-        }
+        before.review > 0 && self.review == 0 || before.new > 0 && self.new == 0
     }
 }
 
@@ -142,6 +127,13 @@ impl Default for RemainingLimits {
     }
 }
 
+fn deck_config<'a>(
+    deck: &Deck,
+    config: &'a HashMap<DeckConfigId, DeckConfig>,
+) -> Option<&'a DeckConfig> {
+    deck.config_id().and_then(|id| config.get(&id))
+}
+
 pub(crate) fn remaining_limits_map<'a>(
     decks: impl Iterator<Item = &'a Deck>,
     config: &'a HashMap<DeckConfigId, DeckConfig>,
@@ -151,7 +143,7 @@ pub(crate) fn remaining_limits_map<'a>(
         .map(|deck| {
             (
                 deck.id,
-                RemainingLimits::new(deck, deck.config_id().and_then(|id| config.get(&id)), today),
+                RemainingLimits::new(deck, deck_config(deck, config), today),
             )
         })
         .collect()
@@ -167,17 +159,10 @@ struct NodeLimits {
 
 impl NodeLimits {
     fn new(deck: &Deck, config: &HashMap<DeckConfigId, DeckConfig>, today: u32) -> Self {
+        let config = deck_config(deck, config);
         Self {
-            limits: RemainingLimits::new(
-                deck,
-                deck.config_id().and_then(|id| config.get(&id)),
-                today,
-            ),
-            rwkv_review_minimum: remaining_rwkv_review_minimum(
-                deck,
-                deck.config_id().and_then(|id| config.get(&id)),
-                today,
-            ),
+            limits: RemainingLimits::new(deck, config, today),
+            rwkv_review_minimum: remaining_rwkv_review_minimum(deck, config, today),
         }
     }
 }
@@ -362,10 +347,10 @@ impl LimitTreeMap {
         let parent = node.parent().cloned();
 
         let limits = &mut node.data_mut().limits;
-        if limits.decrement(kind).count_reached_zero {
+        if limits.decrement(kind) {
             let limits = *limits;
             self.cap_node_and_descendants(node_id, limits);
-        };
+        }
 
         if let Some(parent_id) = parent {
             self.decrement_node_and_parent_limits(&parent_id, kind)

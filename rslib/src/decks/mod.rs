@@ -141,17 +141,14 @@ impl Deck {
     }
 
     pub fn rendered_description(&self) -> String {
-        if let DeckKind::Normal(normal) = &self.kind {
-            if normal.markdown_description {
+        match &self.kind {
+            DeckKind::Normal(normal) if normal.markdown_description => {
                 let description = render_markdown(&normal.description);
                 // before allowing images, we'll need to handle relative image
                 // links on the various platforms
                 sanitize_html_no_images(&description)
-            } else {
-                String::new()
             }
-        } else {
-            String::new()
+            _ => String::new(),
         }
     }
 }
@@ -160,28 +157,24 @@ impl Collection {
     pub fn get_or_create_normal_deck(&mut self, human_name: &str) -> Result<Deck> {
         let name = NativeDeckName::from_human_name(human_name);
         if let Some(did) = self.storage.get_deck_id(name.as_native_str())? {
-            self.storage.get_deck(did).map(|opt| opt.unwrap())
-        } else {
-            let mut deck = Deck::new_normal();
-            deck.name = name;
-            self.add_or_update_deck(&mut deck)?;
-            Ok(deck)
+            return Ok(self.storage.get_deck(did)?.unwrap());
         }
+        let mut deck = Deck::new_normal();
+        deck.name = name;
+        self.add_or_update_deck(&mut deck)?;
+        Ok(deck)
     }
-}
 
-impl Collection {
     pub fn get_deck(&mut self, did: DeckId) -> Result<Option<Arc<Deck>>> {
         if let Some(deck) = self.state.deck_cache.get(&did) {
             return Ok(Some(deck.clone()));
         }
-        if let Some(deck) = self.storage.get_deck(did)? {
-            let deck = Arc::new(deck);
-            self.state.deck_cache.insert(did, deck.clone());
-            Ok(Some(deck))
-        } else {
-            Ok(None)
-        }
+        let Some(deck) = self.storage.get_deck(did)? else {
+            return Ok(None);
+        };
+        let deck = Arc::new(deck);
+        self.state.deck_cache.insert(did, deck.clone());
+        Ok(Some(deck))
     }
 
     pub(crate) fn default_deck_is_empty(&self) -> Result<bool> {

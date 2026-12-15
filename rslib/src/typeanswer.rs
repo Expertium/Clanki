@@ -28,20 +28,19 @@ static LINEBREAKS: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-macro_rules! format_typeans {
-    ($typeans:expr) => {
-        format!("<code id=typeans>{}</code>", $typeans)
-    };
+fn format_typeans(inner: impl std::fmt::Display) -> String {
+    format!("<code id=typeans>{inner}</code>")
 }
 
 // Public API
 pub fn compare_answer(expected: &str, typed: &str, combining: bool) -> String {
     let stripped = strip_expected(expected);
-
-    match typed.is_empty() {
-        true => format_typeans!(htmlescape::encode_minimal(&stripped)),
-        false if combining => Diff::new(&stripped, typed).to_html(),
-        false => DiffNonCombining::new(&stripped, typed).to_html(),
+    if typed.is_empty() {
+        format_typeans(htmlescape::encode_minimal(&stripped))
+    } else if combining {
+        Diff::new(&stripped, typed).to_html()
+    } else {
+        DiffNonCombining::new(&stripped, typed).to_html()
     }
 }
 
@@ -56,7 +55,7 @@ trait DiffTrait {
     // Entry Point
     fn to_html(&self) -> String {
         if self.get_typed() == self.get_expected() {
-            format_typeans!(format!(
+            format_typeans(format!(
                 "<span class=typeGood>{}</span>",
                 htmlescape::encode_minimal(&self.get_expected_original())
             ))
@@ -65,7 +64,7 @@ trait DiffTrait {
             let typed_html = render_tokens(&output.typed_tokens);
             let expected_html = self.render_expected_tokens(&output.expected_tokens);
 
-            format_typeans!(format!(
+            format_typeans(format!(
                 "{typed_html}<br><span id=typearrow>&darr;</span><br>{expected_html}"
             ))
         }
@@ -125,13 +124,12 @@ fn strip_expected(expected: &str) -> String {
 
 // Render Functions
 fn render_tokens(tokens: &[DiffToken]) -> String {
-    tokens.iter().fold(String::new(), |mut acc, token| {
-        let isolated_text = isolate_leading_mark(&token.text);
-        let encoded_text = htmlescape::encode_minimal(&isolated_text);
-        let class = token.to_class();
-        acc.push_str(&format!("<span class={class}>{encoded_text}</span>"));
-        acc
-    })
+    let mut out = String::new();
+    for token in tokens {
+        let text = htmlescape::encode_minimal(&isolate_leading_mark(&token.text));
+        out.push_str(&format!("<span class={}>{text}</span>", token.to_class()));
+    }
+    out
 }
 
 /// Prefixes a leading mark character with a non-breaking space to prevent
@@ -203,7 +201,7 @@ impl DiffTrait for DiffNonCombining {
         let mut expected_split: Vec<String> = Vec::new();
 
         for c in expected.nfkd() {
-            if unicode_normalization::char::is_combining_mark(c) {
+            if is_combining_mark(c) {
                 if let Some(last) = expected_split.last_mut() {
                     last.push(c);
                 }
@@ -227,16 +225,15 @@ impl DiffTrait for DiffNonCombining {
     // expected_split to show them directly in the "expected" line, rather than
     // having to otherwise e.g. include their field twice on the note template.
     fn render_expected_tokens(&self, tokens: &[DiffToken]) -> String {
+        let mut out = String::new();
         let mut idx = 0;
-        tokens.iter().fold(String::new(), |mut acc, token| {
+        for token in tokens {
             let end = idx + token.text.chars().count();
-            let txt = self.expected_split[idx..end].concat();
+            let text = htmlescape::encode_minimal(&self.expected_split[idx..end].concat());
             idx = end;
-            let encoded_text = htmlescape::encode_minimal(&txt);
-            let class = token.to_class();
-            acc.push_str(&format!("<span class={class}>{encoded_text}</span>"));
-            acc
-        })
+            out.push_str(&format!("<span class={}>{text}</span>", token.to_class()));
+        }
+        out
     }
 }
 

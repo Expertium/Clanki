@@ -78,17 +78,16 @@ impl Blake2b {
         self.counter += self.buffered as u128;
         self.buffer[self.buffered..].fill(0);
         compress(&mut self.h, &self.buffer, self.counter, true);
-        self.h
+        let mut out = String::with_capacity(self.digest_size * 2);
+        for byte in self
+            .h
             .iter()
             .flat_map(|word| word.to_le_bytes())
             .take(self.digest_size)
-            .fold(
-                String::with_capacity(self.digest_size * 2),
-                |mut out, byte| {
-                    write!(out, "{byte:02x}").unwrap();
-                    out
-                },
-            )
+        {
+            write!(out, "{byte:02x}").unwrap();
+        }
+        out
     }
 }
 

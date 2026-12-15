@@ -33,7 +33,7 @@ impl Rescheduler {
         let deck_map = col.storage.get_decks_map()?;
         let did_to_dcid = deck_map
             .values()
-            .filter_map(|deck| Some((deck.id, deck.config_id()?)))
+            .filter_map(|deck| deck.config_id().map(|config_id| (deck.id, config_id)))
             .collect::<HashMap<_, _>>();
 
         let mut due_cnt_per_day_by_preset: HashMap<DeckConfigId, HashMap<i32, usize>> =
@@ -65,7 +65,7 @@ impl Rescheduler {
         let reviewed_stats = col.storage.studied_today_by_deck(timing.next_day_at)?;
         let mut reviewed_today_by_preset: HashMap<DeckConfigId, usize> = HashMap::new();
         for (did, count) in reviewed_stats {
-            if let Some(&deck_config_id) = &did_to_dcid.get(&did) {
+            if let Some(&deck_config_id) = did_to_dcid.get(&did) {
                 *reviewed_today_by_preset.entry(deck_config_id).or_default() += count;
             }
         }
@@ -98,13 +98,14 @@ impl Rescheduler {
             *counts.entry(due_after).or_default() += 1;
         }
 
-        if due_before <= self.today && due_after > self.today {
-            if let Some(count) = self.due_today_by_preset.get_mut(&deck_config_id) {
-                *count -= 1;
+        match (due_before <= self.today, due_after <= self.today) {
+            (true, false) => {
+                if let Some(count) = self.due_today_by_preset.get_mut(&deck_config_id) {
+                    *count -= 1;
+                }
             }
-        }
-        if due_before > self.today && due_after <= self.today {
-            *self.due_today_by_preset.entry(deck_config_id).or_default() += 1;
+            (false, true) => *self.due_today_by_preset.entry(deck_config_id).or_default() += 1,
+            _ => {}
         }
     }
 
@@ -143,10 +144,8 @@ impl Rescheduler {
         let before_days = before_days.max(days_elapsed);
 
         // Generate possible intervals and their review counts
-        let possible_intervals: Vec<u32> = (before_days..=after_days).collect();
-        let review_counts: Vec<usize> = possible_intervals
-            .iter()
-            .map(|&ivl| {
+        let review_counts: Vec<usize> = (before_days..=after_days)
+            .map(|ivl| {
                 if ivl > days_elapsed {
                     let check_due = self.today + ivl as i32 - days_elapsed as i32;
                     *self
@@ -161,11 +160,10 @@ impl Rescheduler {
                 }
             })
             .collect();
-        let weekdays: Vec<usize> = possible_intervals
-            .iter()
-            .map(|&ivl| {
-                self.next_day_at
-                    .adding_secs(days_elapsed as i64 * -86400)
+        let first_day = self.next_day_at.adding_secs(days_elapsed as i64 * -86400);
+        let weekdays: Vec<usize> = (before_days..=after_days)
+            .map(|ivl| {
+                first_day
                     .adding_secs((ivl - 1) as i64 * 86400)
                     .local_datetime()
                     .unwrap()
@@ -179,10 +177,9 @@ impl Rescheduler {
             calculate_easy_days_modifiers(easy_days_load, &weekdays, &review_counts);
 
         let intervals =
-            possible_intervals
-                .iter()
+            (before_days..=after_days)
                 .enumerate()
-                .map(|(interval_index, &target_interval)| LoadBalancerInterval {
+                .map(|(interval_index, target_interval)| LoadBalancerInterval {
                     target_interval,
                     review_count: review_counts[interval_index],
                     sibling_modifier: 1.0,
