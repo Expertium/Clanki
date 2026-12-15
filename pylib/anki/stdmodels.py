@@ -25,6 +25,12 @@ def _get_stock_notetype(
     return from_json_bytes(col._backend.get_stock_notetype_legacy(kind))
 
 
+def _constant_notetype(
+    note_type: anki.models.NotetypeDict,
+) -> Callable[[anki.collection.Collection], anki.models.NotetypeDict]:
+    return lambda _col: note_type
+
+
 def get_stock_notetypes(
     col: anki.collection.Collection,
 ) -> list[tuple[str, Callable[[anki.collection.Collection], anki.models.NotetypeDict]]]:
@@ -32,28 +38,19 @@ def get_stock_notetypes(
         tuple[str, Callable[[anki.collection.Collection], anki.models.NotetypeDict]]
     ] = []
     # add standard - this order should match the one in notetypes.proto
-    for kind in [
+    for kind in (
         StockNotetypeKind.KIND_BASIC,
         StockNotetypeKind.KIND_BASIC_AND_REVERSED,
         StockNotetypeKind.KIND_BASIC_OPTIONAL_REVERSED,
         StockNotetypeKind.KIND_BASIC_TYPING,
         StockNotetypeKind.KIND_CLOZE,
         StockNotetypeKind.KIND_IMAGE_OCCLUSION,
-    ]:
-        note_type = from_json_bytes(col._backend.get_stock_notetype_legacy(kind))
-
-        def instance_getter(
-            model: Any,
-        ) -> Callable[[anki.collection.Collection], anki.models.NotetypeDict]:
-            return lambda col: model
-
-        out.append((note_type["name"], instance_getter(note_type)))
+    ):
+        note_type = _get_stock_notetype(col, kind)
+        out.append((note_type["name"], _constant_notetype(note_type)))
     # add extras from add-ons
     for name_or_func, func in models:
-        if not isinstance(name_or_func, str):
-            name = name_or_func()
-        else:
-            name = name_or_func
+        name = name_or_func if isinstance(name_or_func, str) else name_or_func()
         out.append((name, func))
     return out
 

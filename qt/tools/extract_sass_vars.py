@@ -16,6 +16,14 @@ colors: dict[str, dict[str, str]] = {}
 props: dict[str, dict[str, str]] = {}
 reached_props = False
 comment = ""
+IGNORED_LINE_PARTS = (
+    "}",
+    ":root",
+    "Copyright",
+    "License",
+    "color-scheme",
+    "sourceMappingURL",
+)
 
 with open(root_vars_css) as f:
     data = f.read()
@@ -36,14 +44,7 @@ for line in re.split(r"[;\{\}]|\*\/", data):
     m = re.match(r"--(.+):(.+)$", line)
 
     if not m:
-        if (
-            line != "}"
-            and ":root" not in line
-            and "Copyright" not in line
-            and "License" not in line
-            and "color-scheme" not in line
-            and "sourceMappingURL" not in line
-        ):
+        if not any(part in line for part in IGNORED_LINE_PARTS):
             print("failed to match", line)
         continue
 
@@ -54,18 +55,14 @@ for line in re.split(r"[;\{\}]|\*\/", data):
     if reached_props:
         # remove trailing ms from time props
         val = re.sub(r"^(\d+)ms$", r"\1", val)
-
-        if var not in props:
-            props.setdefault(var, {})["comment"] = comment
-            props[var]["light"] = val
-        else:
-            props[var]["dark"] = val
+        target = props
     else:
-        if var not in colors:
-            colors.setdefault(var, {})["comment"] = comment
-            colors[var]["light"] = val
-        else:
-            colors[var]["dark"] = val
+        target = colors
+
+    if var not in target:
+        target[var] = {"comment": comment, "light": val}
+    else:
+        target[var]["dark"] = val
 
     comment = ""
 
@@ -75,23 +72,18 @@ copyright_notice = """\
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html\n
 """
 
-with open(colors_py, "w") as buf:
-    buf.write(copyright_notice)
-    buf.write("# This file was automatically generated from _root-vars.scss\n")
 
-    for color, val in colors.items():
-        if "dark" not in val:
-            val["dark"] = val["light"]
+def write_output(path: str, values: dict[str, dict[str, str]]) -> None:
+    with open(path, "w") as buf:
+        buf.write(copyright_notice)
+        buf.write("# This file was automatically generated from _root-vars.scss\n")
 
-        buf.write(re.sub(r"\"\n", '",\n', f"{color} = {json.dumps(val, indent=4)}\n"))
+        for name, val in values.items():
+            val.setdefault("dark", val["light"])
+            buf.write(
+                re.sub(r"\"\n", '",\n', f"{name} = {json.dumps(val, indent=4)}\n")
+            )
 
 
-with open(props_py, "w") as buf:
-    buf.write(copyright_notice)
-    buf.write("# This file was automatically generated from _root-vars.scss\n")
-
-    for prop, val in props.items():
-        if "dark" not in val:
-            val["dark"] = val["light"]
-
-        buf.write(re.sub(r"\"\n", '",\n', f"{prop} = {json.dumps(val, indent=4)}\n"))
+write_output(colors_py, colors)
+write_output(props_py, props)

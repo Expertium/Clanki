@@ -28,21 +28,16 @@ def with_fixes_for_qt6(code: str) -> str:
         r'(?:QtGui\.QApplication\.)?_?translate\(".*?", "(.*?)"', "tr.\\1(", code
     )
     outlines = []
-    qt_bad_types = [
-        ".connect(",
-    ]
     for line in code.splitlines():
-        for substr in qt_bad_types:
-            if substr in line:
-                line = line + "  # type: ignore"
-                break
+        if ".connect(" in line:
+            line += "  # type: ignore"
         if line == "from . import icons_rc":
             continue
-        line = line.replace(":/icons/", "icons:")
-        line = line.replace(
-            "QAction.PreferencesRole", "QAction.MenuRole.PreferencesRole"
+        line = (
+            line.replace(":/icons/", "icons:")
+            .replace("QAction.PreferencesRole", "QAction.MenuRole.PreferencesRole")
+            .replace("QAction.AboutRole", "QAction.MenuRole.AboutRole")
         )
-        line = line.replace("QAction.AboutRole", "QAction.MenuRole.AboutRole")
         outlines.append(line)
     return "\n".join(outlines)
 
@@ -57,17 +52,14 @@ def get_files() -> list[UiFileAndOutputs]:
     "The ui->py map, and output __init__.py path"
     ui_folder = Path("qt/aqt/forms")
     out_folder = Path(sys.argv[1]).parent
-    out = []
-    for path in ui_folder.iterdir():
-        if path.suffix == ".ui":
-            outpath = str(out_folder / path.name)
-            out.append(
-                UiFileAndOutputs(
-                    ui_file=path,
-                    qt6_file=outpath.replace(".ui", "_qt6.py"),
-                )
-            )
-    return out
+    return [
+        UiFileAndOutputs(
+            ui_file=path,
+            qt6_file=str(out_folder / path.name).replace(".ui", "_qt6.py"),
+        )
+        for path in ui_folder.iterdir()
+        if path.suffix == ".ui"
+    ]
 
 
 if __name__ == "__main__":

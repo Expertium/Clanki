@@ -29,7 +29,6 @@ def test_misc():
     note["Back"] = "2"
     col.addNote(note)
     c = note.cards()[0]
-    id = col.models.current()["id"]
     assert c.template()["ord"] == 0
 
 
@@ -53,7 +52,6 @@ def test_genrem():
     t = m["tmpls"][1]
     t["qfmt"] = "{{Back}}"
     mm.save(m, templates=True)
-    rep = col._backend.get_empty_cards()
     rep = col._backend.get_empty_cards()
     for n in rep.notes:
         col.remove_cards_and_orphaned_notes(n.card_ids)

@@ -102,11 +102,10 @@ import anki.collection
 def _tr(col: anki.collection.Collection | None) -> Any:
     if col:
         return col.tr
-    else:
-        logger.warning("routine in consts.py should be passed col", stack_info=True)
-        from anki.lang import tr_legacyglobal
+    logger.warning("routine in consts.py should be passed col", stack_info=True)
+    from anki.lang import tr_legacyglobal
 
-        return tr_legacyglobal
+    return tr_legacyglobal
 
 
 def new_card_order_labels(col: anki.collection.Collection | None) -> dict[int, Any]:

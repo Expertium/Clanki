@@ -36,13 +36,16 @@ def test_about_window_links_to_official_anki_and_to_clankis_own_repository() -> 
     assert aqt.branding.CLANKI_REPOSITORY == "https://github.com/Expertium/Clanki"
 
 
+def _about_text(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr(aqt.about, "qVersion", lambda: "6.0.0")
+    monkeypatch.setattr(aqt.about, "qWebEngineChromiumVersion", lambda: "120.0.0")
+    return aqt.about._about_text()
+
+
 def test_about_window_disclaimer_is_shown_before_clankis_own_description(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(aqt.about, "qVersion", lambda: "6.0.0")
-    monkeypatch.setattr(aqt.about, "qWebEngineChromiumVersion", lambda: "120.0.0")
-
-    text = aqt.about._about_text()
+    text = _about_text(monkeypatch)
 
     disclaimer_at = text.find(aqt.about._fork_disclaimer_html())
     lede_at = text.find("friendly")
@@ -53,10 +56,7 @@ def test_about_window_disclaimer_is_shown_before_clankis_own_description(
 def test_about_window_keeps_version_and_build_information(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(aqt.about, "qVersion", lambda: "6.0.0")
-    monkeypatch.setattr(aqt.about, "qWebEngineChromiumVersion", lambda: "120.0.0")
-
-    text = aqt.about._about_text()
+    text = _about_text(monkeypatch)
 
     assert "Python" in text and "Qt 6.0.0" in text and "Chromium 120" in text
 
@@ -65,10 +65,7 @@ def test_about_window_credits_anki_not_clanki_to_damien_elmes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Pins spec/branding.md#branding.about-window-credit.
-    monkeypatch.setattr(aqt.about, "qVersion", lambda: "6.0.0")
-    monkeypatch.setattr(aqt.about, "qWebEngineChromiumVersion", lambda: "120.0.0")
-
-    text = aqt.about._about_text()
+    text = _about_text(monkeypatch)
 
     # the credit names the work it belongs to, so it agrees with the notice
     assert "Clanki is built on Anki, which was written by Damien Elmes" in text
@@ -84,10 +81,7 @@ def test_about_window_keeps_ankis_own_contributor_list(
 ) -> None:
     # Pins spec/branding.md#branding.about-window-credit: the credit changed,
     # the people credited did not.
-    monkeypatch.setattr(aqt.about, "qVersion", lambda: "6.0.0")
-    monkeypatch.setattr(aqt.about, "qWebEngineChromiumVersion", lambda: "120.0.0")
-
-    text = aqt.about._about_text()
+    text = _about_text(monkeypatch)
 
     for contributor in ("Dave&nbsp;Druelinger", "Aristotelis&nbsp;P."):
         assert contributor in text

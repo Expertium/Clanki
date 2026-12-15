@@ -39,31 +39,18 @@ class Hook:
 
     def callable(self) -> str:
         "Convert args into a Callable."
-        types = []
-        for arg in self.args or []:
-            (name, type) = arg.split(":")
-            type = f'"{type.strip()}"'
-            types.append(type)
+        types = [f'"{arg.split(":")[1].strip()}"' for arg in self.args or []]
         types_str = ", ".join(types)
         return f"Callable[[{types_str}], {self.return_type or 'None'}]"
 
     def arg_names(self, args: list[str] | None) -> list[str]:
-        names = []
-        for arg in args or []:
-            if not arg:
-                continue
-            (name, type) = arg.split(":")
-            names.append(name.strip())
-        return names
+        return [arg.split(":")[0].strip() for arg in args or [] if arg]
 
     def full_name(self) -> str:
         return f"{self.name}_{self.kind()}"
 
     def kind(self) -> str:
-        if self.return_type is not None:
-            return "filter"
-        else:
-            return "hook"
+        return "filter" if self.return_type is not None else "hook"
 
     def classname(self) -> str:
         return f"_{stringcase.pascalcase(self.full_name())}"
@@ -100,19 +87,20 @@ class {self.classname()}:
         return code
 
     def fire_code(self) -> str:
+        if self.replaces and self.legacy_hook:
+            raise Exception(
+                f"Hook {self.name} replaces {self.replaces} and "
+                "must therefore not define a legacy hook."
+            )
         if self.return_type is not None:
-            # filter
             return self.filter_fire_code()
-        else:
-            # hook
-            return self.hook_fire_code()
+        return self.hook_fire_code()
 
     def legacy_args(self) -> str:
         if self.legacy_no_args:
             # hook name only
             return f'"{self.legacy_hook}"'
-        else:
-            return ", ".join([f'"{self.legacy_hook}"'] + self.arg_names(self.args))
+        return ", ".join([f'"{self.legacy_hook}"'] + self.arg_names(self.args))
 
     def replaced_args(self) -> str:
         args = ", ".join(self.arg_names(self.replaced_hook_args))
@@ -131,12 +119,7 @@ class {self.classname()}:
                 self._hooks.remove(hook)
                 raise
 """
-        if self.replaces and self.legacy_hook:
-            raise Exception(
-                f"Hook {self.name} replaces {self.replaces} and "
-                "must therefore not define a legacy hook."
-            )
-        elif self.replaces:
+        if self.replaces:
             out += f"""\
         if {self.replaces}.count() > 0:
             print(
@@ -167,12 +150,7 @@ class {self.classname()}:
                 self._hooks.remove(filter)
                 raise
 """
-        if self.replaces and self.legacy_hook:
-            raise Exception(
-                f"Hook {self.name} replaces {self.replaces} and "
-                "must therefore not define a legacy hook."
-            )
-        elif self.replaces:
+        if self.replaces:
             out += f"""\
         if {self.replaces}.count() > 0:
             print(
@@ -197,11 +175,7 @@ class {self.classname()}:
 
 def write_file(path: str, hooks: list[Hook], prefix: str, suffix: str):
     hooks.sort(key=attrgetter("name"))
-    code = f"{prefix}\n"
-    for hook in hooks:
-        code += hook.code()
-
-    code += f"\n{suffix}"
+    code = f"{prefix}\n" + "".join(hook.code() for hook in hooks) + f"\n{suffix}"
 
     with open(path, "wb") as file:
         file.write(code.encode("utf8"))

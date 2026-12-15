@@ -2,8 +2,6 @@
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import os
-import platform
-import sys
 from pathlib import Path
 from typing import Any, Dict
 
@@ -35,16 +33,8 @@ class CustomBuildHook(BuildHookInterface):
 
         assert generated_root.exists(), "you should build with --wheel"
         for path in generated_root.rglob("*"):
-            if path.is_file() and not self._should_exclude(path):
+            if path.is_file() and "/__pycache__/" not in str(path):
                 relative_path = path.relative_to(generated_root)
                 # Place files under anki/ in the distribution
                 dist_path = "anki" / relative_path
                 force_include[str(path)] = str(dist_path)
-
-    def _should_exclude(self, path: Path) -> bool:
-        """Check if a file should be excluded from the wheel."""
-        # Exclude __pycache__
-        path_str = str(path)
-        if "/__pycache__/" in path_str:
-            return True
-        return False

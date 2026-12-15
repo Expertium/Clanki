@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Sequence
-from re import Match
 from typing import TYPE_CHECKING, Any, Union
 
 if TYPE_CHECKING:
     import anki._backend
-    from anki.collection import Collection
 
 # DBValue is actually Union[str, int, float, None], but if defined
 # that way, every call site needs to do a type check prior to using
@@ -47,9 +45,9 @@ class DBProxy:
             self._backend.db_begin()
             op()
             self._backend.db_commit()
-        except BaseException as e:
+        except BaseException:
             self._backend.db_rollback()
-            raise e
+            raise
 
     # Querying
     ################
@@ -78,17 +76,11 @@ class DBProxy:
 
     def first(self, sql: str, *args: ValueForDB, **kwargs: ValueForDB) -> Row | None:
         rows = self._query(sql, *args, first_row_only=True, **kwargs)
-        if rows:
-            return rows[0]
-        else:
-            return None
+        return rows[0] if rows else None
 
     def scalar(self, sql: str, *args: ValueForDB, **kwargs: ValueForDB) -> ValueFromDB:
         rows = self._query(sql, *args, first_row_only=True, **kwargs)
-        if rows:
-            return rows[0][0]
-        else:
-            return None
+        return rows[0][0] if rows else None
 
     # execute used to return a pysqlite cursor, but now is synonymous
     # with .all()
@@ -118,13 +110,8 @@ def emulate_named_args(
     args2 = list(args)
     for key, val in kwargs.items():
         args2.append(val)
-        number = len(args2)
-        arg_num[key] = number
+        arg_num[key] = len(args2)
 
     # update refs
-    def repl(match: Match) -> str:
-        arg = match.group(1)
-        return f"?{arg_num[arg]}"
-
-    sql = re.sub(":([a-zA-Z_0-9]+)", repl, sql)
+    sql = re.sub(":([a-zA-Z_0-9]+)", lambda match: f"?{arg_num[match.group(1)]}", sql)
     return sql, args2
