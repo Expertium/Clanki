@@ -32,7 +32,3 @@ export function showToast(message: string, type: "success" | "error", timeout?: 
     toastProps.timeout = timeout;
     toast?.show();
 }
-
-export function hideToast() {
-    toast?.hide();
-}

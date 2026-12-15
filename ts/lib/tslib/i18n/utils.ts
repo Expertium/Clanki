@@ -13,15 +13,6 @@ export function usesArabicScript(): boolean {
     return ["ar", "fa", "ug"].some(lang => firstLang.startsWith(lang));
 }
 
-export function supportsVerticalText(): boolean {
-    const firstLang = firstLanguage();
-    return (
-        firstLang.startsWith("ja")
-        || firstLang.startsWith("zh")
-        || firstLang.startsWith("ko")
-    );
-}
-
 export function direction(): "ltr" | "rtl" {
     const firstLang = firstLanguage();
     if (["he", "ar", "fa", "ug", "yi"].some(lang => firstLang.startsWith(lang))) {
