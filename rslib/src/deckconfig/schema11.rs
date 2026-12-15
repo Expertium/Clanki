@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use phf::phf_set;
 use phf::Set;
-use serde::Deserialize as DeTrait;
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
@@ -237,18 +236,16 @@ fn is_default_fsrs_version(value: &i32) -> bool {
     *value == 0
 }
 
-#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone)]
+#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone, Default)]
 #[repr(u8)]
-#[derive(Default)]
 pub enum QuestionAction {
     #[default]
     ShowAnswer = 0,
     ShowReminder = 1,
 }
 
-#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone)]
+#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone, Default)]
 #[repr(u8)]
-#[derive(Default)]
 pub enum AnswerAction {
     #[default]
     BuryCard = 0,
@@ -300,26 +297,19 @@ fn deserialize_new_intervals<'de, D>(deserializer: D) -> Result<NewCardIntervals
 where
     D: Deserializer<'de>,
 {
-    let vals: Result<Vec<u16>, _> = DeTrait::deserialize(deserializer);
-    Ok(vals
+    Ok(Vec::<u16>::deserialize(deserializer)
         .ok()
-        .and_then(|vals| {
-            if vals.len() >= 2 {
-                Some(NewCardIntervals {
-                    good: vals[0],
-                    easy: vals[1],
-                    _unused: 0,
-                })
-            } else {
-                None
-            }
+        .filter(|vals| vals.len() >= 2)
+        .map(|vals| NewCardIntervals {
+            good: vals[0],
+            easy: vals[1],
+            _unused: 0,
         })
         .unwrap_or_default())
 }
 
-#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone)]
+#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone, Default)]
 #[repr(u8)]
-#[derive(Default)]
 pub enum NewCardOrderSchema11 {
     Random = 0,
     #[default]
@@ -347,9 +337,8 @@ pub struct RevConfSchema11 {
     other: HashMap<String, Value>,
 }
 
-#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone)]
+#[derive(Serialize_repr, Deserialize_repr, Debug, PartialEq, Eq, Clone, Default)]
 #[repr(u8)]
-#[derive(Default)]
 pub enum LeechAction {
     Suspend = 0,
     #[default]
@@ -486,26 +475,39 @@ impl Default for DeckConfSchema11 {
     }
 }
 
+fn merge_section_other(
+    top_other: &mut HashMap<String, Value>,
+    key: &str,
+    section_other: HashMap<String, Value>,
+) {
+    if !section_other.is_empty() {
+        if let Ok(value) = serde_json::to_value(section_other) {
+            top_other.insert(key.into(), value);
+        }
+    }
+}
+
+fn split_section_other(
+    top_other: &mut HashMap<String, Value>,
+    key: &str,
+    reserved: &Set<&'static str>,
+) -> HashMap<String, Value> {
+    let mut section_other: HashMap<String, Value> = top_other
+        .remove(key)
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    section_other.retain(|k, _| !reserved.contains(k));
+    section_other
+}
+
 // schema11 -> schema15
 
 impl From<DeckConfSchema11> for DeckConfig {
     fn from(mut c: DeckConfSchema11) -> DeckConfig {
         // merge any json stored in new/rev/lapse into top level
-        if !c.new.other.is_empty() {
-            if let Ok(val) = serde_json::to_value(c.new.other) {
-                c.other.insert("new".into(), val);
-            }
-        }
-        if !c.rev.other.is_empty() {
-            if let Ok(val) = serde_json::to_value(c.rev.other) {
-                c.other.insert("rev".into(), val);
-            }
-        }
-        if !c.lapse.other.is_empty() {
-            if let Ok(val) = serde_json::to_value(c.lapse.other) {
-                c.other.insert("lapse".into(), val);
-            }
-        }
+        merge_section_other(&mut c.other, "new", c.new.other);
+        merge_section_other(&mut c.other, "rev", c.rev.other);
+        merge_section_other(&mut c.other, "lapse", c.lapse.other);
         let other_bytes = if c.other.is_empty() {
             vec![]
         } else {
@@ -606,31 +608,16 @@ impl From<DeckConfig> for DeckConfSchema11 {
         let rwkv_review_minimum_reviews_per_day = c.inner.rwkv_review_minimum_reviews_per_day;
         let i = deck_config_inner_for_storage(&c.inner);
         // split extra json up
-        let mut top_other: HashMap<String, Value>;
-        let mut new_other = Default::default();
-        let mut rev_other = Default::default();
-        let mut lapse_other = Default::default();
-        if i.other.is_empty() {
-            top_other = Default::default();
+        let mut top_other: HashMap<String, Value> = if i.other.is_empty() {
+            Default::default()
         } else {
-            top_other = serde_json::from_slice(&i.other).unwrap_or_default();
-            if let Some(new) = top_other.remove("new") {
-                let val: HashMap<String, Value> = serde_json::from_value(new).unwrap_or_default();
-                new_other = val;
-                new_other.retain(|k, _v| !RESERVED_DECKCONF_NEW_KEYS.contains(k))
-            }
-            if let Some(rev) = top_other.remove("rev") {
-                let val: HashMap<String, Value> = serde_json::from_value(rev).unwrap_or_default();
-                rev_other = val;
-                rev_other.retain(|k, _v| !RESERVED_DECKCONF_REV_KEYS.contains(k))
-            }
-            if let Some(lapse) = top_other.remove("lapse") {
-                let val: HashMap<String, Value> = serde_json::from_value(lapse).unwrap_or_default();
-                lapse_other = val;
-                lapse_other.retain(|k, _v| !RESERVED_DECKCONF_LAPSE_KEYS.contains(k))
-            }
-            top_other.retain(|k, _v| !RESERVED_DECKCONF_KEYS.contains(k));
-        }
+            serde_json::from_slice(&i.other).unwrap_or_default()
+        };
+        let new_other = split_section_other(&mut top_other, "new", &RESERVED_DECKCONF_NEW_KEYS);
+        let rev_other = split_section_other(&mut top_other, "rev", &RESERVED_DECKCONF_REV_KEYS);
+        let lapse_other =
+            split_section_other(&mut top_other, "lapse", &RESERVED_DECKCONF_LAPSE_KEYS);
+        top_other.retain(|k, _v| !RESERVED_DECKCONF_KEYS.contains(k));
         let new_order = i.new_card_insert_order();
         DeckConfSchema11 {
             id: c.id,
@@ -815,6 +802,20 @@ mod test {
     use super::*;
     use crate::prelude::*;
 
+    fn assert_omits_default_and_serializes(
+        field: &str,
+        update: impl FnOnce(&mut DeckConfSchema11),
+        expected: Value,
+    ) -> Result<()> {
+        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
+        assert!(serialized.get(field).is_none());
+        let mut config = DeckConfSchema11::default();
+        update(&mut config);
+        let serialized = serde_json::to_value(config)?;
+        assert_eq!(serialized[field], expected);
+        Ok(())
+    }
+
     #[test]
     fn all_reserved_fields_are_removed() -> Result<()> {
         let key_source = DeckConfSchema11::default();
@@ -942,15 +943,11 @@ mod test {
 
     #[test]
     fn non_default_rwkv_batch_size_serializes_for_legacy_json() -> Result<()> {
-        let config = DeckConfSchema11 {
-            rwkv_review_batch_size: 1024,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewBatchSize"], json!(1024));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewBatchSize",
+            |config| config.rwkv_review_batch_size = 1024,
+            json!(1024),
+        )
     }
 
     #[test]
@@ -969,153 +966,88 @@ mod test {
 
     #[test]
     fn non_default_rwkv_refresh_interval_serializes_for_legacy_json() -> Result<()> {
-        let config = DeckConfSchema11 {
-            rwkv_review_refresh_interval: 5,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewRefreshInterval"], json!(5));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewRefreshInterval",
+            |config| config.rwkv_review_refresh_interval = 5,
+            json!(5),
+        )
     }
 
     #[test]
     fn rwkv_refresh_on_exit_omits_default_and_serializes_enabled() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized.get("rwkvReviewRefreshOnExit").is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_refresh_on_exit: true,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewRefreshOnExit"], json!(true));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewRefreshOnExit",
+            |config| config.rwkv_review_refresh_on_exit = true,
+            json!(true),
+        )
     }
 
     #[test]
     fn rwkv_allow_same_day_review_omits_default_and_serializes_disabled() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized.get("rwkvReviewAllowSameDayReview").is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_allow_same_day_review: false,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewAllowSameDayReview"], json!(false));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewAllowSameDayReview",
+            |config| config.rwkv_review_allow_same_day_review = false,
+            json!(false),
+        )
     }
 
     #[test]
     fn rwkv_repeat_guards_omit_default_and_serialize_zero() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized.get("rwkvReviewMinInterveningReviews").is_none());
-        assert!(serialized.get("rwkvReviewMinElapsedSecs").is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_min_intervening_reviews: 0,
-            rwkv_review_min_elapsed_secs: 0,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewMinInterveningReviews"], json!(0));
-        assert_eq!(serialized["rwkvReviewMinElapsedSecs"], json!(0));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewMinInterveningReviews",
+            |config| config.rwkv_review_min_intervening_reviews = 0,
+            json!(0),
+        )?;
+        assert_omits_default_and_serializes(
+            "rwkvReviewMinElapsedSecs",
+            |config| config.rwkv_review_min_elapsed_secs = 0,
+            json!(0),
+        )
     }
 
     #[test]
     fn rwkv_instant_order_omits_default_and_serializes_enabled() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized.get("rwkvReviewInstantOrderEnabled").is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_instant_order_enabled: true,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewInstantOrderEnabled"], json!(true));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewInstantOrderEnabled",
+            |config| config.rwkv_review_instant_order_enabled = true,
+            json!(true),
+        )
     }
 
     #[test]
     fn rwkv_minimum_reviews_omits_default_and_serializes_nonzero() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized.get("rwkvReviewMinimumReviewsPerDay").is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_minimum_reviews_per_day: 42,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewMinimumReviewsPerDay"], json!(42));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewMinimumReviewsPerDay",
+            |config| config.rwkv_review_minimum_reviews_per_day = 42,
+            json!(42),
+        )
     }
 
     #[test]
     fn rwkv_dynamic_preset_replay_omits_default_and_serializes_enabled() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized.get("rwkvReviewDynamicPresetReplay").is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_dynamic_preset_replay: true,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewDynamicPresetReplay"], json!(true));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewDynamicPresetReplay",
+            |config| config.rwkv_review_dynamic_preset_replay = true,
+            json!(true),
+        )
     }
 
     #[test]
     fn rwkv_candidate_refresh_omits_default_and_serializes_enabled() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized
-            .get("rwkvReviewCandidateRefreshEnabled")
-            .is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_candidate_refresh_enabled: true,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(serialized["rwkvReviewCandidateRefreshEnabled"], json!(true));
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewCandidateRefreshEnabled",
+            |config| config.rwkv_review_candidate_refresh_enabled = true,
+            json!(true),
+        )
     }
 
     #[test]
     fn rwkv_first_review_elapsed_omits_default_and_serializes_disabled() -> Result<()> {
-        let serialized = serde_json::to_value(DeckConfSchema11::default())?;
-        assert!(serialized
-            .get("rwkvReviewFirstReviewElapsedFromCardCreation")
-            .is_none());
-
-        let config = DeckConfSchema11 {
-            rwkv_review_first_review_elapsed_from_card_creation: false,
-            ..DeckConfSchema11::default()
-        };
-
-        let serialized = serde_json::to_value(config)?;
-        assert_eq!(
-            serialized["rwkvReviewFirstReviewElapsedFromCardCreation"],
-            json!(false)
-        );
-
-        Ok(())
+        assert_omits_default_and_serializes(
+            "rwkvReviewFirstReviewElapsedFromCardCreation",
+            |config| config.rwkv_review_first_review_elapsed_from_card_creation = false,
+            json!(false),
+        )
     }
 
     #[test]
