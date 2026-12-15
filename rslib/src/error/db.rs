@@ -41,56 +41,34 @@ impl AnkiError {
 
 impl From<Error> for AnkiError {
     fn from(err: Error) -> Self {
-        if let Error::SqliteFailure(error, Some(reason)) = &err {
-            if error.code == rusqlite::ErrorCode::DatabaseBusy {
-                return AnkiError::DbError {
-                    source: DbError {
-                        info: "".to_string(),
-                        kind: DbErrorKind::Locked,
-                    },
-                };
+        match &err {
+            Error::SqliteFailure(error, Some(_))
+                if error.code == rusqlite::ErrorCode::DatabaseBusy =>
+            {
+                AnkiError::db_error("", DbErrorKind::Locked)
             }
-            if reason.contains("regex parse error") {
-                return AnkiError::InvalidRegex {
+            Error::SqliteFailure(_, Some(reason)) if reason.contains("regex parse error") => {
+                AnkiError::InvalidRegex {
                     info: reason.to_owned(),
-                };
+                }
             }
-        } else if let Error::FromSqlConversionFailure(_, _, err) = &err {
-            if let Some(_err) = err.downcast_ref::<Utf8Error>() {
-                return AnkiError::DbError {
-                    source: DbError {
-                        info: "".to_string(),
-                        kind: DbErrorKind::Utf8,
-                    },
-                };
+            Error::FromSqlConversionFailure(_, _, err)
+                if err.downcast_ref::<Utf8Error>().is_some() =>
+            {
+                AnkiError::db_error("", DbErrorKind::Utf8)
             }
-        }
-        AnkiError::DbError {
-            source: DbError {
-                info: format!("{err:?}"),
-                kind: DbErrorKind::Other,
-            },
+            _ => AnkiError::db_error(format!("{err:?}"), DbErrorKind::Other),
         }
     }
 }
 
 impl From<FromSqlError> for AnkiError {
     fn from(err: FromSqlError) -> Self {
-        if let FromSqlError::Other(ref err) = err {
-            if let Some(_err) = err.downcast_ref::<Utf8Error>() {
-                return AnkiError::DbError {
-                    source: DbError {
-                        info: "".to_string(),
-                        kind: DbErrorKind::Utf8,
-                    },
-                };
+        match &err {
+            FromSqlError::Other(err) if err.downcast_ref::<Utf8Error>().is_some() => {
+                AnkiError::db_error("", DbErrorKind::Utf8)
             }
-        }
-        AnkiError::DbError {
-            source: DbError {
-                info: format!("{err:?}"),
-                kind: DbErrorKind::Other,
-            },
+            _ => AnkiError::db_error(format!("{err:?}"), DbErrorKind::Other),
         }
     }
 }

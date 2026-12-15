@@ -212,7 +212,7 @@ mod tests {
             ExportCardCsvRequest {
                 out_path: csv.path().to_str().unwrap().into(),
                 with_html: true,
-                limit: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -229,7 +229,7 @@ mod tests {
             ExportCardCsvRequest {
                 out_path: bad_path.to_str().unwrap().into(),
                 with_html: true,
-                limit: None,
+                ..Default::default()
             },
         );
         assert!(result.is_err(), "expected Err for invalid output path");
@@ -249,7 +249,7 @@ mod tests {
                 with_deck: true,
                 with_notetype: true,
                 with_guid: true,
-                limit: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -266,11 +266,7 @@ mod tests {
             ExportNoteCsvRequest {
                 out_path: bad_path.to_str().unwrap().into(),
                 with_html: true,
-                with_tags: false,
-                with_deck: false,
-                with_notetype: false,
-                with_guid: false,
-                limit: None,
+                ..Default::default()
             },
         );
         assert!(result.is_err(), "expected Err for invalid output path");
@@ -286,7 +282,7 @@ mod tests {
             &mut col,
             ImportAnkiPackageRequest {
                 package_path: apkg_path.to_str().unwrap().into(),
-                options: None,
+                ..Default::default()
             },
         );
         assert!(result.is_ok(), "expected Ok for valid .apkg fixture");
@@ -303,7 +299,7 @@ mod tests {
             &mut col,
             ImportAnkiPackageRequest {
                 package_path: missing.to_str().unwrap().into(),
-                options: None,
+                ..Default::default()
             },
         );
         assert!(result.is_err(), "expected Err for missing .apkg file");
@@ -318,8 +314,7 @@ mod tests {
             &mut col,
             ExportAnkiPackageRequest {
                 out_path: path.to_str().unwrap().into(),
-                options: None,
-                limit: None,
+                ..Default::default()
             },
         );
         assert!(result.is_ok(), "expected Ok for empty collection export");
@@ -335,8 +330,7 @@ mod tests {
             &mut col,
             ExportAnkiPackageRequest {
                 out_path: bad_path.to_str().unwrap().into(),
-                options: None,
-                limit: None,
+                ..Default::default()
             },
         );
         assert!(result.is_err(), "expected Err for invalid output path");
@@ -356,10 +350,7 @@ mod tests {
             &mut col,
             CsvMetadataRequest {
                 path: path.to_str().unwrap().into(),
-                delimiter: None,
-                notetype_id: None,
-                deck_id: None,
-                is_html: None,
+                ..Default::default()
             },
         )
         .unwrap();

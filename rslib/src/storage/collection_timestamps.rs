@@ -1,8 +1,6 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-use rusqlite::params;
-
 use super::SqliteStorage;
 use crate::collection::timestamps::CollectionTimestamps;
 use crate::prelude::*;
@@ -38,7 +36,7 @@ impl SqliteStorage {
     pub(crate) fn set_modified_time(&self, stamp: TimestampMillis) -> Result<()> {
         self.db
             .prepare_cached("update col set mod=?")?
-            .execute(params![stamp])?;
+            .execute([stamp])?;
         Ok(())
     }
 

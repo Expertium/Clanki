@@ -24,28 +24,18 @@ impl super::SqliteStorage {
             ("cards", Some(("revlog", "cid"))),
             ("revlog", None),
         ] {
-            self.setup_invalid_ids_table(source_table, max_valid_id, new_id)?;
+            self.db.execute_batch(&format!(
+                include_str!("invalid_ids_create.sql"),
+                source_table = source_table,
+                max_valid_id = max_valid_id,
+                new_id = new_id,
+            ))?;
             self.update_invalid_ids_from_table(source_table, "id")?;
             if let Some((target_table, id_column)) = foreign_table {
                 self.update_invalid_ids_from_table(target_table, id_column)?;
             }
         }
         self.db.execute(include_str!("invalid_ids_drop.sql"), [])?;
-        Ok(())
-    }
-
-    fn setup_invalid_ids_table(
-        &self,
-        source_table: &str,
-        max_valid_id: i64,
-        new_id: i64,
-    ) -> Result<()> {
-        self.db.execute_batch(&format!(
-            include_str!("invalid_ids_create.sql"),
-            source_table = source_table,
-            max_valid_id = max_valid_id,
-            new_id = new_id,
-        ))?;
         Ok(())
     }
 

@@ -12,12 +12,10 @@ use crate::progress::progress_to_proto;
 
 impl crate::services::CollectionService for Collection {
     fn check_database(&mut self) -> error::Result<anki_proto::collection::CheckDatabaseResponse> {
-        {
-            self.check_database()
-                .map(|problems| anki_proto::collection::CheckDatabaseResponse {
-                    problems: problems.to_i18n_strings(&self.tr),
-                })
-        }
+        self.check_database()
+            .map(|problems| anki_proto::collection::CheckDatabaseResponse {
+                problems: problems.to_i18n_strings(&self.tr),
+            })
     }
 
     fn get_undo_status(&mut self) -> error::Result<anki_proto::collection::UndoStatus> {

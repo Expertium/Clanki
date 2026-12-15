@@ -33,11 +33,7 @@ impl BackendCollectionService for Backend {
         &self,
         input: anki_proto::collection::CloseCollectionRequest,
     ) -> Result<()> {
-        let desired_version = if input.downgrade_to_schema11 {
-            Some(SchemaVersion::V11)
-        } else {
-            None
-        };
+        let desired_version = input.downgrade_to_schema11.then_some(SchemaVersion::V11);
 
         self.abort_media_sync_and_wait();
         let mut guard = self.lock_open_collection()?;
@@ -63,18 +59,16 @@ impl BackendCollectionService for Backend {
             task.join().unwrap()?;
         }
         // start the new backup
-        let created = if let Some(task) = col.maybe_backup(input.backup_folder, input.force)? {
-            if input.wait_for_completion {
-                drop(col_lock);
-                task.join().unwrap()?;
-            } else {
-                *task_lock = Some(task);
-            }
-            true
-        } else {
-            false
+        let Some(task) = col.maybe_backup(input.backup_folder, input.force)? else {
+            return Ok(false.into());
         };
-        Ok(created.into())
+        if input.wait_for_completion {
+            drop(col_lock);
+            task.join().unwrap()?;
+        } else {
+            *task_lock = Some(task);
+        }
+        Ok(true.into())
     }
 
     fn await_backup_completion(&self) -> Result<()> {

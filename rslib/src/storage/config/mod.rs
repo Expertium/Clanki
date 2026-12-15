@@ -59,7 +59,7 @@ impl SqliteStorage {
     pub(crate) fn get_config_prefix(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
         let mut end = prefix.to_string();
         assert_eq!(end.pop(), Some('_'));
-        end.push(std::char::from_u32('_' as u32 + 1).unwrap());
+        end.push('`');
         self.db
             .prepare_cached("select key, val from config where key > ? and key < ?")?
             .query_and_then(params![prefix, &end], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -106,10 +106,8 @@ impl SqliteStorage {
     pub(super) fn upgrade_config_to_schema14(&self) -> Result<()> {
         let conf = self
             .db
-            .query_row_and_then("select conf from col", [], |row| {
-                let conf: Result<HashMap<String, Value>> =
-                    serde_json::from_str(row.get_ref_unwrap(0).as_str()?).map_err(Into::into);
-                conf
+            .query_row_and_then("select conf from col", [], |row| -> Result<_> {
+                serde_json::from_str(row.get_ref_unwrap(0).as_str()?).map_err(Into::into)
             })?;
         self.set_all_config(conf, Usn(0), TimestampSecs(0))?;
         self.db.execute_batch("update col set conf=''")?;

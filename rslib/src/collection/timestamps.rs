@@ -40,11 +40,7 @@ impl Collection {
 
     pub fn changed_since_last_backup(&self) -> Result<bool> {
         let stamps = self.storage.get_collection_timestamps()?;
-        Ok(self
-            .state
-            .last_backup_modified
-            .map(|last_backup| last_backup != stamps.collection_change)
-            .unwrap_or(true))
+        Ok(self.state.last_backup_modified != Some(stamps.collection_change))
     }
 
     pub(crate) fn update_last_backup_timestamp(&mut self) -> Result<()> {

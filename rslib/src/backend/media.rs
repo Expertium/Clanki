@@ -13,11 +13,10 @@ impl crate::services::BackendMediaService for Backend {
         &self,
         input: AddMediaFromUrlRequest,
     ) -> error::Result<AddMediaFromUrlResponse> {
-        let rt = self.runtime_handle();
         let mut guard = self.col.lock().unwrap();
         let col = guard.as_mut().unwrap();
         let media = col.media()?;
-        let fut = async move {
+        self.runtime_handle().block_on(async move {
             let response = match retrieve_url(&input.url).await {
                 Ok((filename, data)) => {
                     media
@@ -34,7 +33,6 @@ impl crate::services::BackendMediaService for Backend {
                 },
             };
             Ok(response)
-        };
-        rt.block_on(fut)
+        })
     }
 }

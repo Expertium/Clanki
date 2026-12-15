@@ -23,19 +23,14 @@ pub struct HttpAnkiHubClient {
 
 impl HttpAnkiHubClient {
     pub fn new<S: Into<String>>(token: S, client: Client) -> HttpAnkiHubClient {
-        let endpoint = match env::var("ANKIHUB_APP_URL") {
-            Ok(url) => {
-                if let Ok(u) = Url::try_from(url.as_str()) {
-                    u.join("api/").unwrap().to_string()
-                } else {
-                    DEFAULT_API_URL.to_string()
-                }
-            }
-            Err(_) => DEFAULT_API_URL.to_string(),
-        };
+        let endpoint = env::var("ANKIHUB_APP_URL")
+            .ok()
+            .and_then(|url| Url::try_from(url.as_str()).ok())
+            .map(|u| u.join("api/").unwrap())
+            .unwrap_or_else(|| Url::try_from(DEFAULT_API_URL).unwrap());
         HttpAnkiHubClient {
             token: token.into(),
-            endpoint: Url::try_from(endpoint.as_str()).unwrap(),
+            endpoint,
             client,
         }
     }
