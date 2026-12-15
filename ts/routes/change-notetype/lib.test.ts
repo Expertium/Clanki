@@ -69,22 +69,15 @@ const exampleInfoSame = {
     },
 };
 
-function differentState(): ChangeNotetypeState {
+function stateFor(info: typeof exampleInfoDifferent): ChangeNotetypeState {
     return new ChangeNotetypeState(
         new NotetypeNames(exampleNames),
-        new ChangeNotetypeInfo(exampleInfoDifferent),
-    );
-}
-
-function sameState(): ChangeNotetypeState {
-    return new ChangeNotetypeState(
-        new NotetypeNames(exampleNames),
-        new ChangeNotetypeInfo(exampleInfoSame),
+        new ChangeNotetypeInfo(info),
     );
 }
 
 test("proto conversion", () => {
-    const state = differentState();
+    const state = stateFor(exampleInfoDifferent);
     expect(get(state.info).fields).toStrictEqual([0, 1, null]);
     expect(negativeOneToNull(state.dataForSaving().newFields)).toStrictEqual([
         0,
@@ -94,7 +87,7 @@ test("proto conversion", () => {
 });
 
 test("mapping", () => {
-    const state = differentState();
+    const state = stateFor(exampleInfoDifferent);
     expect(get(state.info).getNewName(MapContext.Field, 0)).toBe("Front");
     expect(get(state.info).getNewName(MapContext.Field, 1)).toBe("Back");
     expect(get(state.info).getNewName(MapContext.Field, 2)).toBe("Add Reverse");
@@ -119,15 +112,15 @@ test("mapping", () => {
 });
 
 test("unused", () => {
-    const state = differentState();
+    const state = stateFor(exampleInfoDifferent);
     expect(get(state.info).unusedItems(MapContext.Field)).toStrictEqual([]);
     state.setOldIndex(MapContext.Field, 0, 2);
     expect(get(state.info).unusedItems(MapContext.Field)).toStrictEqual(["Front"]);
 });
 
 test("unchanged", () => {
-    let state = differentState();
+    let state = stateFor(exampleInfoDifferent);
     expect(get(state.info).unchanged()).toBe(false);
-    state = sameState();
+    state = stateFor(exampleInfoSame);
     expect(get(state.info).unchanged()).toBe(true);
 });

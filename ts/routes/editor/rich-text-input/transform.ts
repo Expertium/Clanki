@@ -31,13 +31,12 @@ export function storedToFragment(storedHTML: string): DocumentFragment {
 }
 
 function adjustOutputFragment(fragment: DocumentFragment): void {
-    if (
-        fragment.hasChildNodes()
-        && nodeIsElement(fragment.lastChild!)
-        && nodeContainsInlineContent(fragment)
-        && fragment.lastChild!.tagName === "BR"
-    ) {
-        fragment.lastChild!.remove();
+    const lastChild = fragment.lastChild;
+    if (!lastChild || !nodeIsElement(lastChild)) {
+        return;
+    }
+    if (lastChild.tagName === "BR" && nodeContainsInlineContent(fragment)) {
+        lastChild.remove();
     }
 }
 

@@ -5,12 +5,6 @@ import { createDummyDoc } from "@tslib/parsing";
 
 const parser = new DOMParser();
 
-function removeTag(element: HTMLElement, tagName: string): void {
-    for (const elem of element.getElementsByTagName(tagName)) {
-        elem.remove();
-    }
-}
-
 const prohibitedTags = ["script", "link"];
 
 /**
@@ -19,10 +13,11 @@ const prohibitedTags = ["script", "link"];
  */
 function removeProhibitedTags(html: string): string {
     const doc = parser.parseFromString(createDummyDoc(html), "text/html");
-    const body = doc.body;
 
     for (const tag of prohibitedTags) {
-        removeTag(body, tag);
+        for (const elem of doc.body.getElementsByTagName(tag)) {
+            elem.remove();
+        }
     }
 
     return doc.body.innerHTML;

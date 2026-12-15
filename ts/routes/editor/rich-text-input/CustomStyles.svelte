@@ -37,6 +37,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 </script>
 
 <script lang="ts">
+    import { promiseWithResolver } from "@tslib/promise";
     import { getContext, setContext } from "svelte";
 
     import StyleLink from "./StyleLink.svelte";
@@ -49,11 +50,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     function register(id: string, object: StyleObject): void {
         styleMap.set(id, object);
-
-        if (resolvers.has(id)) {
-            resolvers.get(id)!(object);
-            resolvers.delete(id);
-        }
+        resolvers.get(id)?.(object);
+        resolvers.delete(id);
     }
 
     function deregister(id: string): void {
@@ -62,26 +60,19 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     setContext(customStylesKey, { register, deregister });
 
-    function waitForRegistration(id: string): Promise<StyleObject> {
-        let styleResolve: (element: StyleObject) => void;
-        const promise = new Promise<StyleObject>((resolve) => (styleResolve = resolve));
-
-        resolvers.set(id, styleResolve!);
+    function addStyle(style: StyleType): Promise<StyleObject> {
+        styles = [...styles, style];
+        const [promise, resolve] = promiseWithResolver<StyleObject>();
+        resolvers.set(style.id, resolve);
         return promise;
     }
 
     export function addStyleLink(id: string, href: string): Promise<StyleObject> {
-        styles.push({ id, type: "link", href });
-        styles = styles;
-
-        return waitForRegistration(id);
+        return addStyle({ id, type: "link", href });
     }
 
     export function addStyleTag(id: string): Promise<StyleObject> {
-        styles.push({ id, type: "style" });
-        styles = styles;
-
-        return waitForRegistration(id);
+        return addStyle({ id, type: "style" });
     }
 </script>
 

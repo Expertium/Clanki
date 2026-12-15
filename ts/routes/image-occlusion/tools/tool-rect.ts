@@ -62,23 +62,11 @@ export const drawRectangle = (canvas: fabric.Canvas): void => {
         if (!isDown) {
             return;
         }
-        const pointer = canvas.getPointer(o.e);
-        const x = pointer.x;
-        const y = pointer.y;
-
-        if (x < origX) {
-            rect.set({ originX: "right" });
-        } else {
-            rect.set({ originX: "left" });
-        }
-
-        if (y < origY) {
-            rect.set({ originY: "bottom" });
-        } else {
-            rect.set({ originY: "top" });
-        }
+        const { x, y } = canvas.getPointer(o.e);
 
         rect.set({
+            originX: x < origX ? "right" : "left",
+            originY: y < origY ? "bottom" : "top",
             width: Math.abs(x - rect.left),
             height: Math.abs(y - rect.top),
         });

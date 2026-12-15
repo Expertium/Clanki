@@ -13,13 +13,8 @@ export const changePreviewHTMLView = (): void => {
     const divElement = document.getElementById(divId)!;
     const textAreaElement = document.getElementById(textAreaId)! as HTMLTextAreaElement;
 
-    if (divElement.style.display == "none") {
-        divElement.style.display = "block";
-        textAreaElement.style.display = "none";
-        divElement.focus();
-    } else {
-        divElement.style.display = "none";
-        textAreaElement.style.display = "block";
-        textAreaElement.focus();
-    }
+    const showDiv = divElement.style.display == "none";
+    divElement.style.display = showDiv ? "block" : "none";
+    textAreaElement.style.display = showDiv ? "none" : "block";
+    (showDiv ? divElement : textAreaElement).focus();
 };

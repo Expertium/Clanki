@@ -198,6 +198,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         await tick();
     }
 
+    async function setBlock(value: boolean, overlay: () => void, floating: () => void) {
+        isBlock = value;
+        await updateBlockAttribute();
+        overlay();
+        floating();
+    }
+
     const acceptShortcut = "Enter";
     const newlineShortcut = "Shift+Enter";
 </script>
@@ -249,18 +256,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         <MathjaxButtons
                             {isBlock}
                             {isClozeField}
-                            on:setinline={async () => {
-                                isBlock = false;
-                                await updateBlockAttribute();
-                                positionOverlay();
-                                positionFloating();
-                            }}
-                            on:setblock={async () => {
-                                isBlock = true;
-                                await updateBlockAttribute();
-                                positionOverlay();
-                                positionFloating();
-                            }}
+                            on:setinline={() =>
+                                setBlock(false, positionOverlay, positionFloating)}
+                            on:setblock={() =>
+                                setBlock(true, positionOverlay, positionFloating)}
                             on:delete={async () => {
                                 if (activeImage) {
                                     placeCaretAfter(activeImage);

@@ -37,38 +37,20 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         for (const field of fields) {
             const content = field.editingArea?.content;
             const fieldHTML = content ? get(content) : "";
-
-            const matches: number[] = [];
             let match: RegExpMatchArray | null = null;
 
             while ((match = clozePattern.exec(fieldHTML))) {
-                matches.push(Number(match[1]));
+                highest = Math.max(highest, Number(match[1]));
             }
-
-            highest = Math.max(highest, ...matches);
         }
 
-        if (increment) {
-            highest++;
-        }
-
-        return Math.max(1, highest);
+        return Math.max(1, increment ? highest + 1 : highest);
     }
 
     const dispatch = createEventDispatcher();
 
-    async function onIncrementCloze(): Promise<void> {
-        const highestCloze = getCurrentHighestCloze(true);
-
-        dispatch("surround", {
-            prefix: `{{c${highestCloze}::`,
-            suffix: "}}",
-        });
-    }
-
-    async function onSameCloze(): Promise<void> {
-        const highestCloze = getCurrentHighestCloze(false);
-
+    function surroundCloze(increment: boolean): void {
+        const highestCloze = getCurrentHighestCloze(increment);
         dispatch("surround", {
             prefix: `{{c${highestCloze}::`,
             suffix: "}}",
@@ -92,7 +74,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             incrementKeyCombination,
         )})"
         {disabled}
-        on:click={onIncrementCloze}
+        on:click={() => surroundCloze(true)}
         --border-left-radius="5px"
     >
         <Icon icon={incrementClozeIcon} />
@@ -101,7 +83,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     <Shortcut
         keyCombination={incrementKeyCombination}
         event="keydown"
-        on:action={onIncrementCloze}
+        on:action={() => surroundCloze(true)}
     />
 
     <IconButton
@@ -109,11 +91,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             sameKeyCombination,
         )})"
         {disabled}
-        on:click={onSameCloze}
+        on:click={() => surroundCloze(false)}
         --border-right-radius="5px"
     >
         <Icon icon={clozeIcon} />
     </IconButton>
 
-    <Shortcut keyCombination={sameKeyCombination} {event} on:action={onSameCloze} />
+    <Shortcut
+        keyCombination={sameKeyCombination}
+        {event}
+        on:action={() => surroundCloze(false)}
+    />
 </ButtonGroup>

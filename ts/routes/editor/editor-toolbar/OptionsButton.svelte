@@ -23,13 +23,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     const { isLegacy } = context.get();
     let showFloating = false;
 
-    function toggleShrinkImages(_evt: MouseEvent): void {
+    function toggleShrinkImages(): void {
         $shrinkImagesByDefault = !$shrinkImagesByDefault;
         setColConfig("shrinkEditorImages", $shrinkImagesByDefault);
         showFloating = false;
     }
 
-    function toggleShowMathjax(_evt: MouseEvent): void {
+    function toggleShowMathjax(): void {
         mathjaxConfig.enabled = !mathjaxConfig.enabled;
         if (isLegacy) {
             bridgeCommand("toggleMathjax");
@@ -38,7 +38,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    function toggleCloseHTMLTags(_evt: MouseEvent): void {
+    function toggleCloseHTMLTags(): void {
         $closeHTMLTags = !$closeHTMLTags;
         setColConfig("closeHTMLTags", $closeHTMLTags);
         showFloating = false;
