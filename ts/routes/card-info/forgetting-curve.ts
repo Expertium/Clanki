@@ -11,7 +11,7 @@ import {
 } from "@generated/anki/stats_pb";
 import * as tr from "@generated/ftl";
 import { timeSpan } from "@tslib/time";
-import { axisBottom, axisLeft, line, max, min, pointer, scaleLinear, scaleTime, select } from "d3";
+import { axisBottom, axisLeft, bisectLeft, extent, line, pointer, scaleLinear, scaleTime, select } from "d3";
 import { type GraphBounds, setDataAvailable } from "../graphs/graph-helpers";
 import { hideTooltip, showTooltip } from "../graphs/tooltip-utils.svelte";
 
@@ -123,13 +123,15 @@ export async function withExactFsrs7Recall(
             states.set(Number(entry.time), entry.memoryState);
         }
     }
-    const exact = data.map((point) => ({ ...point }));
+    const exact: DataPoint[] = [];
     const curves = new Map<number, DataPoint[]>();
-    for (const point of exact) {
-        if (point.curveTime !== undefined && states.has(point.curveTime)) {
-            const points = curves.get(point.curveTime) ?? [];
-            points.push(point);
-            curves.set(point.curveTime, points);
+    for (const point of data) {
+        const copy = { ...point };
+        exact.push(copy);
+        if (copy.curveTime !== undefined && states.has(copy.curveTime)) {
+            const points = curves.get(copy.curveTime) ?? [];
+            points.push(copy);
+            curves.set(copy.curveTime, points);
         }
     }
     const times = [...curves.keys()];
@@ -198,13 +200,13 @@ export function chartCurve(
 /** The recall of `curve` at `days`, linear between its points. */
 export function rwkvRecallAt(curve: RwkvCurvePoints, days: number): number {
     const xs = curve.elapsedDays;
-    const high = xs.findIndex((x) => x >= days);
-    if (high <= 0) {
-        return curve.recall[high === 0 ? 0 : xs.length - 1];
+    const found = bisectLeft(xs, days);
+    if (found === xs.length || found === 0) {
+        return curve.recall[found === 0 && xs.length > 0 ? 0 : xs.length - 1];
     }
-    const low = high - 1;
-    const fraction = (days - xs[low]) / (xs[high] - xs[low]);
-    return curve.recall[low] + (curve.recall[high] - curve.recall[low]) * fraction;
+    const low = found - 1;
+    const fraction = (days - xs[low]) / (xs[found] - xs[low]);
+    return curve.recall[low] + (curve.recall[found] - curve.recall[low]) * fraction;
 }
 
 export interface DataPoint {
@@ -386,14 +388,14 @@ export function prepareData(
 
     const firstTime = Number(reviews[0].time);
     let s90 = segments.get(firstTime)?.s90 ?? points.s90 ?? 0;
+    // after the last review, the curve RWKV holds for the card now
+    const lastCurve = points.elapsedDays.length > 0
+        ? { recall: points.recall, s90: points.s90 ?? 0 }
+        : undefined;
     for (let index = 0; index < reviews.length; index++) {
         const reviewTime = Number(reviews[index].time);
         const sinceFirst = (reviewTime - firstTime) / 86400;
         const last = index === reviews.length - 1;
-        // after the last review, the curve RWKV holds for the card now
-        const lastCurve = points.elapsedDays.length > 0
-            ? { recall: points.recall, s90: points.s90 ?? 0 }
-            : undefined;
         const segment = last ? lastCurve : segments.get(reviewTime);
         if (segment) {
             s90 = segment.s90;
@@ -563,15 +565,12 @@ function drawForgettingCurve(
     svg.selectAll(".forgetting-curve-line").remove();
     svg.select(".hover-columns").remove();
 
-    const xMin = min(data, d => d.date);
-    const xMax = max(data, d => d.date);
+    const [xMin, xMax] = extent(data, (d) => d.date);
     const x = scaleTime()
         .domain([xMin!, xMax!])
         .range([bounds.marginLeft, bounds.width - bounds.marginRight]);
-    const yMin = Math.max(
-        0,
-        100 - 1.2 * (100 - Math.min(...data.map((d) => d.retrievability))),
-    );
+    const minRetrievability = data.reduce((m, d) => Math.min(m, d.retrievability), Infinity);
+    const yMin = Math.max(0, 100 - 1.2 * (100 - minRetrievability));
     const y = scaleLinear()
         .domain([yMin, 100])
         .range([bounds.height - bounds.marginBottom, bounds.marginTop]);
