@@ -50,18 +50,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     $: debouncer.schedule(() => {
         const cache = getCache($pageTheme.isDark, fontSize);
-        const entry = cache.get(mathjax);
-        if (entry) {
-            [converted, title] = entry;
-        } else {
-            const entry = convertMathjax(
+        let entry = cache.get(mathjax);
+        if (!entry) {
+            entry = convertMathjax(
                 unescapeSomeEntities(mathjax),
                 $pageTheme.isDark,
                 fontSize,
             );
-            [converted, title] = entry;
             cache.set(mathjax, entry);
         }
+        [converted, title] = entry;
     });
     $: empty = title === "MathJax";
     $: encoded = encodeURIComponent(converted);

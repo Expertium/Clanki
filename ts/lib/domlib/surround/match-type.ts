@@ -61,22 +61,6 @@ export class Match<T> implements MatchType<T> {
     }
 }
 
-class FakeMatch implements MatchType<never> {
-    public value = false;
-
-    remove(): void {
-        this.value = true;
-    }
-
-    clear(): void {
-        this.value = true;
-    }
-
-    setCache(): void {
-        // noop
-    }
-}
-
 /**
  * Turns the format.matcher into a function that can be used with `findAbove`.
  */
@@ -84,8 +68,8 @@ export function boolMatcher<T>(
     format: SurroundFormat<T>,
 ): (element: Element) => boolean {
     return function(element: Element): boolean {
-        const fake = new FakeMatch();
-        format.matcher(element as HTMLElement | SVGElement, fake);
-        return fake.value;
+        const match = new Match<T>();
+        format.matcher(element as HTMLElement | SVGElement, match);
+        return match.matches;
     };
 }

@@ -140,11 +140,7 @@ export class FormattingNode<T = never> extends TreeNode {
     matchLeaves: Match<T>[] = [];
 
     get firstLeaf(): Match<T> | null {
-        if (this.matchLeaves.length === 0) {
-            return null;
-        }
-
-        return this.matchLeaves[0];
+        return this.matchLeaves.length > 0 ? this.matchLeaves[0] : null;
     }
 
     /**
@@ -154,11 +150,9 @@ export class FormattingNode<T = never> extends TreeNode {
     hasMatchHoles = true;
 
     get closestAncestor(): Match<T> | null {
-        if (this.matchAncestors.length === 0) {
-            return null;
-        }
-
-        return this.matchAncestors[this.matchAncestors.length - 1];
+        return this.matchAncestors.length > 0
+            ? this.matchAncestors[this.matchAncestors.length - 1]
+            : null;
     }
 
     /**

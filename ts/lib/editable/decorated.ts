@@ -48,25 +48,13 @@ export class CustomElementArray extends Array<DecoratedElementConstructor> {
      * Transforms any decorated elements in input HTML from undecorated to stored state.
      */
     toStored(html: string): string {
-        let result = html;
-
-        for (const element of this) {
-            result = element.toStored(result);
-        }
-
-        return result;
+        return this.reduce((result, element) => element.toStored(result), html);
     }
 
     /**
      * Transforms any decorated elements in input HTML from stored to undecorated state.
      */
     toUndecorated(html: string): string {
-        let result = html;
-
-        for (const element of this) {
-            result = element.toUndecorated(result);
-        }
-
-        return result;
+        return this.reduce((result, element) => element.toUndecorated(result), html);
     }
 }

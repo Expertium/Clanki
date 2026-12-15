@@ -48,9 +48,7 @@ export function filterHTML(html: string, internal: boolean, extended: boolean): 
 function getFilterMode(internal: boolean, extended: boolean): FilterMode {
     if (internal) {
         return FilterMode.Internal;
-    } else if (extended) {
-        return FilterMode.Extended;
-    } else {
-        return FilterMode.Basic;
     }
+
+    return extended ? FilterMode.Extended : FilterMode.Basic;
 }

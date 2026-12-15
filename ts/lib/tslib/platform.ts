@@ -24,9 +24,8 @@ export function chromiumVersion(): number | null {
     }
 
     const chromeMatch = userAgent.match(/Chrome\/(\d+)/);
-    if (chromeMatch) {
-        return parseInt(chromeMatch[1], 10);
+    if (!chromeMatch) {
+        return null;
     }
-
-    return null; // Not a Chromium-based browser
+    return parseInt(chromeMatch[1], 10);
 }

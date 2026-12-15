@@ -12,8 +12,7 @@ import {
 
 async function getSettingJson(key: string, backendGetter: (key: string) => Promise<any>): Promise<any> {
     const decoder = new TextDecoder();
-    const json = decoder.decode((await backendGetter(key)).json);
-    return JSON.parse(json);
+    return JSON.parse(decoder.decode((await backendGetter(key)).json));
 }
 
 async function setSettingJson(

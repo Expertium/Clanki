@@ -75,25 +75,14 @@
 
     const { detach, position } = hostProps ?? context.get().getProps();
     const radius = "5px";
+    const buttonStyles: Record<ButtonPosition, string> = {
+        [ButtonPosition.Standalone]: `--border-left-radius: ${radius}; --border-right-radius: ${radius}; `,
+        [ButtonPosition.InlineStart]: `--border-left-radius: ${radius}; --border-right-radius: 0; `,
+        [ButtonPosition.Center]: "--border-left-radius: 0; --border-right-radius: 0; ",
+        [ButtonPosition.InlineEnd]: `--border-left-radius: 0; --border-right-radius: ${radius}; `,
+    };
 
-    function updateButtonStyle(position: ButtonPosition) {
-        switch (position) {
-            case ButtonPosition.Standalone:
-                style = `--border-left-radius: ${radius}; --border-right-radius: ${radius}; `;
-                break;
-            case ButtonPosition.InlineStart:
-                style = `--border-left-radius: ${radius}; --border-right-radius: 0; `;
-                break;
-            case ButtonPosition.Center:
-                style = "--border-left-radius: 0; --border-right-radius: 0; ";
-                break;
-            case ButtonPosition.InlineEnd:
-                style = `--border-left-radius: 0; --border-right-radius: ${radius}; `;
-                break;
-        }
-    }
-
-    $: updateButtonStyle($position);
+    $: style = buttonStyles[$position];
 </script>
 
 <!-- div is necessary to preserve item position -->

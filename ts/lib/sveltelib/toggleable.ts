@@ -13,23 +13,9 @@ export interface Toggleable extends Writable<boolean> {
 function toggleable(defaultValue: boolean): Toggleable {
     const store = writable(defaultValue) as Toggleable;
 
-    function toggle(): void {
-        store.update((value) => !value);
-    }
-
-    store.toggle = toggle;
-
-    function on(): void {
-        store.set(true);
-    }
-
-    store.on = on;
-
-    function off(): void {
-        store.set(false);
-    }
-
-    store.off = off;
+    store.toggle = (): void => store.update((value) => !value);
+    store.on = (): void => store.set(true);
+    store.off = (): void => store.set(false);
 
     return store;
 }

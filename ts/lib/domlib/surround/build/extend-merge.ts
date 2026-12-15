@@ -18,9 +18,7 @@ function mergePreviousTrees<T>(forest: TreeNode[], format: BuildFormat<T>): Tree
     let sibling = first.range.firstChild.previousSibling;
 
     while (sibling && merged.length === 1) {
-        const nodes = buildFromNode(sibling, format, []);
-
-        for (const node of nodes) {
+        for (const node of buildFromNode(sibling, format, [])) {
             merged = insertNode(node, merged, format);
         }
 
@@ -42,9 +40,7 @@ function mergeNextTrees<T>(forest: TreeNode[], format: BuildFormat<T>): TreeNode
     let sibling = last.range.lastChild.nextSibling;
 
     while (sibling && merged.length === 1) {
-        const nodes = buildFromNode(sibling, format, []);
-
-        for (const node of nodes) {
+        for (const node of buildFromNode(sibling, format, [])) {
             merged = appendNode(merged, node, format);
         }
 

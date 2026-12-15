@@ -15,13 +15,7 @@
 </script>
 
 <Row>
-    <h2>
-        {#if item.url}
-            {@html item.title}
-        {:else}
-            {@html item.title}
-        {/if}
-    </h2>
+    <h2>{@html item.title}</h2>
     {#if item.help}
         {#if item.global}
             <div class="icon">

@@ -23,22 +23,19 @@ export function compareLocations(
 
     for (let i = 0; i <= smallerLength; i++) {
         if (first.coordinates.length === i) {
-            if (second.coordinates.length === i) {
-                if (first.offset < second.offset) {
-                    return Position.Before;
-                } else if (first.offset > second.offset) {
-                    return Position.After;
-                } else {
-                    return Position.Equal;
-                }
+            if (second.coordinates.length !== i) {
+                return Position.Before;
             }
-            return Position.Before;
+            if (first.offset === second.offset) {
+                return Position.Equal;
+            }
+            return first.offset < second.offset ? Position.Before : Position.After;
         } else if (second.coordinates.length === i) {
             return Position.After;
-        } else if (first.coordinates[i] < second.coordinates[i]) {
-            return Position.Before;
-        } else if (first.coordinates[i] > second.coordinates[i]) {
-            return Position.After;
+        } else if (first.coordinates[i] !== second.coordinates[i]) {
+            return first.coordinates[i] < second.coordinates[i]
+                ? Position.Before
+                : Position.After;
         }
     }
 

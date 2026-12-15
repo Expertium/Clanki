@@ -9,13 +9,13 @@ import { nodeIsText } from "@tslib/dom";
 function length(node: Node): number {
     if (node instanceof CharacterData) {
         return node.length;
-    } else if (
+    }
+    if (
         node.nodeType === Node.DOCUMENT_TYPE_NODE
         || node.nodeType === Node.ATTRIBUTE_NODE
     ) {
         return 0;
     }
-
     return node.childNodes.length;
 }
 
@@ -75,12 +75,9 @@ function splitTextIfNecessary(text: Text, offset: number): Text {
 }
 
 export function splitPartiallySelected(range: Range): SplitRange {
-    let start: Node;
-    if (nodeIsText(range.startContainer)) {
-        start = splitTextIfNecessary(range.startContainer, range.startOffset);
-    } else {
-        start = range.startContainer.childNodes[range.startOffset];
-    }
+    const start = nodeIsText(range.startContainer)
+        ? splitTextIfNecessary(range.startContainer, range.startOffset)
+        : range.startContainer.childNodes[range.startOffset];
 
     let end: Node;
     if (nodeIsText(range.endContainer)) {

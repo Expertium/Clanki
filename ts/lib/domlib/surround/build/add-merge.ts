@@ -37,9 +37,9 @@ export function appendNode<T>(
 ): TreeNode[] {
     if (last instanceof FormattingNode) {
         return mergeAppendNode(initial, last, format);
-    } else {
-        return [...initial, last];
     }
+
+    return [...initial, last];
 }
 
 function mergeInsertNode<T>(
@@ -74,7 +74,7 @@ export function insertNode<T>(
 ): TreeNode[] {
     if (first instanceof FormattingNode) {
         return mergeInsertNode(first, tail, format);
-    } else {
-        return [first, ...tail];
     }
+
+    return [first, ...tail];
 }

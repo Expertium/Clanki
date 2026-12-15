@@ -21,10 +21,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     export let flash: () => void;
 
     const dispatch = createEventDispatcher();
-
-    function deleteTag(): void {
-        dispatch("tagdelete");
-    }
 </script>
 
 <TagWithTooltip
@@ -45,7 +41,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         class={hoverClass}
         on:click={(evt) => {
             if (!selectMode) {
-                deleteTag();
+                dispatch("tagdelete");
                 evt.stopPropagation();
             }
         }}
