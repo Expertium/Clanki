@@ -308,12 +308,10 @@ def showInfo(
         parent_widget = aqt.mw.app.activeWindow() or aqt.mw
     else:
         parent_widget = parent
-    if type == "warning":
-        icon = QMessageBox.Icon.Warning
-    elif type == "critical":
-        icon = QMessageBox.Icon.Critical
-    else:
-        icon = QMessageBox.Icon.Information
+    icon = {
+        "warning": QMessageBox.Icon.Warning,
+        "critical": QMessageBox.Icon.Critical,
+    }.get(type, QMessageBox.Icon.Information)
     mb = QMessageBox(parent_widget)
     if textFormat == "plain":
         mb.setTextFormat(Qt.TextFormat.PlainText)
@@ -357,8 +355,7 @@ def showText(
     copyBtn: bool = False,
     plain_text_edit: bool = False,
 ) -> tuple[QDialog, QDialogButtonBox] | None:
-    if not parent:
-        parent = aqt.mw.app.activeWindow() or aqt.mw
+    parent = parent or aqt.mw.app.activeWindow() or aqt.mw
     diag = QDialog(parent)
     diag.setWindowTitle(title)
     disable_help_button(diag)
@@ -411,8 +408,7 @@ def showText(
     if run:
         diag.exec()
         return None
-    else:
-        return diag, box
+    return diag, box
 
 
 def askUser(
@@ -424,10 +420,8 @@ def askUser(
     title: str = APP_NAME,
 ) -> bool:
     "Show a yes/no question. Return true if yes."
-    if not parent:
-        parent = aqt.mw.app.activeWindow()
-    if not msgfunc:
-        msgfunc = QMessageBox.question
+    parent = parent or aqt.mw.app.activeWindow()
+    msgfunc = msgfunc or QMessageBox.question
     sb = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
     if help:
         sb |= QMessageBox.StandardButton.Help
@@ -489,10 +483,7 @@ def askUserDialog(
     help: HelpPageArgument | None = None,
     title: str = APP_NAME,
 ) -> ButtonedDialog:
-    if not parent:
-        parent = aqt.mw
-    diag = ButtonedDialog(text, buttons, parent, help, title=title)
-    return diag
+    return ButtonedDialog(text, buttons, parent or aqt.mw, help, title=title)
 
 
 class GetTextDialog(QDialog):
@@ -544,12 +535,6 @@ class GetTextDialog(QDialog):
             qconnect(help_button.clicked, self.helpRequested)
         self.l.setFocus()
 
-    def accept(self) -> None:
-        return QDialog.accept(self)
-
-    def reject(self) -> None:
-        return QDialog.reject(self)
-
     def helpRequested(self) -> None:
         if self.help is not None:
             openHelp(self.help)
@@ -566,8 +551,7 @@ def getText(
     **kwargs: Any,
 ) -> tuple[str, int]:
     "Returns (string, succeeded)."
-    if not parent:
-        parent = aqt.mw.app.activeWindow() or aqt.mw
+    parent = parent or aqt.mw.app.activeWindow() or aqt.mw
     d = GetTextDialog(
         parent, prompt, help=help, edit=edit, default=default, title=title, **kwargs
     )
@@ -669,10 +653,7 @@ def show_credentials_dialog(
 
 def getOnlyText(*args: Any, **kwargs: Any) -> str:
     (s, r) = getText(*args, **kwargs)
-    if r:
-        return s
-    else:
-        return ""
+    return s if r else ""
 
 
 # fixme: these utilities could be combined into a single base class
@@ -680,8 +661,7 @@ def getOnlyText(*args: Any, **kwargs: Any) -> str:
 def chooseList(
     prompt: str, choices: list[str], startrow: int = 0, parent: Any | None = None
 ) -> int:
-    if not parent:
-        parent = aqt.mw.app.activeWindow()
+    parent = parent or aqt.mw.app.activeWindow()
     d = QDialog(parent)
     disable_help_button(d)
     d.setWindowModality(Qt.WindowModality.WindowModal)
@@ -917,43 +897,42 @@ def ensureWidgetInScreenBoundaries(widget: QWidget) -> None:
         widget.move(x, y)
 
 
-def saveState(widget: QFileDialog | QMainWindow, key: str) -> None:
+_StatefulWidget = QFileDialog | QMainWindow | QSplitter | QHeaderView
+
+
+def _save_state(widget: _StatefulWidget, kind: _QtStateKeyKind, key: str) -> None:
     assert aqt.mw.pm.profile is not None
-    key = _qt_state_key(_QtStateKeyKind.STATE, key)
-    aqt.mw.pm.profile[key] = widget.saveState()
+    aqt.mw.pm.profile[_qt_state_key(kind, key)] = widget.saveState()
+
+
+def _restore_state(widget: _StatefulWidget, kind: _QtStateKeyKind, key: str) -> None:
+    assert aqt.mw.pm.profile is not None
+    if data := aqt.mw.pm.profile.get(_qt_state_key(kind, key)):
+        widget.restoreState(data)
+
+
+def saveState(widget: QFileDialog | QMainWindow, key: str) -> None:
+    _save_state(widget, _QtStateKeyKind.STATE, key)
 
 
 def restoreState(widget: QFileDialog | QMainWindow, key: str) -> None:
-    assert aqt.mw.pm.profile is not None
-    key = _qt_state_key(_QtStateKeyKind.STATE, key)
-    if data := aqt.mw.pm.profile.get(key):
-        widget.restoreState(data)
+    _restore_state(widget, _QtStateKeyKind.STATE, key)
 
 
 def saveSplitter(widget: QSplitter, key: str) -> None:
-    assert aqt.mw.pm.profile is not None
-    key = _qt_state_key(_QtStateKeyKind.SPLITTER, key)
-    aqt.mw.pm.profile[key] = widget.saveState()
+    _save_state(widget, _QtStateKeyKind.SPLITTER, key)
 
 
 def restoreSplitter(widget: QSplitter, key: str) -> None:
-    assert aqt.mw.pm.profile is not None
-    key = _qt_state_key(_QtStateKeyKind.SPLITTER, key)
-    if data := aqt.mw.pm.profile.get(key):
-        widget.restoreState(data)
+    _restore_state(widget, _QtStateKeyKind.SPLITTER, key)
 
 
 def saveHeader(widget: QHeaderView, key: str) -> None:
-    assert aqt.mw.pm.profile is not None
-    key = _qt_state_key(_QtStateKeyKind.HEADER, key)
-    aqt.mw.pm.profile[key] = widget.saveState()
+    _save_state(widget, _QtStateKeyKind.HEADER, key)
 
 
 def restoreHeader(widget: QHeaderView, key: str) -> None:
-    assert aqt.mw.pm.profile is not None
-    key = _qt_state_key(_QtStateKeyKind.HEADER, key)
-    if state := aqt.mw.pm.profile.get(key):
-        widget.restoreState(state)
+    _restore_state(widget, _QtStateKeyKind.HEADER, key)
 
 
 def save_is_checked(widget: QCheckBox, key: str) -> None:
@@ -1051,25 +1030,11 @@ def show_in_folder(path: str) -> None:
         # If none of this list are installed, use a fallback. The fallback
         # might open the image in a web browser, image viewer or others,
         # depending on the users defaults.
-        file_managers = [
-            "nautilus",  # GNOME
-            "dolphin",  # KDE
-            "pcmanfm",  # LXDE
-            "thunar",  # XFCE
-            "nemo",  # Cinnamon
-            "caja",  # MATE
-        ]
-
-        available_file_manager = None
-
-        # Test if a file manager is installed and use it, fallback otherwise
-        for file_manager in file_managers:
-            if shutil.which(file_manager):
-                available_file_manager = file_manager
-                break
-
-        if available_file_manager:
-            subprocess.run([available_file_manager, path], check=False)
+        # GNOME, KDE, LXDE, XFCE, Cinnamon, MATE
+        file_managers = "nautilus dolphin pcmanfm thunar nemo caja".split()
+        file_manager = next((fm for fm in file_managers if shutil.which(fm)), None)
+        if file_manager:
+            subprocess.run([file_manager, path], check=False)
         else:
             # Just open the file in any other platform
             with no_bundled_libs():
@@ -1093,13 +1058,12 @@ def _show_in_folder_win32(path: str) -> None:
 
 
 def osascript_to_args(script: str):
-    args = [
+    return ["osascript"] + [
         item
         for line in script.splitlines()
         for item in ("-e", line.strip())
         if line.strip()
     ]
-    return ["osascript"] + args
 
 
 def shortcut(key: str) -> str:
@@ -1123,10 +1087,8 @@ def downArrow() -> str:
 
 
 def current_window() -> QWidget | None:
-    if widget := QApplication.focusWidget():
-        return widget.window()
-    else:
-        return None
+    widget = QApplication.focusWidget()
+    return widget.window() if widget else None
 
 
 def send_to_trash(path: Path) -> None:
