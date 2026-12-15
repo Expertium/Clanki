@@ -63,22 +63,18 @@ enum BinIndex {
     Filtered = 4,
 }
 
-function totalsForBin(bin: BinType): number[] {
-    const total = [0, 0, 0, 0, 0];
+function computeBinStats(bin: BinType) {
+    const totals = [0, 0, 0, 0, 0];
     for (const entry of bin) {
-        total[BinIndex.Mature] += entry[1].mature;
-        total[BinIndex.Young] += entry[1].young;
-        total[BinIndex.Relearn] += entry[1].relearn;
-        total[BinIndex.Learn] += entry[1].learn;
-        total[BinIndex.Filtered] += entry[1].filtered;
+        totals[BinIndex.Mature] += entry[1].mature;
+        totals[BinIndex.Young] += entry[1].young;
+        totals[BinIndex.Relearn] += entry[1].relearn;
+        totals[BinIndex.Learn] += entry[1].learn;
+        totals[BinIndex.Filtered] += entry[1].filtered;
     }
-
-    return total;
-}
-
-/** eg idx=0 is mature count, idx=1 is mature+young count, etc */
-function cumulativeBinValue(bin: BinType, idx: number): number {
-    return sum(totalsForBin(bin).slice(0, idx + 1));
+    // eg cumulative[0] is mature count, cumulative[1] is mature+young count
+    const cumulative = totals.map((_, idx) => sum(totals.slice(0, idx + 1)));
+    return { totals, cumulative };
 }
 
 export function renderReviews(
@@ -136,6 +132,11 @@ export function renderReviews(
         .domain(x.domain() as any)
         .thresholds(thresholds)(sourceMap.entries() as any);
 
+    const binStats = new Map(
+        bins.map((b) => [b as unknown as BinType, computeBinStats(b as unknown as BinType)] as const),
+    );
+    const statsForBin = (b: BinType) => binStats.get(b)!;
+
     // empty graph?
     const totalDays = sum(bins, (bin) => bin.length);
     if (!totalDays) {
@@ -164,7 +165,7 @@ export function renderReviews(
         }
     };
 
-    const yMax = max(bins, (b: Bin<any, any>) => cumulativeBinValue(b, 4))!;
+    const yMax = max(bins, (b: Bin<any, any>) => statsForBin(b).cumulative[4])!;
     const y = scaleLinear()
         .range([bounds.height - bounds.marginBottom, bounds.marginTop])
         .domain([0, yMax])
@@ -232,7 +233,7 @@ export function renderReviews(
         const startDay = isFirstBin ? originalXMin : Math.floor(d.x0!);
         const endDay = d.x1! === 0 ? 1 : d.x1!;
         const day = dayLabel(startDay, endDay);
-        const totals = totalsForBin(d);
+        const totals = statsForBin(d).totals;
         const dayTotal = valueLabel(sum(totals));
         let buf = `<table><tr><td>${day}</td><td align=end>${dayTotal}</td></tr>`;
         const lines: [BinIndex | null, string][] = [
@@ -266,8 +267,8 @@ export function renderReviews(
             .attr("width", barWidth)
             .transition(trans)
             .attr("x", (d: any) => x(d.x0))
-            .attr("y", (d: any) => y(cumulativeBinValue(d, idx))!)
-            .attr("height", (d: any) => y(0)! - y(cumulativeBinValue(d, idx))!)
+            .attr("y", (d: any) => y(statsForBin(d).cumulative[idx])!)
+            .attr("height", (d: any) => y(0)! - y(statsForBin(d).cumulative[idx])!)
             .attr("fill", (d: any) => binColor(idx)(d.x0));
     };
 
@@ -291,7 +292,7 @@ export function renderReviews(
 
     // cumulative area
 
-    const areaCounts = bins.map((d: any) => cumulativeBinValue(d, 4));
+    const areaCounts = bins.map((d: any) => statsForBin(d).cumulative[4]);
     areaCounts.unshift(0);
     const areaData = cumsum(areaCounts);
     const yCumMax = areaData.slice(-1)[0];
@@ -375,7 +376,7 @@ export function renderReviews(
                 return m[0];
             })
             .domain(x.domain() as any)(sourceData.reviewCount.entries() as any);
-        const totalReviews = sum(countBins, (bin) => cumulativeBinValue(bin as any, 4));
+        const totalReviews = sum(countBins, (bin) => computeBinStats(bin as any).cumulative[4]);
         const totalSecs = total / 1000;
         const avgSecs = totalSecs / totalReviews;
         const cardsPerMin = (totalReviews * 60) / totalSecs;
