@@ -17,7 +17,6 @@ use crate::decks::Deck;
 use crate::prelude::*;
 use crate::scheduler::fsrs::params::ignore_revlogs_before_ms_or_none;
 use crate::scheduler::fsrs::HISTORICAL_RETENTION;
-use crate::search::FieldSearchMode;
 use crate::search::Node;
 use crate::search::PropertyKind;
 use crate::search::SearchNode;
@@ -229,49 +228,33 @@ fn home_deck_fsrs_preset(
     Ok(FsrsPreset::from_deck_config(&config, deck))
 }
 
-fn node_uses_exact_fsrs_metric(node: &Node) -> bool {
+fn node_any(node: &Node, predicate: fn(&SearchNode) -> bool) -> bool {
     match node {
-        Node::Not(inner) => node_uses_exact_fsrs_metric(inner),
-        Node::Group(nodes) => nodes.iter().any(node_uses_exact_fsrs_metric),
-        Node::Search(SearchNode::Property {
-            kind:
-                PropertyKind::Retrievability(_)
-                | PropertyKind::RwkvRetrievability(_)
-                | PropertyKind::RwkvCurveRetrievability(_)
-                | PropertyKind::Stability(_)
-                | PropertyKind::Difficulty(_),
-            ..
-        }) => true,
+        Node::Not(inner) => node_any(inner, predicate),
+        Node::Group(nodes) => nodes.iter().any(|node| node_any(node, predicate)),
+        Node::Search(search) => predicate(search),
         _ => false,
     }
+}
+
+fn node_uses_exact_fsrs_metric(node: &Node) -> bool {
+    node_any(node, |search| {
+        matches!(
+            search,
+            SearchNode::Property {
+                kind: PropertyKind::Retrievability(_)
+                    | PropertyKind::RwkvRetrievability(_)
+                    | PropertyKind::RwkvCurveRetrievability(_)
+                    | PropertyKind::Stability(_)
+                    | PropertyKind::Difficulty(_),
+                ..
+            }
+        )
+    })
 }
 
 fn node_uses_first_grade(node: &Node) -> bool {
-    match node {
-        Node::Not(inner) => node_uses_first_grade(inner),
-        Node::Group(nodes) => nodes.iter().any(node_uses_first_grade),
-        Node::Search(SearchNode::FirstGrade(_)) => true,
-        _ => false,
-    }
-}
-
-fn node_uses_regex(node: &Node) -> bool {
-    match node {
-        Node::Not(inner) => node_uses_regex(inner),
-        Node::Group(nodes) => nodes.iter().any(node_uses_regex),
-        Node::Search(
-            SearchNode::Regex(_)
-            | SearchNode::Tag {
-                mode: FieldSearchMode::Regex,
-                ..
-            }
-            | SearchNode::SingleField {
-                mode: FieldSearchMode::Regex,
-                ..
-            },
-        ) => true,
-        _ => false,
-    }
+    node_any(node, |search| matches!(search, SearchNode::FirstGrade(_)))
 }
 
 /// The FSRS preset of each card of a set of cards.
@@ -294,15 +277,13 @@ pub(crate) struct FsrsPresetsByCard {
 impl FsrsPresetsByCard {
     fn insert(&mut self, card_id: CardId, preset: FsrsPreset) -> Result<u32> {
         let key = (preset.id.clone(), preset.desired_retention.to_bits());
-        let index = match self.index_by_preset.get(&key) {
-            Some(index) => *index,
-            None => {
-                let index =
-                    u32::try_from(self.presets.len()).or_invalid("too many FSRS presets")?;
-                self.presets.push(preset);
-                self.index_by_preset.insert(key, index);
-                index
-            }
+        let index = if let Some(&index) = self.index_by_preset.get(&key) {
+            index
+        } else {
+            let index = u32::try_from(self.presets.len()).or_invalid("too many FSRS presets")?;
+            self.presets.push(preset);
+            self.index_by_preset.insert(key, index);
+            index
         };
         self.index_by_card.insert(card_id, index);
         Ok(index)
@@ -420,76 +401,50 @@ impl Collection {
         card: &Card,
     ) -> Result<Option<FsrsPreset>> {
         self.fsrs_preset_overlay_cache()?;
-        if let Some(preset) = self
-            .state
-            .fsrs_preset_overlay_cache
-            .as_ref()
-            .and_then(|cache| cache.card_to_preset.get(&card.id))
-            .and_then(|preset_id| {
-                self.state
+        let cache = self.state.fsrs_preset_overlay_cache.as_ref().unwrap();
+        let cached_preset = cache
+            .card_to_preset
+            .get(&card.id)
+            .and_then(|preset_id| cache.presets.get(preset_id))
+            .cloned();
+        if let Some(preset) = cached_preset {
+            return Ok(Some(preset));
+        }
+        if cache.cards_without_preset.contains(&card.id) || cache.rules.is_empty() {
+            return Ok(None);
+        }
+        let rules = cache.rules.clone();
+
+        let start = Instant::now();
+        for rule in rules {
+            if self.fsrs_preset_rule_matches_card(card.id, rule.node)? {
+                let preset = self
+                    .state
                     .fsrs_preset_overlay_cache
                     .as_ref()
-                    .and_then(|cache| cache.presets.get(preset_id))
-            })
-        {
-            return Ok(Some(preset.clone()));
-        }
-
-        let no_overlay_match = self
-            .state
-            .fsrs_preset_overlay_cache
-            .as_ref()
-            .map(|cache| cache.cards_without_preset.contains(&card.id))
-            .unwrap_or_default();
-        if !no_overlay_match {
-            let start = Instant::now();
-            let rules = self
-                .state
-                .fsrs_preset_overlay_cache
-                .as_ref()
-                .map(|cache| cache.rules.clone())
-                .unwrap_or_default();
-            for rule in rules {
-                if self.fsrs_preset_rule_matches_card(card.id, rule.node)? {
-                    let preset = self
-                        .state
-                        .fsrs_preset_overlay_cache
-                        .as_ref()
-                        .and_then(|cache| cache.presets.get(&rule.preset_id))
-                        .or_invalid("FSRS preset rule references an unknown preset")?
-                        .clone();
-                    if let Some(cache) = self.state.fsrs_preset_overlay_cache.as_mut() {
-                        cache.card_to_preset.insert(card.id, rule.preset_id);
-                    }
-                    tracing::debug!(
-                        card_id = card.id.0,
-                        preset_id = ?preset.id,
-                        elapsed_ms = start.elapsed().as_secs_f64() * 1000.0,
-                        "resolved FSRS preset overlay rule for card"
-                    );
-                    return Ok(Some(preset));
+                    .and_then(|cache| cache.presets.get(&rule.preset_id))
+                    .or_invalid("FSRS preset rule references an unknown preset")?
+                    .clone();
+                if let Some(cache) = self.state.fsrs_preset_overlay_cache.as_mut() {
+                    cache.card_to_preset.insert(card.id, rule.preset_id);
                 }
-            }
-            if let Some(cache) = self.state.fsrs_preset_overlay_cache.as_mut() {
-                if !cache.rules.is_empty() {
-                    cache.cards_without_preset.insert(card.id);
-                }
-            }
-            if !self
-                .state
-                .fsrs_preset_overlay_cache
-                .as_ref()
-                .map(|cache| cache.rules.is_empty())
-                .unwrap_or(true)
-            {
                 tracing::debug!(
                     card_id = card.id.0,
+                    preset_id = ?preset.id,
                     elapsed_ms = start.elapsed().as_secs_f64() * 1000.0,
-                    "no FSRS preset overlay rule matched card"
+                    "resolved FSRS preset overlay rule for card"
                 );
+                return Ok(Some(preset));
             }
         }
-
+        if let Some(cache) = self.state.fsrs_preset_overlay_cache.as_mut() {
+            cache.cards_without_preset.insert(card.id);
+        }
+        tracing::debug!(
+            card_id = card.id.0,
+            elapsed_ms = start.elapsed().as_secs_f64() * 1000.0,
+            "no FSRS preset overlay rule matched card"
+        );
         Ok(None)
     }
 
@@ -638,7 +593,6 @@ impl Collection {
             if unresolved.is_empty() {
                 break;
             }
-            let rule_uses_regex = node_uses_regex(&rule.node);
             let rule_search = rule.search;
             let rule_preset_id = rule.preset_id;
             if !evaluated_rule_searches.insert(rule_search.clone()) {
@@ -646,7 +600,6 @@ impl Collection {
                     rule_index,
                     preset_id = rule_preset_id,
                     search = rule_search,
-                    uses_regex = rule_uses_regex,
                     matched = 0,
                     remaining = unresolved.len(),
                     "skipped duplicate FSRS preset overlay rule search for card batch"
@@ -674,7 +627,6 @@ impl Collection {
                 rule_index,
                 preset_id = rule_preset_id,
                 search = rule_search,
-                uses_regex = rule_uses_regex,
                 matched = matched_card_ids.len(),
                 remaining = unresolved.len(),
                 elapsed_ms = rule_start.elapsed().as_secs_f64() * 1000.0,
@@ -755,13 +707,11 @@ impl Collection {
                 rule.min_interval_days
                     .into_iter()
                     .chain(rule.max_interval_days)
-                    .all(|value| value.is_finite()),
-                "FSRS simulator preset rule has invalid interval bounds"
-            );
-            require!(
-                rule.min_interval_days
-                    .zip(rule.max_interval_days)
-                    .map_or(true, |(min, max)| min <= max),
+                    .all(f32::is_finite)
+                    && rule
+                        .min_interval_days
+                        .zip(rule.max_interval_days)
+                        .map_or(true, |(min, max)| min <= max),
                 "FSRS simulator preset rule has invalid interval bounds"
             );
         }
@@ -788,6 +738,33 @@ mod test {
     use crate::deckconfig::FsrsVersion;
     use crate::scheduler::fsrs::memory_state::fsrs_current_retrievability_for_state;
     use crate::tests::NoteAdder;
+
+    fn addon_preset(id: &str, name: &str) -> AddonFsrsPreset {
+        AddonFsrsPreset {
+            id: format!("addon:test:{id}"),
+            name: name.into(),
+            fsrs_version: AddonFsrsVersion::Six,
+            params: vec![1.0; 21],
+            desired_retention: 0.81,
+            historical_retention: 0.71,
+            ignore_revlogs_before_date: String::new(),
+        }
+    }
+
+    fn rule(search: &str, preset_id: &str) -> FsrsPresetRule {
+        FsrsPresetRule {
+            search: search.into(),
+            preset_id: format!("addon:test:{preset_id}"),
+        }
+    }
+
+    fn overlay(presets: Vec<AddonFsrsPreset>, rules: Vec<FsrsPresetRule>) -> FsrsPresetOverlay {
+        FsrsPresetOverlay {
+            presets,
+            rules,
+            simulator_rules: Vec::new(),
+        }
+    }
 
     #[test]
     fn fsrs_preset_is_derived_from_deck_config() -> Result<()> {
@@ -899,8 +876,7 @@ mod test {
         // overrides the desired retention
         let mut col = Collection::new();
         col.update_default_deck_config(|config| config.desired_retention = 0.9);
-        let other = col.get_or_create_normal_deck("other")?;
-        let mut other = other.clone();
+        let mut other = col.get_or_create_normal_deck("other")?;
         other.normal_mut()?.desired_retention = Some(0.8);
         col.update_deck(&mut other)?;
         let default_note = NoteAdder::basic(&mut col).add(&mut col);
@@ -930,16 +906,7 @@ mod test {
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
             &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:rep-route".into(),
-                    name: "Rep Route".into(),
-                    fsrs_version: AddonFsrsVersion::Six,
-                    params: vec![1.0; 21],
-                    desired_retention: 0.81,
-                    historical_retention: 0.71,
-                    ignore_revlogs_before_date: String::new(),
-                }],
-                rules: Vec::new(),
+                presets: vec![addon_preset("rep-route", "Rep Route")],
                 simulator_rules: vec![FsrsPresetSimulatorRule {
                     preset_id: "addon:test:rep-route".into(),
                     search: Some("tag:medical".into()),
@@ -948,6 +915,7 @@ mod test {
                     min_interval_days: Some(10.0),
                     max_interval_days: Some(30.0),
                 }],
+                ..Default::default()
             },
         )?;
 
@@ -969,22 +937,14 @@ mod test {
     fn fsrs_preset_overlay_rejects_invalid_simulator_rule_bounds() {
         let mut col = Collection::new();
         let result = col.build_fsrs_preset_overlay_cache_from_overlay(FsrsPresetOverlay {
-            presets: vec![AddonFsrsPreset {
-                id: "addon:test:rep-route".into(),
-                name: "Rep Route".into(),
-                fsrs_version: AddonFsrsVersion::Six,
-                params: vec![1.0; 21],
-                desired_retention: 0.81,
-                historical_retention: 0.71,
-                ignore_revlogs_before_date: String::new(),
-            }],
-            rules: Vec::new(),
+            presets: vec![addon_preset("rep-route", "Rep Route")],
             simulator_rules: vec![FsrsPresetSimulatorRule {
                 preset_id: "addon:test:rep-route".into(),
                 min_reps: Some(8),
                 max_reps: Some(7),
                 ..Default::default()
             }],
+            ..Default::default()
         });
 
         assert!(result.is_err());
@@ -994,22 +954,14 @@ mod test {
     fn fsrs_preset_overlay_rejects_invalid_simulator_rule_interval_bounds() {
         let mut col = Collection::new();
         let result = col.build_fsrs_preset_overlay_cache_from_overlay(FsrsPresetOverlay {
-            presets: vec![AddonFsrsPreset {
-                id: "addon:test:interval-route".into(),
-                name: "Interval Route".into(),
-                fsrs_version: AddonFsrsVersion::Six,
-                params: vec![1.0; 21],
-                desired_retention: 0.81,
-                historical_retention: 0.71,
-                ignore_revlogs_before_date: String::new(),
-            }],
-            rules: Vec::new(),
+            presets: vec![addon_preset("interval-route", "Interval Route")],
             simulator_rules: vec![FsrsPresetSimulatorRule {
                 preset_id: "addon:test:interval-route".into(),
                 min_interval_days: Some(30.0),
                 max_interval_days: Some(10.0),
                 ..Default::default()
             }],
+            ..Default::default()
         });
 
         assert!(result.is_err());
@@ -1019,21 +971,13 @@ mod test {
     fn fsrs_preset_overlay_rejects_invalid_simulator_rule_search() {
         let mut col = Collection::new();
         let result = col.build_fsrs_preset_overlay_cache_from_overlay(FsrsPresetOverlay {
-            presets: vec![AddonFsrsPreset {
-                id: "addon:test:route".into(),
-                name: "Route".into(),
-                fsrs_version: AddonFsrsVersion::Six,
-                params: vec![1.0; 21],
-                desired_retention: 0.81,
-                historical_retention: 0.71,
-                ignore_revlogs_before_date: String::new(),
-            }],
-            rules: Vec::new(),
+            presets: vec![addon_preset("route", "Route")],
             simulator_rules: vec![FsrsPresetSimulatorRule {
                 preset_id: "addon:test:route".into(),
                 search: Some("prop:r>0.9".into()),
                 ..Default::default()
             }],
+            ..Default::default()
         });
 
         assert!(result.is_err());
@@ -1048,39 +992,23 @@ mod test {
         let card = col.get_first_card();
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![
+            &overlay(
+                vec![
                     AddonFsrsPreset {
-                        id: "addon:test:first".into(),
-                        name: "First".into(),
                         fsrs_version: AddonFsrsVersion::Seven,
                         params: vec![1.0; 34],
-                        desired_retention: 0.81,
-                        historical_retention: 0.71,
-                        ignore_revlogs_before_date: String::new(),
+                        ..addon_preset("first", "First")
                     },
                     AddonFsrsPreset {
-                        id: "addon:test:second".into(),
-                        name: "Second".into(),
                         fsrs_version: AddonFsrsVersion::Seven,
                         params: vec![2.0; 34],
                         desired_retention: 0.82,
                         historical_retention: 0.72,
-                        ignore_revlogs_before_date: String::new(),
+                        ..addon_preset("second", "Second")
                     },
                 ],
-                rules: vec![
-                    FsrsPresetRule {
-                        search: "front".into(),
-                        preset_id: "addon:test:first".into(),
-                    },
-                    FsrsPresetRule {
-                        search: "front".into(),
-                        preset_id: "addon:test:second".into(),
-                    },
-                ],
-                simulator_rules: Vec::new(),
-            },
+                vec![rule("front", "first"), rule("front", "second")],
+            ),
         )?;
 
         let preset = col.fsrs_preset_for_card(&card)?;
@@ -1116,22 +1044,16 @@ mod test {
 
             col.set_config(
                 FSRS_PRESET_OVERLAY_CONFIG_KEY,
-                &FsrsPresetOverlay {
-                    presets: vec![AddonFsrsPreset {
-                        id: "addon:test:old".into(),
-                        name: "Old".into(),
+                &overlay(
+                    vec![AddonFsrsPreset {
                         fsrs_version,
                         params,
                         desired_retention: 0.82,
                         historical_retention: 0.72,
-                        ignore_revlogs_before_date: String::new(),
+                        ..addon_preset("old", "Old")
                     }],
-                    rules: vec![FsrsPresetRule {
-                        search: "front".into(),
-                        preset_id: "addon:test:old".into(),
-                    }],
-                    simulator_rules: Vec::new(),
-                },
+                    vec![rule("front", "old")],
+                ),
             )?;
 
             let preset = col.fsrs_preset_for_card(&card)?;
@@ -1152,22 +1074,16 @@ mod test {
         let card = col.get_first_card();
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:six".into(),
-                    name: "Six".into(),
+            &overlay(
+                vec![AddonFsrsPreset {
                     fsrs_version: AddonFsrsVersion::Six,
                     params: vec![2.0; 34],
                     desired_retention: 0.82,
                     historical_retention: 0.72,
-                    ignore_revlogs_before_date: String::new(),
+                    ..addon_preset("six", "Six")
                 }],
-                rules: vec![FsrsPresetRule {
-                    search: "front".into(),
-                    preset_id: "addon:test:six".into(),
-                }],
-                simulator_rules: Vec::new(),
-            },
+                vec![rule("front", "six")],
+            ),
         )?;
 
         assert_eq!(col.fsrs_preset_for_card(&card)?.params, vec![2.0; 34]);
@@ -1188,22 +1104,10 @@ mod test {
             assert!(col
                 .set_config(
                     FSRS_PRESET_OVERLAY_CONFIG_KEY,
-                    &FsrsPresetOverlay {
-                        presets: vec![AddonFsrsPreset {
-                            id: "addon:test:first".into(),
-                            name: "First".into(),
-                            fsrs_version: AddonFsrsVersion::Six,
-                            params: vec![1.0; 21],
-                            desired_retention: 0.81,
-                            historical_retention: 0.71,
-                            ignore_revlogs_before_date: String::new(),
-                        }],
-                        rules: vec![FsrsPresetRule {
-                            search: search.into(),
-                            preset_id: "addon:test:first".into(),
-                        }],
-                        simulator_rules: Vec::new(),
-                    },
+                    &overlay(
+                        vec![addon_preset("first", "First")],
+                        vec![rule(search, "first")],
+                    ),
                 )
                 .is_err());
         }
@@ -1218,22 +1122,10 @@ mod test {
         assert!(col
             .set_config(
                 FSRS_PRESET_OVERLAY_CONFIG_KEY,
-                &FsrsPresetOverlay {
-                    presets: vec![AddonFsrsPreset {
-                        id: "addon:test:first".into(),
-                        name: "First".into(),
-                        fsrs_version: AddonFsrsVersion::Six,
-                        params: vec![1.0; 21],
-                        desired_retention: 0.81,
-                        historical_retention: 0.71,
-                        ignore_revlogs_before_date: String::new(),
-                    }],
-                    rules: vec![FsrsPresetRule {
-                        search: "front".into(),
-                        preset_id: "addon:test:missing".into(),
-                    }],
-                    simulator_rules: Vec::new(),
-                },
+                &overlay(
+                    vec![addon_preset("first", "First")],
+                    vec![rule("front", "missing")],
+                ),
             )
             .is_err());
         Ok(())
@@ -1282,22 +1174,14 @@ mod test {
 
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:medical".into(),
-                    name: "Medical".into(),
+            &overlay(
+                vec![AddonFsrsPreset {
                     fsrs_version: AddonFsrsVersion::Seven,
                     params: overlay_params,
-                    desired_retention: 0.81,
-                    historical_retention: 0.71,
-                    ignore_revlogs_before_date: String::new(),
+                    ..addon_preset("medical", "Medical")
                 }],
-                rules: vec![FsrsPresetRule {
-                    search: "tag:medical".into(),
-                    preset_id: "addon:test:medical".into(),
-                }],
-                simulator_rules: Vec::new(),
-            },
+                vec![rule("tag:medical", "medical")],
+            ),
         )?;
 
         assert_eq!(col.search_cards(&query, SortMode::NoOrder)?, vec![card.id]);
@@ -1311,22 +1195,10 @@ mod test {
         let card = col.get_first_card();
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:tagged".into(),
-                    name: "Tagged".into(),
-                    fsrs_version: AddonFsrsVersion::Six,
-                    params: vec![1.0; 21],
-                    desired_retention: 0.81,
-                    historical_retention: 0.71,
-                    ignore_revlogs_before_date: String::new(),
-                }],
-                rules: vec![FsrsPresetRule {
-                    search: "tag:medical".into(),
-                    preset_id: "addon:test:tagged".into(),
-                }],
-                simulator_rules: Vec::new(),
-            },
+            &overlay(
+                vec![addon_preset("tagged", "Tagged")],
+                vec![rule("tag:medical", "tagged")],
+            ),
         )?;
 
         assert!(matches!(
@@ -1350,22 +1222,10 @@ mod test {
 
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:front".into(),
-                    name: "Front".into(),
-                    fsrs_version: AddonFsrsVersion::Six,
-                    params: vec![1.0; 21],
-                    desired_retention: 0.81,
-                    historical_retention: 0.71,
-                    ignore_revlogs_before_date: String::new(),
-                }],
-                rules: vec![FsrsPresetRule {
-                    search: "front".into(),
-                    preset_id: "addon:test:front".into(),
-                }],
-                simulator_rules: Vec::new(),
-            },
+            &overlay(
+                vec![addon_preset("front", "Front")],
+                vec![rule("front", "front")],
+            ),
         )?;
 
         let cache = col.fsrs_preset_overlay_cache()?;
@@ -1387,22 +1247,10 @@ mod test {
         col.add_tags_to_notes(&[tagged_note.id], "medical")?;
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:tagged".into(),
-                    name: "Tagged".into(),
-                    fsrs_version: AddonFsrsVersion::Six,
-                    params: vec![1.0; 21],
-                    desired_retention: 0.81,
-                    historical_retention: 0.71,
-                    ignore_revlogs_before_date: String::new(),
-                }],
-                rules: vec![FsrsPresetRule {
-                    search: "tag:medical".into(),
-                    preset_id: "addon:test:tagged".into(),
-                }],
-                simulator_rules: Vec::new(),
-            },
+            &overlay(
+                vec![addon_preset("tagged", "Tagged")],
+                vec![rule("tag:medical", "tagged")],
+            ),
         )?;
 
         let cids = col.search_cards("", SortMode::NoOrder)?;
@@ -1434,39 +1282,17 @@ mod test {
         col.add_tags_to_notes(&[tagged_note.id], "medical")?;
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![
+            &overlay(
+                vec![
+                    addon_preset("first", "First"),
                     AddonFsrsPreset {
-                        id: "addon:test:first".into(),
-                        name: "First".into(),
-                        fsrs_version: AddonFsrsVersion::Six,
-                        params: vec![1.0; 21],
-                        desired_retention: 0.81,
-                        historical_retention: 0.71,
-                        ignore_revlogs_before_date: String::new(),
-                    },
-                    AddonFsrsPreset {
-                        id: "addon:test:second".into(),
-                        name: "Second".into(),
-                        fsrs_version: AddonFsrsVersion::Six,
-                        params: vec![1.0; 21],
                         desired_retention: 0.82,
                         historical_retention: 0.72,
-                        ignore_revlogs_before_date: String::new(),
+                        ..addon_preset("second", "Second")
                     },
                 ],
-                rules: vec![
-                    FsrsPresetRule {
-                        search: "tag:medical".into(),
-                        preset_id: "addon:test:first".into(),
-                    },
-                    FsrsPresetRule {
-                        search: "tag:medical".into(),
-                        preset_id: "addon:test:second".into(),
-                    },
-                ],
-                simulator_rules: Vec::new(),
-            },
+                vec![rule("tag:medical", "first"), rule("tag:medical", "second")],
+            ),
         )?;
 
         let cards = col.all_cards_for_search("")?;
@@ -1498,22 +1324,10 @@ mod test {
         col.add_tags_to_notes(&[tagged_note.id], "medical")?;
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:tagged".into(),
-                    name: "Tagged".into(),
-                    fsrs_version: AddonFsrsVersion::Six,
-                    params: vec![1.0; 21],
-                    desired_retention: 0.81,
-                    historical_retention: 0.71,
-                    ignore_revlogs_before_date: String::new(),
-                }],
-                rules: vec![FsrsPresetRule {
-                    search: "tag:medical".into(),
-                    preset_id: "addon:test:tagged".into(),
-                }],
-                simulator_rules: Vec::new(),
-            },
+            &overlay(
+                vec![addon_preset("tagged", "Tagged")],
+                vec![rule("tag:medical", "tagged")],
+            ),
         )?;
 
         let cards = col.all_cards_for_search("")?;
@@ -1551,22 +1365,10 @@ mod test {
         let card = col.get_first_card();
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
-            &FsrsPresetOverlay {
-                presets: vec![AddonFsrsPreset {
-                    id: "addon:test:tagged".into(),
-                    name: "Tagged".into(),
-                    fsrs_version: AddonFsrsVersion::Six,
-                    params: vec![1.0; 21],
-                    desired_retention: 0.81,
-                    historical_retention: 0.71,
-                    ignore_revlogs_before_date: String::new(),
-                }],
-                rules: vec![FsrsPresetRule {
-                    search: "tag:medical".into(),
-                    preset_id: "addon:test:tagged".into(),
-                }],
-                simulator_rules: Vec::new(),
-            },
+            &overlay(
+                vec![addon_preset("tagged", "Tagged")],
+                vec![rule("tag:medical", "tagged")],
+            ),
         )?;
         col.fsrs_preset_overlay_cache()?;
 
