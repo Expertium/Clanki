@@ -125,16 +125,18 @@ def _route_gap(
     return worst
 
 
+def _corners(area: QRect, size: QSize) -> list[QPoint]:
+    last_x = area.left() + max(area.width() - size.width(), 0)
+    last_y = area.top() + max(area.height() - size.height(), 0)
+    return [QPoint(x, y) for x in (area.left(), last_x) for y in (area.top(), last_y)]
+
+
 def _far_corners(area: QRect, size: QSize, cursor: QPoint) -> list[QPoint]:
     """The spots for a widget of `size` inside `area` that leave the cursor
     as far off as the room allows. Pure, so the rule that the button can
     never be reached is pinned without a mouse
     (spec review.four-button-notice)."""
-    last_x = area.left() + max(area.width() - size.width(), 0)
-    last_y = area.top() + max(area.height() - size.height(), 0)
-    corners = [
-        QPoint(x, y) for x in (area.left(), last_x) for y in (area.top(), last_y)
-    ]
+    corners = _corners(area, size)
     gaps = [_cursor_gap(QRect(spot, size), cursor) for spot in corners]
     farthest = max(gaps)
     # any corner nearly as far away as the farthest one, so that the button
@@ -154,11 +156,7 @@ def _flee_route(
     where it is, the spot it is at being returned twice, so that it never
     moves towards the cursor. Pure, so the rule that the button can never be
     reached is pinned without a mouse (spec review.four-button-notice)."""
-    last_x = area.left() + max(area.width() - size.width(), 0)
-    last_y = area.top() + max(area.height() - size.height(), 0)
-    corners = [
-        QPoint(x, y) for x in (area.left(), last_x) for y in (area.top(), last_y)
-    ]
+    corners = _corners(area, size)
     standing = _cursor_gap(QRect(start, size), cursor)
     # staying where it is stands as one of the routes, so a flight that would
     # carry the button closer to the cursor than it stands already is never
@@ -385,9 +383,7 @@ def should_show(mw: aqt.AnkiQt) -> bool:
     """True the first time, and always in a development build, where the
     notice comes back on every switch for testing
     (spec review.four-button-notice)."""
-    if _development_build():
-        return True
-    return not mw.pm.meta.get(SHOWN_KEY, False)
+    return _development_build() or not mw.pm.meta.get(SHOWN_KEY, False)
 
 
 def mark_shown(mw: aqt.AnkiQt) -> None:

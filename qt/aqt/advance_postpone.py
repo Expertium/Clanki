@@ -108,13 +108,10 @@ def add_rwkv_curves(
     ready, no model) every card counts as one without a curve."""
     from aqt.rwkv_scheduler import rwkv_stored_curves_for_cards
 
-    curves = rwkv_stored_curves_for_cards(mw, card_ids)
+    ids, packed = rwkv_stored_curves_for_cards(mw, card_ids) or ((), b"")
     del request.rwkv_curve_card_ids[:]
-    request.rwkv_curves = b""
-    if curves is not None:
-        ids, packed = curves
-        request.rwkv_curve_card_ids.extend(ids)
-        request.rwkv_curves = packed
+    request.rwkv_curve_card_ids.extend(ids)
+    request.rwkv_curves = packed
 
 
 def gather_plan(

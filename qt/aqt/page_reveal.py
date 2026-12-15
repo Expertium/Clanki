@@ -117,17 +117,23 @@ class PageReveal:
         # things the held pages wait for besides themselves
         self._blockers = 0
 
+    def _entry(self, web: AnkiWebView) -> _Held | None:
+        return self._held.get(id(web)) or self._released.get(id(web))
+
+    def _track(self, web: AnkiWebView, entry: _Held) -> None:
+        self._held[id(web)] = entry
+        self._released.pop(id(web), None)
+        self._restart_timer()
+
     def hold(self, web: AnkiWebView) -> str:
         """`web` is about to load a held page. Returns the page's token."""
         self._count += 1
         entry = _Held(web, f"h{self._count}")
         # a height asked for while the page was expected (the state change
         # measures the bottom bar before the screen draws it)
-        if previous := self._held.get(id(web)) or self._released.get(id(web)):
+        if previous := self._entry(web):
             entry.fit_height = previous.fit_height
-        self._held[id(web)] = entry
-        self._released.pop(id(web), None)
-        self._restart_timer()
+        self._track(web, entry)
         return entry.token
 
     def expect(self, web: AnkiWebView) -> None:
@@ -136,9 +142,7 @@ class PageReveal:
         for it too. A page that is not held, or none within HOLD_TIMEOUT_MS,
         ends the wait."""
         self._count += 1
-        self._held[id(web)] = _Held(web, f"e{self._count}", load_pending=False)
-        self._released.pop(id(web), None)
-        self._restart_timer()
+        self._track(web, _Held(web, f"e{self._count}", load_pending=False))
 
     def holding(self) -> bool:
         return bool(self._held)
@@ -186,8 +190,7 @@ class PageReveal:
     def load_started(self, web: AnkiWebView) -> None:
         """`web` starts to load a page: the held page announced by hold(),
         or else a page that is not held."""
-        entry = self._held.get(id(web)) or self._released.get(id(web))
-        if entry is not None and entry.load_pending:
+        if (entry := self._entry(web)) and entry.load_pending:
             entry.load_pending = False
             return
         self._released.pop(id(web), None)
@@ -203,10 +206,9 @@ class PageReveal:
     def load_instead(self, web: AnkiWebView, token: str) -> None:
         """The held page `token` of `web` could not be drawn into the open
         page: it is loaded instead, still held."""
-        for entry in (self._held.get(id(web)), self._released.get(id(web))):
-            if entry is not None and entry.token == token:
-                entry.into_open_page = False
-                entry.load_pending = True
+        if (entry := self._entry(web)) and entry.token == token:
+            entry.into_open_page = False
+            entry.load_pending = True
 
     def is_held(self, web: AnkiWebView) -> bool:
         return id(web) in self._held
@@ -215,15 +217,14 @@ class PageReveal:
         """The DOM of a held page is done: `message` is its token and its
         height, `<token>:<height>`."""
         token, _, height = message.partition(":")
-        for entry in (self._held.get(id(web)), self._released.get(id(web))):
-            if entry is not None and entry.token == token and height.isdigit():
-                entry.height = int(height)
-        if (entry := self._released.get(id(web))) and entry.token == token:
+        entry = self._entry(web)
+        if entry is None or entry.token != token:
+            return
+        if height.isdigit():
+            entry.height = int(height)
+        if self._released.get(id(web)) is entry:
             del self._released[id(web)]
             self._show(entry)
-            return
-        entry = self._held.get(id(web))
-        if entry is None or entry.token != token:
             return
         entry.dom_done = True
         if entry.ready_at_dom_done:
@@ -243,8 +244,7 @@ class PageReveal:
         """If `web` holds a page, it takes that page's height when the page
         is shown, and this returns True. Resizing the bottom bar before its
         new page shows would show the old page at the new height."""
-        entry = self._held.get(id(web)) or self._released.get(id(web))
-        if entry is None:
+        if (entry := self._entry(web)) is None:
             return False
         entry.fit_height = True
         return True

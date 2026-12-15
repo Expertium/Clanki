@@ -26,6 +26,21 @@ from aqt.progress import ProgressUpdate
 from aqt.qt import QWidget
 
 
+def _report_failure(future: Future, op: CollectionOp[Any] | QueryOp[Any]) -> bool:
+    """Pass the operation's exception on, rethrowing a BaseException like
+    SystemExit; returns True if the failure was handled."""
+    if exception := future.exception():
+        if isinstance(exception, Exception):
+            if op._failure:
+                op._failure(exception)
+            else:
+                show_exception(parent=op._parent, exception=exception)
+            return True
+        # BaseException like SystemExit; rethrow it
+        future.result()
+    return False
+
+
 class HasChangesProperty(Protocol):
     changes: OpChanges
 
@@ -122,18 +137,8 @@ class CollectionOp(Generic[ResultWithChanges]):
         def wrapped_done(future: Future) -> None:
             assert mw
             mw._decrease_background_ops()
-            # did something go wrong?
-            if exception := future.exception():
-                if isinstance(exception, Exception):
-                    if self._failure:
-                        self._failure(exception)
-                    else:
-                        show_exception(parent=self._parent, exception=exception)
-                    return
-                else:
-                    # BaseException like SystemExit; rethrow it
-                    future.result()
-
+            if _report_failure(future, self):
+                return
             result = future.result()
             try:
                 if self._success:
@@ -275,19 +280,8 @@ class QueryOp(Generic[T]):
             mw._decrease_background_ops()
             if isinstance(future.exception(), _CollectionClosedBeforeOp):
                 return
-            # did something go wrong?
-            if exception := future.exception():
-                if isinstance(exception, Exception):
-                    if self._failure:
-                        self._failure(exception)
-                    else:
-                        show_exception(parent=self._parent, exception=exception)
-                    return
-                else:
-                    # BaseException like SystemExit; rethrow it
-                    future.result()
-
-            self._success(future.result())
+            if not _report_failure(future, self):
+                self._success(future.result())
 
         self._run(mw, wrapped_op, wrapped_done)
 

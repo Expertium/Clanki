@@ -42,10 +42,7 @@ class NotetypeChooser(QHBoxLayout):
         QHBoxLayout.__init__(self)
         self._widget = widget  # type: ignore
         self.mw = mw
-        if on_button_activated:
-            self.on_button_activated = on_button_activated
-        else:
-            self.on_button_activated = self.choose_notetype
+        self.on_button_activated = on_button_activated or self.choose_notetype
         self._setup_ui(show_label=show_prefix_label)
         gui_hooks.state_did_reset.append(self.reset_state)
         gui_hooks.operation_did_execute.append(self.on_operation_did_execute)
@@ -134,7 +131,6 @@ class NotetypeChooser(QHBoxLayout):
         # theoretically this should not be necessary, as we're listening to
         # resets
         self._ensure_selected_notetype_valid()
-
         return self._selected_notetype_id
 
     @selected_notetype_id.setter
