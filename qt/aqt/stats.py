@@ -31,6 +31,25 @@ from aqt.utils import (
 from aqt.webview import LegacyStatsWebView
 
 
+def _stats_pdf_path(parent: QDialog) -> str | None:
+    stamp = time.strftime("-%Y-%m-%d@%H-%M-%S.pdf", time.localtime(time.time()))
+    return getSaveFile(
+        parent,
+        title=tr.statistics_save_pdf(),
+        dir_description="stats",
+        key="stats",
+        ext=".pdf",
+        fname=f"anki-{tr.statistics_stats()}{stamp}",
+    )
+
+
+def _save_stats_pdf(web: Any, path: str) -> None:
+    page = web.page()
+    assert page is not None
+    page.printToPdf(path)
+    tooltip(tr.statistics_saved())
+
+
 class NewDeckStats(QDialog):
     """New deck stats."""
 
@@ -104,17 +123,7 @@ class NewDeckStats(QDialog):
         ).run_in_background()
 
     def _imagePath(self) -> str | None:
-        name = time.strftime("-%Y-%m-%d@%H-%M-%S.pdf", time.localtime(time.time()))
-        name = f"anki-{tr.statistics_stats()}{name}"
-        file = getSaveFile(
-            self,
-            title=tr.statistics_save_pdf(),
-            dir_description="stats",
-            key="stats",
-            ext=".pdf",
-            fname=name,
-        )
-        return file
+        return _stats_pdf_path(self)
 
     def saveImage(self) -> None:
         path = self._imagePath()
@@ -125,11 +134,8 @@ class NewDeckStats(QDialog):
         # final PDF will have a white background, making the text and graphs
         # unreadable. A simple fix for now is to scroll to the top of the
         # page first.
-        def after_scroll(arg: Any) -> None:
-            form_web_page = self.form.web.page()
-            assert form_web_page is not None
-            form_web_page.printToPdf(path)
-            tooltip(tr.statistics_saved())
+        def after_scroll(_arg: Any) -> None:
+            _save_stats_pdf(self.form.web, path)
 
         self.form.web.evalWithCallback("window.scrollTo(0, 0);", after_scroll)
 
@@ -215,26 +221,13 @@ class DeckStats(QDialog):
         callback()
 
     def _imagePath(self) -> str | None:
-        name = time.strftime("-%Y-%m-%d@%H-%M-%S.pdf", time.localtime(time.time()))
-        name = f"anki-{tr.statistics_stats()}{name}"
-        file = getSaveFile(
-            self,
-            title=tr.statistics_save_pdf(),
-            dir_description="stats",
-            key="stats",
-            ext=".pdf",
-            fname=name,
-        )
-        return file
+        return _stats_pdf_path(self)
 
     def saveImage(self) -> None:
         path = self._imagePath()
         if not path:
             return
-        form_web_page = self.form.web.page()
-        assert form_web_page is not None
-        form_web_page.printToPdf(path)
-        tooltip(tr.statistics_saved())
+        _save_stats_pdf(self.form.web, path)
 
     def changePeriod(self, n: int) -> None:
         self.period = n

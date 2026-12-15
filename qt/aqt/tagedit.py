@@ -36,14 +36,10 @@ class TagEdit(QLineEdit):
     def setCol(self, col: Collection) -> None:
         "Set the current col, updating list of available tags."
         self.col = col
-        if self.type == 0:
-            pass
-        else:
-            l = list(d.name for d in self.col.decks.all_names_and_ids())
-            self.model.setStringList(l)
-
-    def focusInEvent(self, evt: QFocusEvent | None) -> None:
-        QLineEdit.focusInEvent(self, evt)
+        if self.type != 0:
+            self.model.setStringList(
+                [d.name for d in self.col.decks.all_names_and_ids()]
+            )
 
     def keyPressEvent(self, evt: QKeyEvent | None) -> None:
         assert evt is not None
@@ -64,14 +60,12 @@ class TagEdit(QLineEdit):
                 self.showCompleter()
             index = self._completer.currentIndex()
             popup.setCurrentIndex(index)
-            cur_row = index.row()
-            if not self._completer.setCurrentRow(cur_row + 1):
+            if not self._completer.setCurrentRow(index.row() + 1):
                 self._completer.setCurrentRow(0)
             return
         if evt.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return) and popup.isVisible():
             # apply first completion if no suggestion selected
-            selected_row = popup.currentIndex().row()
-            if selected_row == -1:
+            if popup.currentIndex().row() == -1:
                 self._completer.setCurrentRow(0)
                 index = self._completer.currentIndex()
                 popup.setCurrentIndex(index)
@@ -128,8 +122,7 @@ class TagCompleter(QCompleter):
     def splitPath(self, tags: str | None) -> list[str]:
         assert tags is not None
         assert self.edit.col is not None
-        stripped_tags = tags.strip()
-        stripped_tags = re.sub("  +", " ", stripped_tags)
+        stripped_tags = re.sub("  +", " ", tags.strip())
         self.tags = self.edit.col.tags.split(stripped_tags)
         self.tags.append("")
         p = self.edit.cursorPosition()
@@ -147,10 +140,7 @@ class TagCompleter(QCompleter):
     def pathFromIndex(self, idx: QModelIndex) -> str:
         if self.cursor is None:
             return self.edit.text()
-        ret = QCompleter.pathFromIndex(self, idx)
-        self.tags[self.cursor] = ret
-        try:
+        self.tags[self.cursor] = QCompleter.pathFromIndex(self, idx)
+        if "" in self.tags:
             self.tags.remove("")
-        except ValueError:
-            pass
         return f"{' '.join(self.tags)} "

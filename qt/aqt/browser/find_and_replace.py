@@ -140,7 +140,8 @@ class FindAndReplaceDialog(QDialog):
         assert parent_widget is not None
 
         # tags?
-        if self.form.field.currentIndex() == 1:
+        field_index = self.form.field.currentIndex()
+        if field_index == 1:
             op = find_and_replace_tag(
                 parent=parent_widget,
                 note_ids=self.note_ids,
@@ -151,10 +152,7 @@ class FindAndReplaceDialog(QDialog):
             )
         else:
             # fields
-            if self.form.field.currentIndex() == 0:
-                field = None
-            else:
-                field = self.field_names[self.form.field.currentIndex()]
+            field = None if field_index == 0 else self.field_names[field_index]
 
             op = find_and_replace(
                 parent=parent_widget,

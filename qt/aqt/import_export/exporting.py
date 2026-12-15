@@ -68,11 +68,8 @@ class ExportDialog(QDialog):
             0, [f"{e.name()} (.{e.extension})" for e in self.exporter_classes]
         )
         qconnect(self.frm.format.activated, self.exporter_changed)
-        if self.nids is None and not did:
-            # file>export defaults to colpkg
-            default_exporter_idx = 1
-        else:
-            default_exporter_idx = 0
+        # file>export defaults to colpkg
+        default_exporter_idx = 1 if self.nids is None and not did else 0
         self.frm.format.setCurrentIndex(default_exporter_idx)
         self.exporter_changed(default_exporter_idx)
         # deck list
@@ -163,12 +160,11 @@ class ExportDialog(QDialog):
         )
 
     def current_deck_id(self) -> DeckId | None:
-        return (deck := self.current_deck()) and DeckId(deck.id) or None
+        return DeckId(deck.id) if (deck := self.current_deck()) and deck.id else None
 
     def current_deck(self) -> DeckNameId | None:
-        if self.exporter.show_deck_list:
-            if idx := self.frm.deck.currentIndex():
-                return self.all_decks[idx - 1]
+        if self.exporter.show_deck_list and (idx := self.frm.deck.currentIndex()):
+            return self.all_decks[idx - 1]
         return None
 
     def filename(self) -> str:
@@ -197,14 +193,10 @@ class ExportOptions:
     parent: QWidget | None = None
 
 
-def _export_parent(mw: aqt.main.AnkiQt, options: ExportOptions) -> QWidget:
-    return options.parent or mw
-
-
 def _show_exported_tooltip(
     mw: aqt.main.AnkiQt, options: ExportOptions, message: str
 ) -> None:
-    tooltip(message, parent=_export_parent(mw, options))
+    tooltip(message, parent=options.parent or mw)
 
 
 class Exporter(ABC):
@@ -243,7 +235,7 @@ class ColpkgExporter(Exporter):
         from aqt import rwkv_scheduler
 
         options = gui_hooks.exporter_will_export(options, self)
-        parent = _export_parent(mw, options)
+        parent = options.parent or mw
 
         def reopen() -> None:
             mw.reopen()
@@ -293,7 +285,7 @@ class ApkgExporter(Exporter):
 
     def export(self, mw: aqt.main.AnkiQt, options: ExportOptions) -> None:
         options = gui_hooks.exporter_will_export(options, self)
-        parent = _export_parent(mw, options)
+        parent = options.parent or mw
 
         def on_success(count: int) -> None:
             gui_hooks.exporter_did_export(options, self)
@@ -330,7 +322,7 @@ class NoteCsvExporter(Exporter):
 
     def export(self, mw: aqt.main.AnkiQt, options: ExportOptions) -> None:
         options = gui_hooks.exporter_will_export(options, self)
-        parent = _export_parent(mw, options)
+        parent = options.parent or mw
 
         def on_success(count: int) -> None:
             gui_hooks.exporter_did_export(options, self)
@@ -362,7 +354,7 @@ class CardCsvExporter(Exporter):
 
     def export(self, mw: aqt.main.AnkiQt, options: ExportOptions) -> None:
         options = gui_hooks.exporter_will_export(options, self)
-        parent = _export_parent(mw, options)
+        parent = options.parent or mw
 
         def on_success(count: int) -> None:
             gui_hooks.exporter_did_export(options, self)

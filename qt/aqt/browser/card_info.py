@@ -53,11 +53,12 @@ class CardInfoDialog(QDialog):
         super().__init__(parent)
         self.mw = mw
         self._on_close = on_close
-        self._card_id: CardId | None = card.id if card else None
+        card_id = card.id if card else None
+        self._card_id: CardId | None = card_id
         self.GEOMETRY_KEY = geometry_key or self.GEOMETRY_KEY
         if window_title:
             self.setWindowTitle(window_title)
-        self._setup_ui(card.id if card else None)
+        self._setup_ui(card_id)
         self.show()
 
     def _setup_ui(self, card_id: CardId | None) -> None:
@@ -109,23 +110,19 @@ class CardInfoDialog(QDialog):
         info["config"] = config
 
         info["config"].pop("name", None)
-        info["deck"].pop("name", None)
-        info["deck"].pop("desc", None)
-        info["deck"].pop("usn", None)
-        info.pop("usn", None)
-        info.pop("cardType", None)
-        info.pop("notetype", None)
-        info.pop("preset", None)
+        for key in ("name", "desc", "usn"):
+            info["deck"].pop(key, None)
+        for key in ("usn", "cardType", "notetype", "preset"):
+            info.pop(key, None)
 
         info["cardRow"] = aqt.mw.col.db.execute(
             f"SELECT * FROM cards WHERE id == {card_id} ORDER BY id DESC"
         )[0]
 
-        new_revlog = [
-            {"row": revlog, "info": card_info_review}
-            for revlog, card_info_review in zip(revlog, info.get("revlog", []))
+        info["revlog"] = [
+            {"row": row, "info": review}
+            for row, review in zip(revlog, info.get("revlog", []))
         ]
-        info["revlog"] = new_revlog
         info["rollover"] = aqt.mw.col.get_config("rollover")
 
         clipboard = QApplication.clipboard()
