@@ -14,7 +14,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import partial
-from typing import Any, Literal, Match, Union, cast
+from typing import Any, Literal, Match, cast
 
 import aqt
 import aqt.browser
@@ -441,10 +441,13 @@ class Reviewer:
         if callable(eval_js := getattr(bottom_web, "eval", None)):
             eval_js(f"globalThis.setReviewerTransitionActive?.({json.dumps(active)});")
 
-    def _finish_qa_transition(self) -> None:
+    def _repaint_web(self) -> None:
         self.web.update()
         if callable(repaint := getattr(self.web, "repaint", None)):
             repaint()
+
+    def _finish_qa_transition(self) -> None:
+        self._repaint_web()
         self._set_bottom_transition_active(False)
         self._qa_transition_active = False
 
@@ -925,32 +928,45 @@ class Reviewer:
         self._auto_advance_to_answer_if_enabled()
         self._run_after_question_shown_callbacks()
 
-    def _auto_advance_to_answer_if_enabled(self) -> None:
+    def _auto_advance_timer(
+        self, conf_key: str, timeout: Callable[[], None]
+    ) -> QTimer | None:
         self._clear_auto_advance_timers()
-        if self.auto_advance_enabled:
-            conf = self.mw.col.decks.config_dict_for_deck_id(
-                self.card.current_deck_id()
-            )
-            if conf["secondsToShowQuestion"]:
-                self._show_answer_timer = self.mw.progress.timer(
-                    int(conf["secondsToShowQuestion"] * 1000),
-                    self._on_show_answer_timeout,
-                    repeat=False,
-                    parent=self.mw,
-                )
+        if not self.auto_advance_enabled:
+            return None
+        conf = self.mw.col.decks.config_dict_for_deck_id(self.card.current_deck_id())
+        if not (seconds := conf[conf_key]):
+            return None
+        return self.mw.progress.timer(
+            int(seconds * 1000),
+            timeout,
+            repeat=False,
+            parent=self.mw,
+        )
 
-    def _on_show_answer_timeout(self) -> None:
+    def _auto_advance_timeout_config(self) -> dict | None:
         if self.card is None:
-            return
+            return None
         conf = self.mw.col.decks.config_dict_for_deck_id(self.card.current_deck_id())
         if conf["waitForAudio"] and av_player.current_player:
-            return
+            return None
         if (
             not self.auto_advance_enabled
             or not self.mw.app.focusWidget()
             or self.mw.app.focusWidget().window() != self.mw
         ):
             self.auto_advance_enabled = False
+            return None
+        return conf
+
+    def _auto_advance_to_answer_if_enabled(self) -> None:
+        self._show_answer_timer = self._auto_advance_timer(
+            "secondsToShowQuestion", self._on_show_answer_timeout
+        )
+
+    def _on_show_answer_timeout(self) -> None:
+        conf = self._auto_advance_timeout_config()
+        if conf is None:
             return
         try:
             question_action = list(QuestionAction)[conf["questionAction"]]
@@ -998,10 +1014,7 @@ class Reviewer:
         c = self.card
         a = c.answer()
         # play audio?
-        if c.autoplay():
-            sounds = c.answer_av_tags()
-        else:
-            sounds = []
+        sounds = c.answer_av_tags() if c.autoplay() else []
         gui_hooks.reviewer_will_play_answer_sounds(c, sounds)
         gui_hooks.av_player_will_play_tags(sounds, self.state, self)
         av_player.play_tags(sounds)
@@ -1030,31 +1043,13 @@ class Reviewer:
         self._auto_advance_to_question_if_enabled()
 
     def _auto_advance_to_question_if_enabled(self) -> None:
-        self._clear_auto_advance_timers()
-        if self.auto_advance_enabled:
-            conf = self.mw.col.decks.config_dict_for_deck_id(
-                self.card.current_deck_id()
-            )
-            if conf["secondsToShowAnswer"]:
-                self._show_question_timer = self.mw.progress.timer(
-                    int(conf["secondsToShowAnswer"] * 1000),
-                    self._on_show_question_timeout,
-                    repeat=False,
-                    parent=self.mw,
-                )
+        self._show_question_timer = self._auto_advance_timer(
+            "secondsToShowAnswer", self._on_show_question_timeout
+        )
 
     def _on_show_question_timeout(self) -> None:
-        if self.card is None:
-            return
-        conf = self.mw.col.decks.config_dict_for_deck_id(self.card.current_deck_id())
-        if conf["waitForAudio"] and av_player.current_player:
-            return
-        if (
-            not self.auto_advance_enabled
-            or not self.mw.app.focusWidget()
-            or self.mw.app.focusWidget().window() != self.mw
-        ):
-            self.auto_advance_enabled = False
+        conf = self._auto_advance_timeout_config()
+        if conf is None:
             return
         try:
             answer_action = list(AnswerAction)[conf["answerAction"]]
@@ -1073,6 +1068,10 @@ class Reviewer:
 
     # Answering a card
     ############################################################
+
+    def _update_undo_actions(self) -> None:
+        if callable(fn := getattr(self.mw, "update_undo_actions", None)):
+            fn()
 
     def _answerCard(self, ease: Literal[1, 2, 3, 4]) -> None:
         "Reschedule card and show next."
@@ -1120,9 +1119,7 @@ class Reviewer:
         def after_answer(changes: OpChanges) -> None:
             after_answer_start = time.monotonic()
             answered_card_id = self.card.id if self.card else None
-            update_undo_actions = getattr(self.mw, "update_undo_actions", None)
-            if callable(update_undo_actions):
-                update_undo_actions()
+            self._update_undo_actions()
             if gui_hooks.reviewer_did_answer_card.count() > 0:
                 self.card.load()
             # v3 scheduler doesn't report this
@@ -1151,6 +1148,14 @@ class Reviewer:
                 ease,
             ),
         ).success(after_answer).run_in_background(initiator=self)
+
+    def _refresh_intervening_reviews_if_needed(self) -> None:
+        if aqt.rwkv_scheduler.reviewer_queue_order_needs_intervening_review_refresh(
+            self
+        ):
+            aqt.rwkv_scheduler.update_reviewer_queue_intervening_reviews(
+                self, self.card
+            )
 
     def _after_answering(self, ease: Literal[1, 2, 3, 4]) -> None:
         gui_hooks.reviewer_did_answer_card(self, self.card, ease)
@@ -1195,12 +1200,7 @@ class Reviewer:
                     show_next_card=True,
                 )
             else:
-                if aqt.rwkv_scheduler.reviewer_queue_order_needs_intervening_review_refresh(
-                    self
-                ):
-                    aqt.rwkv_scheduler.update_reviewer_queue_intervening_reviews(
-                        self, self.card
-                    )
+                self._refresh_intervening_reviews_if_needed()
                 self._rwkv_remaining_count_override = (
                     getattr(self, "_review_card_generation", 0) + 1,
                     None,
@@ -1214,12 +1214,7 @@ class Reviewer:
                 )
                 self.nextCard()
         elif rwkv_queue_order_enabled:
-            if aqt.rwkv_scheduler.reviewer_queue_order_needs_intervening_review_refresh(
-                self
-            ):
-                aqt.rwkv_scheduler.update_reviewer_queue_intervening_reviews(
-                    self, self.card
-                )
+            self._refresh_intervening_reviews_if_needed()
             aqt.rwkv_scheduler.refresh_answered_card_queue_score(self, self.card)
             self.nextCard()
         else:
@@ -1408,9 +1403,7 @@ class Reviewer:
                 (time.monotonic() - start) * 1000,
             )
 
-            update_undo_actions = getattr(self.mw, "update_undo_actions", None)
-            if callable(update_undo_actions):
-                update_undo_actions()
+            self._update_undo_actions()
 
             for finisher in request.finishers:
                 try:
@@ -1781,9 +1774,7 @@ class Reviewer:
             kind,
             update_id,
         )
-        self.web.update()
-        if callable(repaint := getattr(self.web, "repaint", None)):
-            repaint()
+        self._repaint_web()
 
     def _on_qa_held(
         self,
@@ -1814,9 +1805,7 @@ class Reviewer:
             kind,
             update_id,
         )
-        self.web.update()
-        if callable(repaint := getattr(self.web, "repaint", None)):
-            repaint()
+        self._repaint_web()
 
     def _linkHandler(self, url: str) -> None:
         if url == "ans":
@@ -1983,8 +1972,7 @@ class Reviewer:
     ) -> None:
         if self.state != "question" or self.card is None:
             return
-        if card_id is None:
-            card_id = self.card.id
+        card_id = self.card.id if card_id is None else card_id
         if self.card.id != card_id:
             return
         if question_update_id is not None and not self._current_question_is_rendered(
@@ -2046,10 +2034,7 @@ timeboxReps = 0;
             "<table cellpadding=0><tr><td class=stat2 align=center>%s</td></tr></table>"
             % middle
         )
-        if self.card.should_show_timer():
-            maxTime = self.card.time_limit() / 1000
-        else:
-            maxTime = 0
+        maxTime = self.card.time_limit() / 1000 if self.card.should_show_timer() else 0
         self.bottom.web.eval("showQuestion(%s,%d);" % (json.dumps(middle), maxTime))
         self.bottom.web.eval(
             "setTimeboxProgress(%d, %d, %d);"
@@ -2263,9 +2248,8 @@ timeboxReps = 0;
         if not self.mw.col.conf["dueCounts"]:
             return ""
 
-        counts: list[int | str]
         idx, counts_ = self._v3.counts()
-        counts = cast(list[Union[int, str]], counts_)
+        counts = cast(list[int | str], counts_)
         if self._v3.queued_cards.rwkv_scores_pending:
             # RWKV-Instant has not scored the deck yet (spec
             # sched.rwkv-instant-waits)
@@ -2355,20 +2339,14 @@ timeboxReps = 0;
         intervals_hidden = aqt.rwkv_scheduler.answer_intervals_hidden(self, self.card)
 
         def but(i: int, label: str) -> str:
-            if i == default:
-                extra = """id="defease" """
-            else:
-                extra = ""
+            extra = 'id="defease" ' if i == default else ""
             if colored:
                 # upstream PR 4371: red border for Again, green for the rest
                 button_class = "answerIncorrect" if i == 1 else "answerCorrect"
                 extra += f'class="answerButton {button_class}" '
             due = "" if intervals_hidden else self._buttonTime(i, v3_labels=labels)
-            key = (
-                tr.actions_shortcut_key(val=aqt.mw.pm.get_answer_key(i))
-                if aqt.mw.pm.get_answer_key(i)
-                else ""
-            )
+            shortcut_key = aqt.mw.pm.get_answer_key(i)
+            key = tr.actions_shortcut_key(val=shortcut_key) if shortcut_key else ""
             return """
 <td align=center><button %s title="%s" data-ease="%s" onclick='pycmd("ease%d");'>\
 %s%s</button></td>""" % (
@@ -2588,10 +2566,7 @@ timeboxReps = 0;
 
     def set_flag_on_current_card(self, desired_flag: int) -> None:
         # need to toggle off?
-        if self.card.user_flag() == desired_flag:
-            flag = 0
-        else:
-            flag = desired_flag
+        flag = 0 if self.card.user_flag() == desired_flag else desired_flag
 
         set_card_flag(parent=self.mw, card_ids=[self.card.id], flag=flag).success(
             lambda _: None
