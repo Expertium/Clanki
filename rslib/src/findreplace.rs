@@ -43,6 +43,17 @@ impl FindReplaceContext {
     fn replace_text<'a>(&self, text: &'a str) -> Cow<'a, str> {
         self.search.replace_all(text, self.replacement.as_str())
     }
+
+    fn replace_in_fields(&self, fields: &mut [String]) -> bool {
+        let mut changed = false;
+        for txt in fields {
+            if let Cow::Owned(otxt) = self.replace_text(txt) {
+                changed = true;
+                *txt = otxt;
+            }
+        }
+        changed
+    }
 }
 
 impl Collection {
@@ -80,26 +91,14 @@ impl Collection {
                 last_ntid = Some(nt.id);
             }
 
-            let mut changed = false;
-            match field_for_notetype {
-                FieldForNotetype::Any => {
-                    for txt in note.fields_mut() {
-                        if let Cow::Owned(otxt) = ctx.replace_text(txt) {
-                            changed = true;
-                            *txt = otxt;
-                        }
-                    }
-                }
-                FieldForNotetype::Index(ord) => {
-                    if let Some(txt) = note.fields_mut().get_mut(ord) {
-                        if let Cow::Owned(otxt) = ctx.replace_text(txt) {
-                            changed = true;
-                            *txt = otxt;
-                        }
-                    }
-                }
-                FieldForNotetype::None => (),
-            }
+            let changed = match field_for_notetype {
+                FieldForNotetype::Any => ctx.replace_in_fields(note.fields_mut()),
+                FieldForNotetype::Index(ord) => note
+                    .fields_mut()
+                    .get_mut(ord)
+                    .is_some_and(|txt| ctx.replace_in_fields(std::slice::from_mut(txt))),
+                FieldForNotetype::None => false,
+            };
 
             Ok(TransformNoteOutput {
                 changed,

@@ -70,22 +70,18 @@ pub fn write_rust_protos(descriptors_path: PathBuf) -> Result<DescriptorPool> {
 }
 
 fn gather_proto_paths(proto_dir: &Path) -> Result<Vec<PathBuf>> {
-    let subfolders = &["anki"];
     let mut paths = vec![];
-    for subfolder in subfolders {
-        for entry in proto_dir.join(subfolder).read_dir().unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .ends_with(".proto")
-            {
-                println!("cargo:rerun-if-changed={}", path.to_str().unwrap());
-                paths.push(path);
-            }
+    for entry in proto_dir.join("anki").read_dir().unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with(".proto")
+        {
+            println!("cargo:rerun-if-changed={}", path.to_str().unwrap());
+            paths.push(path);
         }
     }
     paths.sort();

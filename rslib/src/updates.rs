@@ -47,20 +47,13 @@ pub fn user_agent() -> String {
 
 pub fn reqwest_error_to_anki_error(err: reqwest::Error) -> AnkiError {
     let info = err.to_string();
-    if err.is_timeout() {
-        AnkiError::NetworkError {
-            source: NetworkError {
-                info,
-                kind: NetworkErrorKind::Timeout,
-            },
-        }
+    let kind = if err.is_timeout() {
+        NetworkErrorKind::Timeout
     } else {
-        AnkiError::NetworkError {
-            source: NetworkError {
-                info,
-                kind: NetworkErrorKind::Other,
-            },
-        }
+        NetworkErrorKind::Other
+    };
+    AnkiError::NetworkError {
+        source: NetworkError { info, kind },
     }
 }
 
@@ -79,7 +72,7 @@ pub async fn download_file(
         .map_err(reqwest_error_to_anki_error)?
         .error_for_status()
         .map_err(reqwest_error_to_anki_error)?;
-    let content_length = response.content_length().unwrap_or_default();
+    let total_bytes = response.content_length().unwrap_or_default() as usize;
     let output_path = release_path(filename)?;
     let mut stream = response.bytes_stream();
     let mut file = tokio::fs::File::create(&output_path).await?;
@@ -87,7 +80,7 @@ pub async fn download_file(
     let mut digest = sha2::Sha256::new();
     progress.set(DownloadUpdateProgress {
         downloaded_bytes: 0,
-        total_bytes: content_length as usize,
+        total_bytes,
     })?;
     while let Some(chunk_result) = stream.next().await {
         let chunk = chunk_result?;
@@ -96,7 +89,7 @@ pub async fn download_file(
         downloaded_bytes += chunk.len();
         progress.set(DownloadUpdateProgress {
             downloaded_bytes,
-            total_bytes: content_length as usize,
+            total_bytes,
         })?;
     }
     file.flush().await?;

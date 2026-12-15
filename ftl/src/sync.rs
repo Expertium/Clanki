@@ -1,6 +1,7 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+use std::path::Path;
 use std::process::Command;
 
 use anki_process::CommandExt;
@@ -54,16 +55,17 @@ fn check_clean() -> Result<()> {
     Ok(())
 }
 
-fn fetch_new_translations(module: &Module) -> Result<()> {
+fn git(folder: impl AsRef<Path>, args: &[&str]) -> Result<()> {
     Command::new("git")
-        .current_dir(module.translation_repo)
-        .args(["checkout", "main"])
-        .ensure_success()?;
-    Command::new("git")
-        .current_dir(module.translation_repo)
-        .args(["pull", "origin", "main"])
+        .current_dir(folder)
+        .args(args)
         .ensure_success()?;
     Ok(())
+}
+
+fn fetch_new_translations(module: &Module) -> Result<()> {
+    git(module.translation_repo, &["checkout", "main"])?;
+    git(module.translation_repo, &["pull", "origin", "main"])
 }
 
 fn push_new_templates(module: &Module) -> Result<()> {
@@ -88,25 +90,11 @@ fn push_new_templates(module: &Module) -> Result<()> {
 }
 
 fn push(repo: &Utf8Path) -> Result<()> {
-    Command::new("git")
-        .current_dir(repo)
-        .args(["push", GIT_REMOTE, "main"])
-        .ensure_success()?;
+    git(repo, &["push", GIT_REMOTE, "main"])?;
     // ensure origin matches ssh remote
-    Command::new("git")
-        .current_dir(repo)
-        .args(["fetch"])
-        .ensure_success()?;
-    Ok(())
+    git(repo, &["fetch"])
 }
 
-fn commit<F>(folder: F, message: &str) -> Result<()>
-where
-    F: AsRef<str>,
-{
-    Command::new("git")
-        .current_dir(folder.as_ref())
-        .args(["commit", "-a", "-m", message])
-        .ensure_success()?;
-    Ok(())
+fn commit(folder: impl AsRef<Path>, message: &str) -> Result<()> {
+    git(folder, &["commit", "-a", "-m", message])
 }

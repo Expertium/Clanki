@@ -81,15 +81,9 @@ class GeneratedTranslations:
 }
 
 fn get_arg_types(args: &[Variable]) -> String {
-    let args = args
-        .iter()
+    args.iter()
         .map(|arg| format!("{}: {}", arg.name.to_snake_case(), arg_kind(&arg.kind)))
-        .join(", ");
-    if args.is_empty() {
-        "".into()
-    } else {
-        args
-    }
+        .join(", ")
 }
 
 fn get_args(args: &[Variable]) -> String {

@@ -30,21 +30,19 @@ pub fn write_rust_interface(pool: &DescriptorPool) -> Result<()> {
         .filter(|s| s.name != "BackendFrontendService")
         .collect_vec();
 
-    render_collection_services(&col_services, &mut buf)?;
-    render_backend_services(&backend_services, &mut buf)?;
+    render_collection_services(&col_services, &mut buf);
+    render_backend_services(&backend_services, &mut buf);
 
     let buf = format_code(buf)?;
-    // println!("{}", &buf);
-    // panic!();
     let out_dir = env::var("OUT_DIR").unwrap();
     let path = PathBuf::from(out_dir).join("backend.rs");
     write_file_if_changed(path, buf).context("write file")?;
     Ok(())
 }
 
-fn render_collection_services(col_services: &[CollectionService], buf: &mut String) -> Result<()> {
+fn render_collection_services(col_services: &[CollectionService], buf: &mut String) {
     for service in col_services {
-        render_collection_trait(service, buf);
+        render_trait(&service.name, &service.trait_methods, "&mut self", buf);
         render_individual_service_run_method_for_collection(buf, service);
     }
     render_top_level_run_method(
@@ -53,13 +51,11 @@ fn render_collection_services(col_services: &[CollectionService], buf: &mut Stri
         "crate::collection::Collection",
         buf,
     );
-
-    Ok(())
 }
 
-fn render_backend_services(backend_services: &[BackendService], buf: &mut String) -> Result<()> {
+fn render_backend_services(backend_services: &[BackendService], buf: &mut String) {
     for service in backend_services {
-        render_backend_trait(service, buf);
+        render_trait(&service.name, &service.trait_methods, "&self", buf);
         render_delegating_backend_methods(service, buf);
         render_individual_service_run_method_for_backend(buf, service);
     }
@@ -69,8 +65,6 @@ fn render_backend_services(backend_services: &[BackendService], buf: &mut String
         "crate::backend::Backend",
         buf,
     );
-
-    Ok(())
 }
 
 fn format_code(code: String) -> Result<String> {
@@ -78,11 +72,10 @@ fn format_code(code: String) -> Result<String> {
     Ok(prettyplease::unparse(&syntax_tree))
 }
 
-fn render_collection_trait(service: &CollectionService, buf: &mut String) {
-    let name = &service.name;
+fn render_trait(name: &str, methods: &[Method], self_kind: &str, buf: &mut String) {
     writeln!(buf, "pub trait {name} {{").unwrap();
-    for method in &service.trait_methods {
-        render_trait_method(method, "&mut self", buf);
+    for method in methods {
+        render_trait_method(method, self_kind, buf);
     }
     buf.push('}');
 }
@@ -96,15 +89,6 @@ fn render_trait_method(method: &Method, self_kind: &str, buf: &mut String) {
         "fn {method_name}({self_kind}, {input_with_label}) -> Result<{output_type}>;"
     )
     .unwrap();
-}
-
-fn render_backend_trait(service: &BackendService, buf: &mut String) {
-    let name = &service.name;
-    writeln!(buf, "pub trait {name} {{").unwrap();
-    for method in &service.trait_methods {
-        render_trait_method(method, "&self", buf);
-    }
-    buf.push('}');
 }
 
 fn render_delegating_backend_methods(service: &BackendService, buf: &mut String) {
@@ -128,7 +112,7 @@ fn render_delegating_backend_method(method: &Method, method_qualifier: &str, buf
     .unwrap();
 }
 
-// Matches all service types and delegates to the revelant self.run_foo_method()
+// Matches all service types and delegates to the relevant self.run_foo_method()
 fn render_top_level_run_method<'a>(
     // (index, name)
     services: impl Iterator<Item = (usize, &'a str)>,
@@ -164,54 +148,54 @@ fn render_top_level_run_method<'a>(
     );
 }
 
+fn render_service_run_method_header(
+    buf: &mut String,
+    service_name: &str,
+    struct_name: &str,
+    self_kind: &str,
+) {
+    let service_name = service_name.to_snake_case();
+    writeln!(
+        buf,
+        "#[allow(unused_variables, clippy::match_single_binding)]
+        impl {struct_name} {{ pub(crate) fn run_{service_name}_method({self_kind},
+        method: u32, input: &[u8]) -> Result<Vec<u8>> {{
+        match method {{",
+    )
+    .unwrap();
+}
+
+const SERVICE_RUN_METHOD_FOOTER: &str = r#"
+            _ => Err(crate::error::AnkiError::InvalidMethodIndex),
+        }
+} }
+"#;
+
 fn render_individual_service_run_method_for_collection(
     buf: &mut String,
     service: &CollectionService,
 ) {
-    let service_name = &service.name.to_snake_case();
-    writeln!(
+    render_service_run_method_header(
         buf,
-        "#[allow(unused_variables, clippy::match_single_binding)]
-        impl crate::collection::Collection {{ pub(crate) fn run_{service_name}_method(&mut self,
-        method: u32, input: &[u8]) -> Result<Vec<u8>> {{
-        match method {{",
-    )
-    .unwrap();
+        &service.name,
+        "crate::collection::Collection",
+        "&mut self",
+    );
     for method in &service.trait_methods {
         render_method_in_match_expression(method, &service.name, buf);
     }
-    buf.push_str(
-        r#"
-            _ => Err(crate::error::AnkiError::InvalidMethodIndex),
-        }
-} }
-"#,
-    );
+    buf.push_str(SERVICE_RUN_METHOD_FOOTER);
 }
 
 fn render_individual_service_run_method_for_backend(buf: &mut String, service: &BackendService) {
-    let service_name = &service.name.to_snake_case();
-    writeln!(
-        buf,
-        "#[allow(unused_variables, clippy::match_single_binding)]
-        impl crate::backend::Backend {{ pub(crate) fn run_{service_name}_method(&self,
-        method: u32, input: &[u8]) -> Result<Vec<u8>> {{
-        match method {{",
-    )
-    .unwrap();
+    render_service_run_method_header(buf, &service.name, "crate::backend::Backend", "&self");
     for method in &service.trait_methods {
         render_method_in_match_expression(method, &service.name, buf);
     }
     for method in &service.delegating_methods {
         render_method_in_match_expression(method, "crate::backend::Backend", buf);
     }
-    buf.push_str(
-        r#"
-            _ => Err(crate::error::AnkiError::InvalidMethodIndex),
-        }
-} }
-"#,
-    );
+    buf.push_str(SERVICE_RUN_METHOD_FOOTER);
 }
 
 fn render_method_in_match_expression(method: &Method, method_qualifier: &str, buf: &mut String) {
@@ -240,10 +224,10 @@ fn render_method_in_match_expression(method: &Method, method_qualifier: &str, bu
 trait MethodHelpers {
     fn input_type(&self) -> Option<String>;
     fn output_type(&self) -> Option<String>;
-    fn text_if_input_not_empty(&self, text: impl Fn(&String) -> String) -> String;
+    fn text_if_input_not_empty(&self, text: impl FnOnce(String) -> String) -> String;
     fn get_input_arg_with_label(&self) -> String;
     fn get_output_type(&self) -> String;
-    fn text_if_output_not_empty(&self, text: impl Fn(&String) -> String) -> String;
+    fn text_if_output_not_empty(&self, text: impl FnOnce(String) -> String) -> String;
 }
 
 impl MethodHelpers for Method {
@@ -254,26 +238,26 @@ impl MethodHelpers for Method {
     fn output_type(&self) -> Option<String> {
         self.output().map(|t| rust_type(t.full_name()))
     }
+
     /// No text if generic::Empty
-    fn text_if_input_not_empty(&self, text: impl Fn(&String) -> String) -> String {
-        self.input_type().as_ref().map(text).unwrap_or_default()
+    fn text_if_input_not_empty(&self, text: impl FnOnce(String) -> String) -> String {
+        self.input_type().map(text).unwrap_or_default()
     }
 
     /// No text if generic::Empty
     fn get_input_arg_with_label(&self) -> String {
         self.input_type()
-            .as_ref()
             .map(|t| format!("input: {t}"))
             .unwrap_or_default()
     }
 
     /// () if generic::Empty
     fn get_output_type(&self) -> String {
-        self.output_type().as_deref().unwrap_or("()").into()
+        self.output_type().unwrap_or_else(|| "()".into())
     }
 
-    fn text_if_output_not_empty(&self, text: impl Fn(&String) -> String) -> String {
-        self.output_type().as_ref().map(text).unwrap_or_default()
+    fn text_if_output_not_empty(&self, text: impl FnOnce(String) -> String) -> String {
+        self.output_type().map(text).unwrap_or_default()
     }
 }
 
