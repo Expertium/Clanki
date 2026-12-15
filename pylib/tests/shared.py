@@ -73,33 +73,7 @@ def _restore_upstream_preset_defaults(col) -> None:
     col.decks.update_config(conf)
 
 
-# Fallback for when the DB needs options passed in.
-def getEmptyDeckWith(**kwargs):
-    (fd, nam) = tempfile.mkstemp(suffix=".anki2")
-    os.close(fd)
-    os.unlink(nam)
-    return aopen(nam, **kwargs)
-
-
-def getUpgradeDeckPath(name="anki12.anki"):
-    src = os.path.join(testDir, "support", name)
-    (fd, dst) = tempfile.mkstemp(suffix=".anki2")
-    shutil.copy(src, dst)
-    return dst
-
-
 testDir = os.path.dirname(__file__)
-
-
-def errorsAfterMidnight(func):
-    def wrapper():
-        lt = time.localtime()
-        if lt.tm_hour < 4:
-            print("test disabled around cutoff", func)
-        else:
-            func()
-
-    return wrapper
 
 
 def isNearCutoff():
