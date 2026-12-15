@@ -287,22 +287,10 @@ hooks = [
         return_type="str",
         doc="""Used to inspect and modify a recording recorded by "Record Own Voice" before replaying.""",
     ),
-    Hook(
-        name="reviewer_will_suspend_note",
-        args=["nid: int"],
-    ),
-    Hook(
-        name="reviewer_will_suspend_card",
-        args=["id: int"],
-    ),
-    Hook(
-        name="reviewer_will_bury_note",
-        args=["nid: int"],
-    ),
-    Hook(
-        name="reviewer_will_bury_card",
-        args=["id: int"],
-    ),
+    Hook(name="reviewer_will_suspend_note", args=["nid: int"]),
+    Hook(name="reviewer_will_suspend_card", args=["id: int"]),
+    Hook(name="reviewer_will_bury_note", args=["nid: int"]),
+    Hook(name="reviewer_will_bury_card", args=["id: int"]),
     Hook(
         name="audio_did_pause_or_unpause",
         args=["webview: aqt.webview.AnkiWebView"],
@@ -744,10 +732,7 @@ hooks = [
         there are no outstanding ops.
         """,
     ),
-    Hook(
-        name="theme_did_change",
-        doc="Called after night mode is toggled.",
-    ),
+    Hook(name="theme_did_change", doc="Called after night mode is toggled."),
     Hook(
         name="body_classes_need_update",
         doc="Called when a setting involving a webview body class is toggled.",
@@ -967,25 +952,21 @@ hooks = [
         args=["top_toolbar: aqt.toolbar.Toolbar"],
         doc="""Executed when the top toolbar is redrawn""",
     ),
-    Hook(
-        name="media_sync_did_progress",
-        args=["entry: str"],
-    ),
+    Hook(name="media_sync_did_progress", args=["entry: str"]),
     Hook(name="media_sync_did_start_or_stop", args=["running: bool"]),
     Hook(
         name="empty_cards_will_show",
         args=["diag: aqt.emptycards.EmptyCardsDialog"],
         doc="""Allows changing the list of cards to delete.""",
     ),
-    Hook(name="sync_will_start", args=[]),
+    Hook(name="sync_will_start"),
     Hook(
         name="sync_did_finish",
-        args=[],
         doc="""Executes after the sync of the collection concluded.
 
         Note that the media sync did not necessarily finish at this point.""",
     ),
-    Hook(name="media_check_will_start", args=[]),
+    Hook(name="media_check_will_start"),
     Hook(
         name="media_check_did_finish",
         args=["output: anki.media.CheckMediaResponse"],
@@ -1377,10 +1358,7 @@ hooks = [
     ),
     # Model
     ###################
-    Hook(
-        name="models_advanced_will_show",
-        args=["advanced: QDialog"],
-    ),
+    Hook(name="models_advanced_will_show", args=["advanced: QDialog"]),
     Hook(
         name="models_did_init_buttons",
         args=[
@@ -1437,13 +1415,10 @@ hooks = [
     ),
     Hook(
         name="flag_label_did_change",
-        args=[],
         doc="Used to update the GUI when a new flag label is assigned.",
     ),
 ]
 
-suffix = ""
-
 if __name__ == "__main__":
     path = sys.argv[1]
-    write_file(path, hooks, prefix, suffix)
+    write_file(path, hooks, prefix, "")

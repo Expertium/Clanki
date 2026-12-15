@@ -77,14 +77,12 @@ class Switch(QAbstractButton):
         font = QFont()
         font.setPixelSize(int(self._knob_radius))
         font.setWeight(QFont.Weight.Bold)
-        fm = QFontMetrics(font)
-        return (
-            max(
-                fm.horizontalAdvance(self._left_label),
-                fm.horizontalAdvance(self._right_label),
-            )
-            + 2 * self._label_padding
+        metrics = QFontMetrics(font)
+        widest = max(
+            metrics.horizontalAdvance(self._left_label),
+            metrics.horizontalAdvance(self._right_label),
         )
+        return widest + 2 * self._label_padding
 
     def width(self) -> int:
         return self.label_width + 2 * self._path_radius
@@ -93,10 +91,7 @@ class Switch(QAbstractButton):
         return 2 * self._path_radius
 
     def sizeHint(self) -> QSize:
-        return QSize(
-            self.width(),
-            self.height(),
-        )
+        return QSize(self.width(), self.height())
 
     def setChecked(self, checked: bool) -> None:
         super().setChecked(checked)
@@ -113,32 +108,19 @@ class Switch(QAbstractButton):
         self._paint_knob(painter)
 
     def _current_path_rectangle(self) -> QRectF:
-        return QRectF(
-            0,
-            0,
-            self.width(),
-            self.height(),
-        )
+        return QRectF(0, 0, self.width(), self.height())
 
     def _current_label_rectangle(self) -> QRectF:
-        return QRectF(
-            (
-                self._left_label_position
-                if self.isChecked()
-                else self._right_label_position
-            ),
-            0,
-            self.label_width,
-            self.height(),
+        x = (
+            self._left_label_position
+            if self.isChecked()
+            else self._right_label_position
         )
+        return QRectF(x, 0, self.label_width, self.height())
 
     def _current_knob_rectangle(self) -> QRectF:
-        return QRectF(
-            self.position - self._knob_radius,  # type: ignore
-            2,
-            2 * self._knob_radius,
-            2 * self._knob_radius,
-        )
+        diameter = 2 * self._knob_radius
+        return QRectF(self._position - self._knob_radius, 2, diameter, diameter)
 
     def _paint_path(self, painter: QPainter) -> None:
         painter.setBrush(QBrush(self.path_color))

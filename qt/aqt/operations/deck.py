@@ -102,15 +102,13 @@ def add_deck_dialog(
     parent: QWidget,
     default_text: str = "",
 ) -> CollectionOp[OpChangesWithId] | None:
-    if name := getOnlyText(
+    name = getOnlyText(
         tr.decks_new_deck_name(),
         default=default_text,
         parent=parent,
         title=tr.decks_create_deck(),
-    ).strip():
-        return add_deck(parent=parent, name=name)
-    else:
-        return None
+    ).strip()
+    return add_deck(parent=parent, name=name) if name else None
 
 
 def add_deck(*, parent: QWidget, name: str) -> CollectionOp[OpChangesWithId]:

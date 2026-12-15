@@ -32,6 +32,13 @@ def _run_preserving_rwkv_state(
     )
 
 
+def _notes_updated(parent: QWidget) -> Callable[[OpChangesWithCount], None]:
+    def show(out: OpChangesWithCount) -> None:
+        tooltip(tr.browsing_notes_updated(count=out.count), parent=parent)
+
+    return show
+
+
 def add_tags_to_notes(
     *,
     parent: QWidget,
@@ -45,9 +52,7 @@ def add_tags_to_notes(
             lambda: col.tags.bulk_add(note_ids, space_separated_tags),
             note_ids=note_ids,
         ),
-    ).success(
-        lambda out: tooltip(tr.browsing_notes_updated(count=out.count), parent=parent)
-    )
+    ).success(_notes_updated(parent))
 
 
 def remove_tags_from_notes(
@@ -63,9 +68,7 @@ def remove_tags_from_notes(
             lambda: col.tags.bulk_remove(note_ids, space_separated_tags),
             note_ids=note_ids,
         ),
-    ).success(
-        lambda out: tooltip(tr.browsing_notes_updated(count=out.count), parent=parent)
-    )
+    ).success(_notes_updated(parent))
 
 
 def clear_unused_tags(*, parent: QWidget) -> CollectionOp[OpChangesWithCount]:
@@ -114,9 +117,7 @@ def remove_tags_from_all_notes(
             lambda: col.tags.remove(space_separated_tags=space_separated_tags),
             require_no_preset_overlay=True,
         ),
-    ).success(
-        lambda out: tooltip(tr.browsing_notes_updated(count=out.count), parent=parent)
-    )
+    ).success(_notes_updated(parent))
 
 
 def reparent_tags(
@@ -129,9 +130,7 @@ def reparent_tags(
             lambda: col.tags.reparent(tags=tags, new_parent=new_parent),
             require_no_preset_overlay=True,
         ),
-    ).success(
-        lambda out: tooltip(tr.browsing_notes_updated(count=out.count), parent=parent)
-    )
+    ).success(_notes_updated(parent))
 
 
 def set_tag_collapsed(

@@ -34,7 +34,6 @@ def show_exception(*, parent: QWidget, exception: Exception) -> None:
         # nothing to do
         return
     global _mbox
-    error_lines = []
     help_page = HelpPage.TROUBLESHOOTING
 
     # default to PlainText
@@ -45,10 +44,9 @@ def show_exception(*, parent: QWidget, exception: Exception) -> None:
         text_format = Qt.TextFormat.RichText
 
     if isinstance(exception, BackendError):
-        if exception.context:
-            error_lines.append(exception.context)
-        if exception.backtrace:
-            error_lines.append(exception.backtrace)
+        error_lines = [
+            part for part in (exception.context, exception.backtrace) if part
+        ]
         if exception.help_page is not None:
             help_page = exception.help_page
     else:
@@ -88,88 +86,85 @@ def is_chromium_cert_error(error: str) -> bool:
     Judging by error reports, we can't assume the error falls on a separate line:
     https://forums.ankiweb.net/t/topic/22036/
     """
-    if not is_win:
-        return False
-    for msg in (
-        "알 수 없는 오류가 발생했습니다.",
-        "Bilinmeyen hata",
-        "Eroare necunoscută",
-        "Erreur inconnue",
-        "Erreur inconnue.",
-        "Erro descoñecido",
-        "Erro desconhecido",
-        "Error desconegut",
-        "Error desconocido",
-        "Errore ezezaguna",
-        "Errore sconosciuto",
-        "Gabim i panjohur",
-        "Hindi kilalang error",
-        "Hitilafu isiyojulikana",
-        "Iphutha elingaziwa",
-        "Ismeretlen hiba",
-        "Kesalahan tidak dikenal",
-        "Lỗi không xác định",
-        "Naməlum xəta",
-        "Nepoznata greška",
-        "Nepoznata pogreška",
-        "Nezināma kļūda",
-        "Nežinoma klaida",
-        "Neznáma chyba",
-        "Neznámá chyba",
-        "Neznana napaka",
-        "Nieznany błąd",
-        "Noma’lum xatolik",
-        "Okänt fel",
-        "Onbekende fout",
-        "Óþekkt villa",
-        "Ralat tidak diketahui",
-        "Tundmatu viga",
-        "Tuntematon virhe",
-        "Ukendt fejl",
-        "Ukjent feil",
-        "Unbekannter Fehler",
-        "Unknown error",
-        "Άγνωστο σφάλμα",
-        "Белгисиз ката",
-        "Белгісіз қате",
-        "Невідома помилка",
-        "Невядомая памылка",
-        "Неизвестна грешка",
-        "Неизвестная ошибка",
-        "Непозната грешка",
-        "Үл мэдэгдэх алдаа",
-        "უცნობი შეცდომა",
-        "Անհայտ սխալ",
-        "שגיאה לא ידועה",
-        "خطأ غير معروف",
-        "خطای ناشناس",
-        "نامعلوم خرابی",
-        "ያልታወቀ ስህተት",
-        "अज्ञात एरर",
-        "अज्ञात गड़बड़ी",
-        "अज्ञात त्रुटि",
-        "অজানা ত্রুটি",
-        "অজ্ঞাত আসোঁৱাহ",
-        "ਅਗਿਆਤ ਗੜਬੜ",
-        "અજ્ઞાત ભૂલ",
-        "ଅଜଣା ତୃଟି",
-        "அறியப்படாத பிழை",
-        "తెలియని ఎర్రర్",
-        "ಅಪರಿಚಿತ ದೋಷ",
-        "അജ്ഞാതമായ പിശക്",
-        "නොදන්නා දෝෂය",
-        "ข้อผิดพลาดที่ไม่รู้จัก",
-        "ຄວາມຜິດພາດທີ່ບໍ່ຮູ້ຈັກ",
-        "မသိရ အမှား",
-        "កំហុសឆ្គងមិនស្គាល់",
-        "不明なエラー",
-        "未知のエラー",
-        "未知的錯誤",
-        "未知错误",
-    ):
-        if error.startswith(msg):
-            return True
-    return False
+    return is_win and error.startswith(
+        (
+            "알 수 없는 오류가 발생했습니다.",
+            "Bilinmeyen hata",
+            "Eroare necunoscută",
+            "Erreur inconnue",
+            "Erreur inconnue.",
+            "Erro descoñecido",
+            "Erro desconhecido",
+            "Error desconegut",
+            "Error desconocido",
+            "Errore ezezaguna",
+            "Errore sconosciuto",
+            "Gabim i panjohur",
+            "Hindi kilalang error",
+            "Hitilafu isiyojulikana",
+            "Iphutha elingaziwa",
+            "Ismeretlen hiba",
+            "Kesalahan tidak dikenal",
+            "Lỗi không xác định",
+            "Naməlum xəta",
+            "Nepoznata greška",
+            "Nepoznata pogreška",
+            "Nezināma kļūda",
+            "Nežinoma klaida",
+            "Neznáma chyba",
+            "Neznámá chyba",
+            "Neznana napaka",
+            "Nieznany błąd",
+            "Noma’lum xatolik",
+            "Okänt fel",
+            "Onbekende fout",
+            "Óþekkt villa",
+            "Ralat tidak diketahui",
+            "Tundmatu viga",
+            "Tuntematon virhe",
+            "Ukendt fejl",
+            "Ukjent feil",
+            "Unbekannter Fehler",
+            "Unknown error",
+            "Άγνωστο σφάλμα",
+            "Белгисиз ката",
+            "Белгісіз қате",
+            "Невідома помилка",
+            "Невядомая памылка",
+            "Неизвестна грешка",
+            "Неизвестная ошибка",
+            "Непозната грешка",
+            "Үл мэдэгдэх алдаа",
+            "უცნობი შეცდომა",
+            "Անհայտ սխալ",
+            "שגיאה לא ידועה",
+            "خطأ غير معروف",
+            "خطای ناشناس",
+            "نامعلوم خرابی",
+            "ያልታወቀ ስህተት",
+            "अज्ञात एरर",
+            "अज्ञात गड़बड़ी",
+            "अज्ञात त्रुटि",
+            "অজানা ত্রুটি",
+            "অজ্ঞাত আসোঁৱাহ",
+            "ਅਗਿਆਤ ਗੜਬੜ",
+            "અજ્ઞાત ભૂલ",
+            "ଅଜଣା ତୃଟି",
+            "அறியப்படாத பிழை",
+            "తెలియని ఎర్రర్",
+            "ಅಪರಿಚಿತ ದೋಷ",
+            "അജ്ഞാതമായ പിശക്",
+            "නොදන්නා දෝෂය",
+            "ข้อผิดพลาดที่ไม่รู้จัก",
+            "ຄວາມຜິດພາດທີ່ບໍ່ຮູ້ຈັກ",
+            "မသိရ အမှား",
+            "កំហុសឆ្គងមិនស្គាល់",
+            "不明なエラー",
+            "未知のエラー",
+            "未知的錯誤",
+            "未知错误",
+        )
+    )
 
 
 if not os.environ.get("DEBUG"):
@@ -189,33 +184,34 @@ def _init_message_box(
 ):
     global _mbox
 
-    _mbox = QMessageBox(parent=parent)
-    _mbox.setWindowTitle(APP_NAME)
-    _mbox.setText(user_text)
-    _mbox.setIcon(QMessageBox.Icon.Warning)
-    _mbox.setTextFormat(text_format)
+    mbox = QMessageBox(parent=parent)
+    mbox.setWindowTitle(APP_NAME)
+    mbox.setText(user_text)
+    mbox.setIcon(QMessageBox.Icon.Warning)
+    mbox.setTextFormat(text_format)
 
     def show_help():
         openHelp(help_page)
 
     def copy_debug_info():
         QApplication.clipboard().setText(debug_text)
-        tooltip(tr.errors_copied_to_clipboard(), parent=_mbox)
+        tooltip(tr.errors_copied_to_clipboard(), parent=mbox)
 
-    help = _mbox.addButton(QMessageBox.StandardButton.Help)
+    help = mbox.addButton(QMessageBox.StandardButton.Help)
     if debug_text:
-        debug_info = _mbox.addButton(
+        debug_info = mbox.addButton(
             tr.errors_copy_debug_info_button(), QMessageBox.ButtonRole.ActionRole
         )
         debug_info.clicked.disconnect()
         debug_info.clicked.connect(copy_debug_info)
-    cancel = _mbox.addButton(QMessageBox.StandardButton.Cancel)
+    cancel = mbox.addButton(QMessageBox.StandardButton.Cancel)
     cancel.setText(tr.actions_close())
 
     help.clicked.disconnect()
     help.clicked.connect(show_help)
 
-    return _mbox
+    _mbox = mbox
+    return mbox
 
 
 class ErrorHandler(QObject):
@@ -283,9 +279,7 @@ class ErrorHandler(QObject):
         error = self.pool
         self.pool = ""
         self.mw.progress.clear()
-        if "AbortSchemaModification" in error:
-            return
-        if "DeprecationWarning" in error:
+        if "AbortSchemaModification" in error or "DeprecationWarning" in error:
             return
         if "10013" in error:
             showWarning(tr.qt_misc_your_firewall_or_antivirus_program_is())
@@ -352,16 +346,10 @@ def addon_fmt(addmgr: AddonManager, addon: AddonMeta) -> str:
             )
         except (OverflowError, OSError):
             print("invalid timestamp for", addon.provided_name)
-    if addon.provided_name:
-        name = addon.provided_name
-    else:
-        name = "''"
+    name = addon.provided_name or "''"
     user = addmgr.getConfig(addon.dir_name)
     default = addmgr.addonConfigDefaults(addon.dir_name)
-    if user == default:
-        modified = "''"
-    else:
-        modified = "mod"
+    modified = "''" if user == default else "mod"
     return (
         f"{name} ['{addon.dir_name}', {installed}, '{addon.human_version}', {modified}]"
     )
@@ -382,7 +370,7 @@ def addon_debug_info() -> str:
         else:
             inactive.append(addon_fmt(addmgr, addon))
     newline = "\n"
-    info = f"""\
+    return f"""\
 ===Add-ons (active)===
 (add-on provided name [Add-on folder, installed at, version, is config changed])
 {newline.join(sorted(active))}
@@ -394,4 +382,3 @@ def addon_debug_info() -> str:
 (add-on provided name [Add-on folder, installed at, version, is config changed])
 {newline.join(sorted(inactive))}
 """
-    return info

@@ -84,10 +84,9 @@ def prune_webengine_locales(out_dir: Path) -> None:
 def get_briefcase_template_path() -> Path:
     if sys.platform == "win32":
         return installer_dir / "windows-template"
-    elif sys.platform == "darwin":
+    if sys.platform == "darwin":
         return installer_dir / "mac-template"
-    else:
-        return installer_dir / "linux-template"
+    return installer_dir / "linux-template"
 
 
 def get_briefcase_output_format() -> list[str]:
@@ -114,24 +113,13 @@ def get_briefcase_sources_path(out_dir: Path, portable: bool = False) -> Path:
     Get the directory where Briefcase's `app`/`app_packages` directories are written.
     Make sure to update this if output formats or templates ever change.
     """
-    path: Path
+    base = out_dir / "build" / "anki"
     if sys.platform == "win32":
-        path = out_dir / "build" / "anki" / "windows" / "app" / "src"
-    elif sys.platform == "darwin":
+        return base / "windows" / "app" / "src"
+    if sys.platform == "darwin":
         formal_name = PORTABLE_FORMAL_NAME if portable else app_formal_name()
-        path = (
-            out_dir
-            / "build"
-            / "anki"
-            / "macos"
-            / "app"
-            / f"{formal_name}.app"
-            / "Contents"
-            / "Resources"
-        )
-    else:
-        path = out_dir / "build" / "anki" / "linux" / "zip" / "anki"
-    return path
+        return base / "macos" / "app" / f"{formal_name}.app" / "Contents" / "Resources"
+    return base / "linux" / "zip" / "anki"
 
 
 def get_support_hash_args() -> list[str]:
@@ -153,16 +141,8 @@ def get_support_hash_args() -> list[str]:
 
 
 def get_briefcase_config_args(args: argparse.Namespace) -> list[str]:
-    version = args.version
-    if aqt_wheel := getattr(args, "aqt_wheel", None):
-        aqt_wheel = normalize_wheel_path(args.aqt_wheel)
-    if anki_wheel := getattr(args, "anki_wheel", None):
-        anki_wheel = normalize_wheel_path(args.anki_wheel)
     template_path = get_briefcase_template_path()
-    config_args = [
-        "-C",
-        f'version="{version}"',
-    ]
+    config_args = ["-C", f'version="{args.version}"']
     if getattr(args, "portable", False):
         config_args.extend(
             [
@@ -175,10 +155,10 @@ def get_briefcase_config_args(args: argparse.Namespace) -> list[str]:
             ]
         )
     requires = []
-    if aqt_wheel:
-        requires.append(f"{aqt_wheel}[qt,audio]")
-    if anki_wheel:
-        requires.append(anki_wheel)
+    if aqt_wheel := getattr(args, "aqt_wheel", None):
+        requires.append(f"{normalize_wheel_path(aqt_wheel)}[qt,audio]")
+    if anki_wheel := getattr(args, "anki_wheel", None):
+        requires.append(normalize_wheel_path(anki_wheel))
     if requires:
         config_args.extend(
             ["-C", "requires=[" + ",".join(f'"{dep}"' for dep in requires) + "]"]
@@ -213,7 +193,7 @@ def get_briefcase_environ() -> dict[str, str]:
     return env
 
 
-def compile_sources(out_dir: Path, version: str, portable: bool = False) -> bool:
+def compile_sources(out_dir: Path, portable: bool = False) -> None:
     """Compile Python sources to .pyc"""
 
     sources_root = get_briefcase_sources_path(out_dir, portable=portable)
@@ -224,7 +204,6 @@ def compile_sources(out_dir: Path, version: str, portable: bool = False) -> bool
             raise RuntimeError(f"Failed to compile Python sources in {src_dir}")
         for path in src_dir.rglob("*.py"):
             path.unlink()
-    return True
 
 
 def _find_fcitx_file(dirs: list[Path], pattern: str) -> Path | None:
@@ -314,7 +293,6 @@ def install_mingw_mpv_into_bundle(
 
 
 def build(args: argparse.Namespace) -> None:
-    version = args.version
     output_dir = get_output_dir(args)
     shutil.copytree(app_dir, output_dir, dirs_exist_ok=True)
     config_args = get_briefcase_config_args(args)
@@ -346,24 +324,22 @@ def build(args: argparse.Namespace) -> None:
     if args.portable:
         resources = get_briefcase_sources_path(output_dir, portable=True)
         (resources / PORTABLE_MARKER).touch()
-    compile_sources(output_dir, version, portable=args.portable)
+    compile_sources(output_dir, portable=args.portable)
     if not args.skip_fcitx:
         bundle_fcitx(output_dir)  # pragma: no cover
 
 
 def get_platform_suffix() -> str:
-    platform_suffix = ""
     if sys.platform == "win32":
         arch = "arm64" if platform.machine() == "ARM64" else "x64"
-        platform_suffix = f"-win-{arch}"
-    elif sys.platform == "darwin":
+        return f"-win-{arch}"
+    if sys.platform == "darwin":
         arch = "apple" if platform.machine() == "arm64" else "intel"
-        platform_suffix = f"-mac-{arch}"
-    elif sys.platform == "linux":
-        arch = platform.machine()
+        return f"-mac-{arch}"
+    if sys.platform == "linux":
         # Preserve .tar.zst suffix after file is renamed
-        platform_suffix = f"-linux-{arch}.tar"
-    return platform_suffix
+        return f"-linux-{platform.machine()}.tar"
+    return ""
 
 
 def get_signing_args() -> list[str]:
@@ -381,12 +357,9 @@ def get_artifact_version(app_version: str) -> str:
 
 def get_portable_archive_path(output_dir: Path, version: str) -> Path:
     platform_suffix = get_platform_suffix()
-    if sys.platform == "linux":
-        extension = ".zst"
-    elif sys.platform in ("darwin", "win32"):
-        extension = ".zip"
-    else:  # pragma: no cover
+    if sys.platform not in ("darwin", "win32", "linux"):  # pragma: no cover
         raise RuntimeError(f"Unsupported portable platform: {sys.platform}")
+    extension = ".zst" if sys.platform == "linux" else ".zip"
     return output_dir / "dist" / f"anki-{version}-portable{platform_suffix}{extension}"
 
 
