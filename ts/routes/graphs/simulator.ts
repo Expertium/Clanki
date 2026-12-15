@@ -5,11 +5,10 @@ import { createLocaleNumberFormat, localizedDate } from "@tslib/i18n";
 import {
     axisBottom,
     axisLeft,
-    bisector,
+    bisectLeft,
     line,
     max,
     min,
-    pointer,
     rollup,
     type ScaleLinear,
     scaleLinear,
@@ -486,6 +485,22 @@ function _renderSimulationChart<
     const LongestGroupData = Array.from(groups.values()).reduce((a, b) => a.length > b.length ? a : b);
     const barWidth = bounds.width / LongestGroupData.length;
 
+    const hoverGroups = Object.values(
+        Object.fromEntries(
+            Array.from(groups, ([key, groupPoints]) => {
+                const numericKey = Number(key);
+                return [String(key), {
+                    times: groupPoints.map((p) => +x.invert(p[0])),
+                    values: groupPoints.map((p) => y.invert(p[1])),
+                    prefix: `<span style="color:${groupColors.get(numericKey)}">■</span> ${
+                        groupLabels.get(numericKey) ?? `#${key}`
+                    }: `,
+                    node: svg.select(`path[data-group="${key}"]`).node() as Element | null,
+                }] as const;
+            }),
+        ),
+    );
+
     // hover/tooltip
     svg.append("g")
         .attr("class", "hover-columns")
@@ -504,36 +519,16 @@ function _renderSimulationChart<
         });
 
     function mousemove(event: MouseEvent, d: any): void {
-        pointer(event, document.body);
         const date = x.invert(d[0]);
-
-        const groupData: { [key: string]: number } = {};
-
-        groups.forEach((groupPoints, key) => {
-            const bisect = bisector((d: number[]) => x.invert(d[0])).left;
-            const index = bisect(groupPoints, date);
-            const dataPoint = groupPoints[index];
-
-            if (dataPoint) {
-                groupData[key] = y.invert(dataPoint[1]);
-            }
-        });
+        const dateValue = +date;
 
         focusLine.attr("x1", d[0]).attr("x2", d[0]).style("opacity", 1);
 
         let tooltipContent = formatX(date);
-        for (const [key, value] of Object.entries(groupData)) {
-            const path = svg.select(`path[data-group="${key}"]`);
-            const hidden = path.classed("hidden");
-
-            if (!hidden) {
-                const numericKey = Number(key);
-                const label = groupLabels.get(numericKey) ?? `#${key}`;
-                tooltipContent += `<span style="color:${
-                    groupColors.get(
-                        numericKey,
-                    )
-                }">■</span> ${label}: ${formatY(value)}<br>`;
+        for (const group of hoverGroups) {
+            const value = group.values[bisectLeft(group.times, dateValue)];
+            if (value !== undefined && !group.node?.classList.contains("hidden")) {
+                tooltipContent += group.prefix + formatY(value) + "<br>";
             }
         }
 
