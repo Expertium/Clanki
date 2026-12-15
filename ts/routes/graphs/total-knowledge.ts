@@ -34,6 +34,11 @@ export interface TotalKnowledgePoint {
     known: number | null;
 }
 
+interface DatedPoint extends TotalKnowledgePoint {
+    date: Date;
+    time: number;
+}
+
 export interface TotalKnowledgeData {
     points: TotalKnowledgePoint[];
     /**
@@ -152,16 +157,19 @@ export function renderTotalKnowledge(
         return;
     }
     const { points, computedThroughDay } = data;
-    const date = (day: number) => dayToDate(day, now);
+    const datedPoints: DatedPoint[] = points.map((point) => {
+        const pointDate = dayToDate(point.day, now);
+        return { ...point, date: pointDate, time: pointDate.getTime() };
+    });
 
     const x = scaleTime()
-        .domain([date(points[0].day), date(points[points.length - 1].day)])
+        .domain([datedPoints[0].date, datedPoints[datedPoints.length - 1].date])
         .range([bounds.marginLeft, bounds.width - bounds.marginRight]);
     // always the bound's maximum, so hiding the "Reviewed" line keeps the
     // scale it has in Advanced mode (and RWKV's day-by-day sums, which only
     // grow, never rescale the axis under the user)
     const y = scaleLinear()
-        .domain([0, Math.max(1, max(points, (p) => p.reviewed) ?? 1)])
+        .domain([0, Math.max(1, max(datedPoints, (p) => p.reviewed) ?? 1)])
         .nice()
         .range([bounds.height - bounds.marginBottom, bounds.marginTop]);
 
@@ -182,7 +190,7 @@ export function renderTotalKnowledge(
     const right = bounds.width - bounds.marginRight;
     const sweepX = computedThroughDay === null
         ? right
-        : Math.min(right, Math.max(left, x(date(computedThroughDay))));
+        : Math.min(right, Math.max(left, x(dayToDate(computedThroughDay, now))));
     const defs = drawing.append("defs");
     defs.append("filter")
         .attr("id", "total-knowledge-blur")
@@ -203,32 +211,32 @@ export function renderTotalKnowledge(
         .attr("width", Math.max(0, bounds.width - sweepX))
         .attr("height", bounds.height);
 
-    const reviewedLine = line<TotalKnowledgePoint>()
-        .x((p) => x(date(p.day)))
+    const reviewedLine = line<DatedPoint>()
+        .x((p) => x(p.date))
         .y((p) => y(p.reviewed));
-    const knownArea = area<TotalKnowledgePoint>()
+    const knownArea = area<DatedPoint>()
         .defined((p) => p.known !== null)
-        .x((p) => x(date(p.day)))
+        .x((p) => x(p.date))
         .y0(y(0))
         .y1((p) => y(p.known ?? 0));
-    const knownLine = line<TotalKnowledgePoint>()
+    const knownLine = line<DatedPoint>()
         .defined((p) => p.known !== null)
-        .x((p) => x(date(p.day)))
+        .x((p) => x(p.date))
         .y((p) => y(p.known ?? 0));
 
     const done = drawing.append("g").attr("clip-path", "url(#total-knowledge-done)");
     done.append("path")
-        .attr("d", knownArea(points))
+        .attr("d", knownArea(datedPoints))
         .attr("fill", KNOWN_COLOUR)
         .attr("fill-opacity", 0.25);
     done.append("path")
-        .attr("d", knownLine(points))
+        .attr("d", knownLine(datedPoints))
         .attr("fill", "none")
         .attr("stroke", KNOWN_COLOUR)
         .attr("stroke-width", 1.5);
     if (reviewed) {
         done.append("path")
-            .attr("d", reviewedLine(points))
+            .attr("d", reviewedLine(datedPoints))
             .attr("fill", "none")
             .attr("stroke", REVIEWED_COLOUR)
             .attr("stroke-width", 1.5)
@@ -243,7 +251,7 @@ export function renderTotalKnowledge(
                 .append("g")
                 .attr("filter", "url(#total-knowledge-blur)")
                 .append("path")
-                .attr("d", reviewedLine(points))
+                .attr("d", reviewedLine(datedPoints))
                 .attr("fill", "none")
                 .attr("stroke", REVIEWED_COLOUR)
                 .attr("stroke-width", 3);
@@ -267,7 +275,7 @@ export function renderTotalKnowledge(
         .attr("stroke", "currentColor")
         .attr("stroke-opacity", 0.4)
         .style("display", "none");
-    const byDate = bisector((p: TotalKnowledgePoint) => date(p.day).getTime()).center;
+    const byDate = bisector((p: DatedPoint) => p.time).center;
     svg.append("rect")
         .attr("class", "total-knowledge-hover")
         .attr("x", left)
@@ -277,11 +285,11 @@ export function renderTotalKnowledge(
         .attr("fill", "transparent")
         .on("mousemove", (event: MouseEvent) => {
             const [mouseX] = pointer(event);
-            const point = points[byDate(points, x.invert(mouseX).getTime())];
-            const pointX = x(date(point.day));
+            const point = datedPoints[byDate(datedPoints, x.invert(mouseX).getTime())];
+            const pointX = x(point.date);
             focus.attr("x1", pointX).attr("x2", pointX).style("display", null);
             showTooltip(
-                tooltipText(point, date(point.day), reviewed),
+                tooltipText(point, point.date, reviewed),
                 event.pageX,
                 event.pageY,
             );
