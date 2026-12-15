@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::convert::TryFrom;
 
 use fnv::FnvHashMap;
 use rusqlite::params;
@@ -274,17 +273,18 @@ fn newest_prediction_of_each_review(mut rows: rusqlite::Rows<'_>) -> Result<Vec<
         let source = row.get_ref(4)?.as_str().map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, error.into())
         })?;
-        if newest.last().is_some_and(|(last, _)| *last == review) {
-            // a later row of the review being read wins only if it sorts
-            // before the winner so far: newer first, then the higher fold,
-            // then the lower source
-            let (key, best) = ((updated_at, fold_index), (best_updated_at, best_fold_index));
-            if key < best || (key == best && source >= best_source.as_str()) {
-                continue;
+        match newest.last_mut() {
+            Some((last, best_prediction)) if *last == review => {
+                // a later row of the review being read wins only if it sorts
+                // before the winner so far: newer first, then the higher fold,
+                // then the lower source
+                let (key, best) = ((updated_at, fold_index), (best_updated_at, best_fold_index));
+                if key < best || (key == best && source >= best_source.as_str()) {
+                    continue;
+                }
+                *best_prediction = prediction;
             }
-            newest.last_mut().expect("just read").1 = prediction;
-        } else {
-            newest.push((review, prediction));
+            _ => newest.push((review, prediction)),
         }
         (best_updated_at, best_fold_index) = (updated_at, fold_index);
         best_source.clear();
@@ -363,6 +363,16 @@ impl SqliteStorage {
     fn main_table_exists(&self, table: &str) -> Result<bool> {
         self.db
             .prepare("SELECT null FROM main.sqlite_master WHERE type = 'table' AND name = ?")?
+            .exists([table])
+            .map_err(Into::into)
+    }
+
+    fn cache_table_exists(&self, table: &str) -> Result<bool> {
+        self.db
+            .prepare(&format!(
+                "SELECT null FROM {RETRIEVABILITY_CACHE_DB_SCHEMA}.sqlite_master \
+                 WHERE type = 'table' AND name = ?"
+            ))?
             .exists([table])
             .map_err(Into::into)
     }
@@ -488,59 +498,68 @@ impl SqliteStorage {
         }
     }
 
-    fn ensure_fsrs_review_retrievability_cache_schema(&self) -> Result<()> {
-        let table_info = self.table_columns(
-            RETRIEVABILITY_CACHE_DB_SCHEMA,
-            FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE,
-        )?;
-        let has_sample_role = table_info.iter().any(|col| col == "sample_role");
-        let has_fold_index = table_info.iter().any(|col| col == "fold_index");
-        if !table_info.is_empty() && (!has_sample_role || !has_fold_index) {
-            let table =
-                Self::qualified_retrievability_cache_table(FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE);
+    fn ensure_review_retrievability_cache_schema(
+        &self,
+        table: &str,
+        index: &str,
+        legacy_index: &str,
+        sample_roles: &str,
+        required_columns: &[&str],
+    ) -> Result<()> {
+        let table_info = self.table_columns(RETRIEVABILITY_CACHE_DB_SCHEMA, table)?;
+        let has_column = |column: &str| table_info.iter().any(|present| present == column);
+        if !table_info.is_empty()
+            && (required_columns.iter().any(|column| !has_column(column))
+                || !has_column("sample_role")
+                || !has_column("fold_index"))
+        {
+            let qualified_table = Self::qualified_retrievability_cache_table(table);
             self.db
-                .execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
+                .execute_batch(&format!("DROP TABLE IF EXISTS {qualified_table};"))?;
         }
 
-        let table =
-            Self::qualified_retrievability_cache_table(FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE);
+        let qualified_table = Self::qualified_retrievability_cache_table(table);
         self.db.execute_batch(&format!(
             "
-            CREATE TABLE IF NOT EXISTS {table} (
+            CREATE TABLE IF NOT EXISTS {qualified_table} (
                 revlog_id INTEGER NOT NULL,
                 prediction REAL NOT NULL CHECK(prediction >= 0 AND prediction <= 1),
                 source TEXT NOT NULL,
                 updated_at INTEGER NOT NULL,
                 sample_role TEXT NOT NULL DEFAULT 'final_fit'
-                    CHECK(sample_role IN ('final_fit', 'validation_fold', 'post_optimization')),
+                    CHECK(sample_role IN ({sample_roles})),
                 fold_index INTEGER NOT NULL DEFAULT -1,
                 PRIMARY KEY (revlog_id, sample_role, fold_index, source)
             );
-            CREATE INDEX IF NOT EXISTS {RETRIEVABILITY_CACHE_DB_SCHEMA}.ix_fsrs_review_retrievability_covering
-                ON {FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE}
+            CREATE INDEX IF NOT EXISTS {RETRIEVABILITY_CACHE_DB_SCHEMA}.{index}
+                ON {table}
                 (sample_role, revlog_id, prediction, updated_at, fold_index, source);
-            DROP INDEX IF EXISTS {RETRIEVABILITY_CACHE_DB_SCHEMA}.ix_fsrs_review_retrievability_role_revlog;
+            DROP INDEX IF EXISTS {RETRIEVABILITY_CACHE_DB_SCHEMA}.{legacy_index};
             "
         ))?;
         Ok(())
     }
 
-    pub(crate) fn set_fsrs_review_retrievability_predictions(
+    fn ensure_fsrs_review_retrievability_cache_schema(&self) -> Result<()> {
+        self.ensure_review_retrievability_cache_schema(
+            FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE,
+            "ix_fsrs_review_retrievability_covering",
+            "ix_fsrs_review_retrievability_role_revlog",
+            FSRS_REVIEW_RETRIEVABILITY_SAMPLE_ROLES,
+            &[],
+        )
+    }
+
+    fn write_review_retrievability_predictions(
         &self,
-        rows: &[FsrsReviewRetrievabilityCacheRow],
+        table: &str,
+        rows: impl Iterator<Item = (RevlogId, f32, &'static str, i32)>,
         source: &str,
     ) -> Result<usize> {
-        if rows.is_empty() {
-            return Ok(0);
-        }
-
-        self.ensure_fsrs_review_retrievability_cache_schema()?;
-
         self.with_retrievability_cache_write_batch(|| {
             let updated_at = TimestampMillis::now().0;
             let mut stored = 0;
-            let table =
-                Self::qualified_retrievability_cache_table(FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE);
+            let table = Self::qualified_retrievability_cache_table(table);
             let mut stmt = self.db.prepare_cached(&format!(
                 "
                 INSERT INTO {table}
@@ -553,18 +572,15 @@ impl SqliteStorage {
                 "
             ))?;
 
-            for row in rows {
-                if row.revlog_id.0 > 0
-                    && row.prediction.is_finite()
-                    && (0.0..=1.0).contains(&row.prediction)
-                {
+            for (revlog_id, prediction, sample_role, fold_index) in rows {
+                if revlog_id.0 > 0 && prediction.is_finite() && (0.0..=1.0).contains(&prediction) {
                     stmt.execute(params![
-                        row.revlog_id,
-                        row.prediction,
+                        revlog_id,
+                        prediction,
                         source,
                         updated_at,
-                        row.sample_role.as_str(),
-                        row.fold_index
+                        sample_role,
+                        fold_index
                     ])?;
                     stored += 1;
                 }
@@ -572,6 +588,29 @@ impl SqliteStorage {
 
             Ok(stored)
         })
+    }
+
+    pub(crate) fn set_fsrs_review_retrievability_predictions(
+        &self,
+        rows: &[FsrsReviewRetrievabilityCacheRow],
+        source: &str,
+    ) -> Result<usize> {
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        self.ensure_fsrs_review_retrievability_cache_schema()?;
+        self.write_review_retrievability_predictions(
+            FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE,
+            rows.iter().map(|row| {
+                (
+                    row.revlog_id,
+                    row.prediction,
+                    row.sample_role.as_str(),
+                    row.fold_index,
+                )
+            }),
+            source,
+        )
     }
 
     /// Records which algorithm scheduled the review, once, at the moment it
@@ -614,47 +653,13 @@ impl SqliteStorage {
     }
 
     fn ensure_rwkv_review_retrievability_cache_schema(&self) -> Result<()> {
-        let table_info = self.table_columns(
-            RETRIEVABILITY_CACHE_DB_SCHEMA,
+        self.ensure_review_retrievability_cache_schema(
             RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE,
-        )?;
-        let required_columns = ["revlog_id", "prediction", "source", "updated_at"];
-        let has_sample_role = table_info.iter().any(|col| col == "sample_role");
-        let has_fold_index = table_info.iter().any(|col| col == "fold_index");
-        if !table_info.is_empty()
-            && (!required_columns
-                .iter()
-                .all(|required| table_info.iter().any(|column| column == required))
-                || !has_sample_role
-                || !has_fold_index)
-        {
-            let table =
-                Self::qualified_retrievability_cache_table(RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE);
-            self.db
-                .execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
-        }
-
-        let table =
-            Self::qualified_retrievability_cache_table(RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE);
-        self.db.execute_batch(&format!(
-            "
-            CREATE TABLE IF NOT EXISTS {table} (
-                revlog_id INTEGER NOT NULL,
-                prediction REAL NOT NULL CHECK(prediction >= 0 AND prediction <= 1),
-                source TEXT NOT NULL,
-                updated_at INTEGER NOT NULL,
-                sample_role TEXT NOT NULL DEFAULT 'final_fit'
-                    CHECK(sample_role IN ('final_fit', 'test_fold', 'validation_fold', 'post_optimization')),
-                fold_index INTEGER NOT NULL DEFAULT -1,
-                PRIMARY KEY (revlog_id, sample_role, fold_index, source)
-            );
-            CREATE INDEX IF NOT EXISTS {RETRIEVABILITY_CACHE_DB_SCHEMA}.ix_rwkv_review_retrievability_covering
-                ON {RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE}
-                (sample_role, revlog_id, prediction, updated_at, fold_index, source);
-            DROP INDEX IF EXISTS {RETRIEVABILITY_CACHE_DB_SCHEMA}.ix_rwkv_review_retrievability_role_revlog;
-            "
-        ))?;
-        Ok(())
+            "ix_rwkv_review_retrievability_covering",
+            "ix_rwkv_review_retrievability_role_revlog",
+            RWKV_REVIEW_RETRIEVABILITY_SAMPLE_ROLES,
+            &["revlog_id", "prediction", "source", "updated_at"],
+        )
     }
 
     pub(crate) fn set_rwkv_review_retrievability_predictions(
@@ -665,43 +670,19 @@ impl SqliteStorage {
         if rows.is_empty() {
             return Ok(0);
         }
-
         self.ensure_rwkv_review_retrievability_cache_schema()?;
-
-        self.with_retrievability_cache_write_batch(|| {
-            let updated_at = TimestampMillis::now().0;
-            let mut stored = 0;
-            let table =
-                Self::qualified_retrievability_cache_table(RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE);
-            let mut stmt = self.db.prepare_cached(&format!(
-                "
-                INSERT INTO {table}
-                    (revlog_id, prediction, source, updated_at, sample_role, fold_index)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(revlog_id, sample_role, fold_index, source) DO UPDATE SET
-                    prediction = excluded.prediction,
-                    updated_at = excluded.updated_at
-                WHERE {table}.prediction IS NOT excluded.prediction
-                "
-            ))?;
-            for row in rows {
-                if row.revlog_id.0 > 0
-                    && row.prediction.is_finite()
-                    && (0.0..=1.0).contains(&row.prediction)
-                {
-                    stmt.execute(params![
-                        row.revlog_id,
-                        row.prediction,
-                        source,
-                        updated_at,
-                        row.sample_role.as_str(),
-                        row.fold_index,
-                    ])?;
-                    stored += 1;
-                }
-            }
-            Ok(stored)
-        })
+        self.write_review_retrievability_predictions(
+            RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE,
+            rows.iter().map(|row| {
+                (
+                    row.revlog_id,
+                    row.prediction,
+                    row.sample_role.as_str(),
+                    row.fold_index,
+                )
+            }),
+            source,
+        )
     }
 
     /// The generic prediction table. A collection that has never recorded
@@ -1221,15 +1202,7 @@ impl SqliteStorage {
     pub(crate) fn fsrs_prediction_coverage(
         &self,
     ) -> Result<HashMap<DeckId, FsrsPredictionCoverage>> {
-        let exists: bool = self.db.query_row(
-            &format!(
-                "select exists(select 1 from {RETRIEVABILITY_CACHE_DB_SCHEMA}.sqlite_master
-                 where type = 'table' and name = ?1)"
-            ),
-            (FSRS_PREDICTION_COVERAGE_TABLE,),
-            |row| row.get(0),
-        )?;
-        if !exists {
+        if !self.cache_table_exists(FSRS_PREDICTION_COVERAGE_TABLE)? {
             return Ok(HashMap::new());
         }
         let table = Self::qualified_retrievability_cache_table(FSRS_PREDICTION_COVERAGE_TABLE);
@@ -1290,15 +1263,7 @@ impl SqliteStorage {
     /// The presets whose stored FSRS-7 predictions are marked stale, in id
     /// order.
     pub(crate) fn fsrs_prediction_stale_presets(&self) -> Result<Vec<DeckConfigId>> {
-        let exists: bool = self.db.query_row(
-            &format!(
-                "select exists(select 1 from {RETRIEVABILITY_CACHE_DB_SCHEMA}.sqlite_master
-                 where type = 'table' and name = ?1)"
-            ),
-            (FSRS_PREDICTION_STALE_PRESETS_TABLE,),
-            |row| row.get(0),
-        )?;
-        if !exists {
+        if !self.cache_table_exists(FSRS_PREDICTION_STALE_PRESETS_TABLE)? {
             return Ok(vec![]);
         }
         let table = Self::qualified_retrievability_cache_table(FSRS_PREDICTION_STALE_PRESETS_TABLE);
@@ -1536,7 +1501,7 @@ impl SqliteStorage {
     pub(crate) fn last_review_rating(&self, card_id: CardId) -> Result<Option<u8>> {
         self.db
             .prepare_cached(
-                "select ease from revlog where cid = ? and ease between 1 and 4                  and (type != 3 or factor != 0) order by id desc limit 1",
+                "select ease from revlog where cid = ? and ease between 1 and 4 and (type != 3 or factor != 0) order by id desc limit 1",
             )?
             .query_row([card_id], |row| row.get(0))
             .optional()
@@ -2029,7 +1994,7 @@ impl SqliteStorage {
         let start = day_cutoff.adding_secs(-86_400).as_millis();
         self.db
             .prepare_cached(include_str!("studied_today.sql"))?
-            .query_map(
+            .query_row(
                 [
                     start.0,
                     RevlogReviewKind::Manual as i64,
@@ -2041,9 +2006,7 @@ impl SqliteStorage {
                         seconds: row.get(1)?,
                     })
                 },
-            )?
-            .next()
-            .unwrap()
+            )
             .map_err(Into::into)
     }
 
@@ -2381,17 +2344,6 @@ mod tests {
             .unwrap_or(0)
     }
 
-    fn sidecar_table_exists(storage: &SqliteStorage, table: &str) -> Result<bool> {
-        storage
-            .db
-            .prepare(&format!(
-                "SELECT null FROM {RETRIEVABILITY_CACHE_DB_SCHEMA}.sqlite_master \
-                 WHERE type = 'table' AND name = ?"
-            ))?
-            .exists([table])
-            .map_err(Into::into)
-    }
-
     #[test]
     fn retrievability_cache_tables_are_external_to_collection_db() -> Result<()> {
         let (col, _tempdir, col_path) = temp_collection("external-retrievability-cache")?;
@@ -2408,14 +2360,12 @@ mod tests {
         assert!(!col
             .storage
             .main_table_exists(RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE)?);
-        assert!(sidecar_table_exists(
-            &col.storage,
-            FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE
-        )?);
-        assert!(sidecar_table_exists(
-            &col.storage,
-            RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE
-        )?);
+        assert!(col
+            .storage
+            .cache_table_exists(FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE)?);
+        assert!(col
+            .storage
+            .cache_table_exists(RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE)?);
         assert!(super::super::sqlite::retrievability_cache_path(&col_path).exists());
         assert_eq!(count_fsrs_cache_rows(&col.storage)?, 1);
 
