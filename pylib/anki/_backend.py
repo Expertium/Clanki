@@ -198,70 +198,33 @@ class Translations(GeneratedTranslations):
         )
 
 
+_ERROR_CLASSES_BY_KIND: dict[int, type[BackendError]] = {
+    backend_pb2.BackendError.INTERRUPTED: Interrupted,
+    backend_pb2.BackendError.NETWORK_ERROR: NetworkError,
+    backend_pb2.BackendError.IO_ERROR: BackendIOError,
+    backend_pb2.BackendError.DB_ERROR: DBError,
+    backend_pb2.BackendError.CARD_TYPE_ERROR: CardTypeError,
+    backend_pb2.BackendError.TEMPLATE_PARSE: TemplateError,
+    backend_pb2.BackendError.INVALID_INPUT: InvalidInput,
+    backend_pb2.BackendError.NOT_FOUND_ERROR: NotFoundError,
+    backend_pb2.BackendError.EXISTS: ExistsError,
+    backend_pb2.BackendError.FILTERED_DECK_ERROR: FilteredDeckError,
+    backend_pb2.BackendError.SEARCH_ERROR: SearchError,
+    backend_pb2.BackendError.UNDO_EMPTY: UndoEmpty,
+    backend_pb2.BackendError.CUSTOM_STUDY_ERROR: CustomStudyError,
+    backend_pb2.BackendError.SCHEDULER_UPGRADE_REQUIRED: SchedulerUpgradeRequired,
+}
+_SYNC_KIND_BY_ERROR: dict[int, SyncErrorKind] = {
+    backend_pb2.BackendError.SYNC_AUTH_ERROR: SyncErrorKind.AUTH,
+    backend_pb2.BackendError.SYNC_OTHER_ERROR: SyncErrorKind.OTHER,
+}
+
+
 def backend_exception_to_pylib(err: backend_pb2.BackendError) -> Exception:
-    kind = backend_pb2.BackendError
-    val = err.kind
     help_page = err.help_page if err.HasField("help_page") else None
     context = err.context if err.context else None
     backtrace = err.backtrace if err.backtrace else None
-
-    if val == kind.INTERRUPTED:
-        return Interrupted(err.message, help_page, context, backtrace)
-
-    elif val == kind.NETWORK_ERROR:
-        return NetworkError(err.message, help_page, context, backtrace)
-
-    elif val == kind.SYNC_AUTH_ERROR:
-        return SyncError(err.message, help_page, context, backtrace, SyncErrorKind.AUTH)
-
-    elif val == kind.SYNC_OTHER_ERROR:
-        return SyncError(
-            err.message, help_page, context, backtrace, SyncErrorKind.OTHER
-        )
-
-    elif val == kind.IO_ERROR:
-        return BackendIOError(err.message, help_page, context, backtrace)
-
-    elif val == kind.DB_ERROR:
-        return DBError(err.message, help_page, context, backtrace)
-
-    elif val == kind.CARD_TYPE_ERROR:
-        return CardTypeError(err.message, help_page, context, backtrace)
-
-    elif val == kind.TEMPLATE_PARSE:
-        return TemplateError(err.message, help_page, context, backtrace)
-
-    elif val == kind.INVALID_INPUT:
-        return InvalidInput(err.message, help_page, context, backtrace)
-
-    elif val == kind.JSON_ERROR:
-        return BackendError(err.message, help_page, context, backtrace)
-
-    elif val == kind.NOT_FOUND_ERROR:
-        return NotFoundError(err.message, help_page, context, backtrace)
-
-    elif val == kind.EXISTS:
-        return ExistsError(err.message, help_page, context, backtrace)
-
-    elif val == kind.FILTERED_DECK_ERROR:
-        return FilteredDeckError(err.message, help_page, context, backtrace)
-
-    elif val == kind.PROTO_ERROR:
-        return BackendError(err.message, help_page, context, backtrace)
-
-    elif val == kind.SEARCH_ERROR:
-        return SearchError(err.message, help_page, context, backtrace)
-
-    elif val == kind.UNDO_EMPTY:
-        return UndoEmpty(err.message, help_page, context, backtrace)
-
-    elif val == kind.CUSTOM_STUDY_ERROR:
-        return CustomStudyError(err.message, help_page, context, backtrace)
-
-    elif val == kind.SCHEDULER_UPGRADE_REQUIRED:
-        return SchedulerUpgradeRequired(err.message, help_page, context, backtrace)
-
-    else:
-        # sadly we can't do exhaustiveness checking on protobuf enums
-        # assert_exhaustive(val)
-        return BackendError(err.message, help_page, context, backtrace)
+    args = (err.message, help_page, context, backtrace)
+    if sync_kind := _SYNC_KIND_BY_ERROR.get(err.kind):
+        return SyncError(*args, sync_kind)
+    return _ERROR_CLASSES_BY_KIND.get(err.kind, BackendError)(*args)

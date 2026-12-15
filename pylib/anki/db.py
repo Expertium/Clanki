@@ -39,9 +39,8 @@ class DB(DeprecatedNamesMixin):
     def execute(self, sql: str, *a: Any, **ka: Any) -> Cursor:
         canonized = sql.strip().lower()
         # mark modified?
-        for stmt in "insert", "update", "delete":
-            if canonized.startswith(stmt):
-                self.mod = True
+        if canonized.startswith(("insert", "update", "delete")):
+            self.mod = True
         start_time = time.time()
         if ka:
             # execute("...where id = :id", id=5)
@@ -82,9 +81,7 @@ class DB(DeprecatedNamesMixin):
 
     def scalar(self, *a: Any, **kw: Any) -> Any:
         res = self.execute(*a, **kw).fetchone()
-        if res:
-            return res[0]
-        return None
+        return res[0] if res else None
 
     def all(self, *a: Any, **kw: Any) -> list:
         return self.execute(*a, **kw).fetchall()

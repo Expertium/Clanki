@@ -64,11 +64,8 @@ class Card(DeprecatedNamesMixin):
             # existing card
             self.id = id
             self.load()
-        elif backend_card:
-            self._load_from_backend_card(backend_card)
         else:
-            # new card with defaults
-            self._load_from_backend_card(cards_pb2.Card())
+            self._load_from_backend_card(backend_card or cards_pb2.Card())
 
     def load(self) -> None:
         card = self.col._backend.get_card(self.id)
@@ -182,11 +179,8 @@ class Card(DeprecatedNamesMixin):
 
     def template(self) -> TemplateDict:
         notetype = self.note_type()
-        templates = notetype["tmpls"]
-        if notetype["type"] == MODEL_STD:
-            return templates[self.ord]
-        else:
-            return templates[0]
+        index = self.ord if notetype["type"] == MODEL_STD else 0
+        return notetype["tmpls"][index]
 
     def start_timer(self) -> None:
         self.timer_started = time.time()
@@ -221,12 +215,8 @@ class Card(DeprecatedNamesMixin):
         return total
 
     def description(self) -> str:
-        dict_copy = dict(self.__dict__)
-        # remove non-useful elements
-        del dict_copy["_note"]
-        del dict_copy["_render_output"]
-        del dict_copy["col"]
-        del dict_copy["timer_started"]
+        ignored = ("_note", "_render_output", "col", "timer_started")
+        dict_copy = {k: v for k, v in self.__dict__.items() if k not in ignored}
         return f"{super().__repr__()} {pprint.pformat(dict_copy, width=300)}"
 
     def user_flag(self) -> int:

@@ -36,6 +36,33 @@ SetSchedulingStatesRequest = frontend_pb2.SetSchedulingStatesRequest
 CardAnswer = scheduler_pb2.CardAnswer
 GradeNowCardOptions = scheduler_pb2.GradeNowRequest.CardOptions
 
+_RATING_BY_EASE: dict[int, CardAnswer.Rating.V] = {
+    BUTTON_ONE: CardAnswer.AGAIN,
+    BUTTON_TWO: CardAnswer.HARD,
+    BUTTON_THREE: CardAnswer.GOOD,
+    BUTTON_FOUR: CardAnswer.EASY,
+}
+_STATE_NAME_BY_RATING: dict[int, str] = {
+    CardAnswer.AGAIN: "again",
+    CardAnswer.HARD: "hard",
+    CardAnswer.GOOD: "good",
+    CardAnswer.EASY: "easy",
+}
+
+
+def _rating_for_ease(ease: int) -> CardAnswer.Rating.V:
+    try:
+        return _RATING_BY_EASE[ease]
+    except KeyError:
+        raise Exception("invalid ease") from None
+
+
+def _state_for_rating(states: SchedulingStates, rating: int) -> SchedulingState:
+    try:
+        return getattr(states, _STATE_NAME_BY_RATING[rating])
+    except KeyError:
+        raise Exception("invalid rating") from None
+
 
 class Scheduler(SchedulerBaseWithLegacy):
     version = 3
@@ -113,16 +140,7 @@ class Scheduler(SchedulerBaseWithLegacy):
         desired_retention_override: float | None = None,
     ) -> CardAnswer:
         "Build input for answer_card()."
-        if rating == CardAnswer.AGAIN:
-            new_state = states.again
-        elif rating == CardAnswer.HARD:
-            new_state = states.hard
-        elif rating == CardAnswer.GOOD:
-            new_state = states.good
-        elif rating == CardAnswer.EASY:
-            new_state = states.easy
-        else:
-            raise Exception("invalid rating")
+        new_state = _state_for_rating(states, rating)
 
         answer = CardAnswer(
             card_id=card.id,
@@ -156,13 +174,11 @@ class Scheduler(SchedulerBaseWithLegacy):
 
     def getCard(self) -> Card | None:
         """Fetch the next card from the queue. None if finished."""
-        try:
-            queued_card = self.get_queued_cards().cards[0]
-        except IndexError:
+        queued_cards = self.get_queued_cards().cards
+        if not queued_cards:
             return None
-
         card = Card(self.col)
-        card._load_from_backend_card(queued_card.card)
+        card._load_from_backend_card(queued_cards[0].card)
         card.start_timer()
         return card
 
@@ -196,17 +212,7 @@ class Scheduler(SchedulerBaseWithLegacy):
     ##########################################################################
 
     def answerCard(self, card: Card, ease: Literal[1, 2, 3, 4]) -> OpChanges:
-        if ease == BUTTON_ONE:
-            rating = CardAnswer.AGAIN
-        elif ease == BUTTON_TWO:
-            rating = CardAnswer.HARD
-        elif ease == BUTTON_THREE:
-            rating = CardAnswer.GOOD
-        elif ease == BUTTON_FOUR:
-            rating = CardAnswer.EASY
-        else:
-            raise Exception("invalid ease")
-
+        rating = _rating_for_ease(ease)
         states = self.col._backend.get_scheduling_states(card.id)
         changes = self.answer_card(
             self.build_answer(card=card, states=states, rating=rating)
@@ -262,17 +268,7 @@ class Scheduler(SchedulerBaseWithLegacy):
     def nextIvl(self, card: Card, ease: int) -> Any:
         "Don't use this - it is only required by tests, and will be moved in the future."
         states = self.col._backend.get_scheduling_states(card.id)
-        if ease == BUTTON_ONE:
-            new_state = states.again
-        elif ease == BUTTON_TWO:
-            new_state = states.hard
-        elif ease == BUTTON_THREE:
-            new_state = states.good
-        elif ease == BUTTON_FOUR:
-            new_state = states.easy
-        else:
-            raise Exception("invalid ease")
-
+        new_state = _state_for_rating(states, _rating_for_ease(ease))
         return self._interval_for_state(new_state)
 
     # Other legacy

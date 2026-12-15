@@ -103,20 +103,13 @@ class Note(DeprecatedNamesMixin):
         card.ord = ord
         card.did = anki.decks.DEFAULT_DECK_ID
 
-        if custom_note_type is None:
-            model = self.note_type()
-        else:
-            model = custom_note_type
+        model = self.note_type() if custom_note_type is None else custom_note_type
         if model is None:
             raise NotImplementedError
 
-        if custom_template is not None:
-            template = custom_template
-        elif model["type"] == MODEL_STD:
-            template = model["tmpls"][ord]
-        else:
-            template = model["tmpls"][0]
-        template = copy.copy(template)
+        if custom_template is None:
+            custom_template = model["tmpls"][ord if model["type"] == MODEL_STD else 0]
+        template = copy.copy(custom_template)
         # may differ in cloze case
         template["ord"] = card.ord
 
@@ -179,9 +172,7 @@ class Note(DeprecatedNamesMixin):
         return self.col.tags.in_list(tag, self.tags)
 
     def remove_tag(self, tag: str) -> None:
-        rem = [tag_ for tag_ in self.tags if tag_.lower() == tag.lower()]
-        for tag_ in rem:
-            self.tags.remove(tag_)
+        self.tags[:] = [tag_ for tag_ in self.tags if tag_.lower() != tag.lower()]
 
     def add_tag(self, tag: str) -> None:
         "Add tag. Duplicates will be stripped on save."

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json as _json
 import os
 import platform
@@ -149,7 +150,7 @@ def checksum(data: bytes | str) -> str:
 
 def field_checksum(data: str) -> int:
     # 32 bit unsigned number from first 8 digits of sha1 hash
-    return int(checksum(strip_html_media(data).encode("utf-8"))[:8], 16)
+    return int(checksum(strip_html_media(data))[:8], 16)
 
 
 # Temp files
@@ -162,15 +163,8 @@ def tmpdir() -> str:
     "A reusable temp folder which we clean out on each program invocation."
     global _tmpdir
     if not _tmpdir:
-
-        def cleanup() -> None:
-            if os.path.exists(_tmpdir):
-                shutil.rmtree(_tmpdir)
-
-        import atexit
-
-        atexit.register(cleanup)
         _tmpdir = os.path.join(tempfile.gettempdir(), "anki_temp")
+        atexit.register(shutil.rmtree, _tmpdir, ignore_errors=True)
     try:
         os.mkdir(_tmpdir)
     except FileExistsError:
@@ -227,16 +221,13 @@ def call(argv: list[str], wait: bool = True, **kwargs: Any) -> int:
         return -1
     # wait for command to finish
     if wait:
-        while 1:
+        while True:
             try:
-                ret = process.wait()
+                return process.wait()
             except OSError:
                 # interrupted system call
                 continue
-            break
-    else:
-        ret = 0
-    return ret
+    return 0
 
 
 # OS helpers
@@ -333,14 +324,10 @@ def int_version() -> int:
 def int_version_to_str(ver: int) -> str:
     if ver <= 99:
         return f"2.1.{ver}"
-    else:
-        year = ver // 10_000
-        month = (ver // 100) % 100
-        patch = ver % 100
-        out = f"{year:02}.{month:02}"
-        if patch:
-            out += f".{patch}"
-        return out
+    out = f"{ver // 10_000:02}.{(ver // 100) % 100:02}"
+    if ver % 100:
+        out += f".{ver % 100}"
+    return out
 
 
 # these two legacy aliases are provided without deprecation warnings, as add-ons that want to support
