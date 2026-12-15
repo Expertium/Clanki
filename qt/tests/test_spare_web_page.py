@@ -19,8 +19,7 @@ from aqt.webview import AnkiWebViewKind, _SparePage
 
 
 class _History:
-    def __init__(self) -> None:
-        self.cleared = False
+    cleared = False
 
     def clear(self) -> None:
         self.cleared = True

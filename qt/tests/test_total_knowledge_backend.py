@@ -88,7 +88,7 @@ def col(tmp_path: Path) -> Iterator[Collection]:
 
 def _run(
     col: Collection, monkeypatch: pytest.MonkeyPatch, curve: bool, backend: bool
-) -> tuple[total_knowledge._Job, RecordingRuntime, dict[str, Any]]:
+) -> tuple[total_knowledge._Job, RecordingRuntime, dict[str, Any], str]:
     runtime = RecordingRuntime()
     card_ids = frozenset(sorted(col.db.list("select id from cards"))[::2])
 
@@ -105,16 +105,16 @@ def _run(
         patch.setattr(
             aqt.rwkv_scheduler, "_predict_rwkv_memorised_day_from_rows", predict
         )
-        if not backend:
-            patch.setattr(total_knowledge, "_backend_replay", lambda *_args: None)
         built: list[object] = []
-        real = total_knowledge._backend_replay
         if backend:
+            real = total_knowledge._backend_replay
             patch.setattr(
                 total_knowledge,
                 "_backend_replay",
                 lambda *args: built.append(real(*args)) or built[-1],
             )
+        else:
+            patch.setattr(total_knowledge, "_backend_replay", lambda *_args: None)
         job = total_knowledge._Job(job_id=1, key=(), curve=curve)
         total_knowledge._compute(SimpleNamespace(col=col), job, card_ids)
         if backend:
@@ -126,7 +126,7 @@ def _run(
     os.replace(cache_path, cache_path + (".backend" if backend else ".python"))
     for entry in cache["entries"].values():
         del entry["written"]
-    return job, runtime, cache
+    return job, runtime, cache, cache_path
 
 
 @pytest.mark.parametrize("curve", [True, False], ids=["curve", "instant"])
@@ -136,9 +136,9 @@ def test_the_backends_replay_runs_the_day_loop_as_pythons_does(
     reviewer = SimpleNamespace(mw=SimpleNamespace(col=col))
     key = aqt.rwkv_scheduler._preset_id_cache_key(reviewer)
     aqt.rwkv_scheduler._resolved_preset_id_cache.pop(key, None)
-    job, runtime, cache = _run(col, monkeypatch, curve, backend=True)
+    job, runtime, cache, _ = _run(col, monkeypatch, curve, backend=True)
     presets = aqt.rwkv_scheduler._resolved_preset_id_cache.pop(key)
-    python_job, python_runtime, python_cache = _run(
+    python_job, python_runtime, python_cache, _ = _run(
         col, monkeypatch, curve, backend=False
     )
     # the presets the history's cards are kept under, as Python keeps them
@@ -161,9 +161,7 @@ def test_the_backends_replay_runs_the_day_loop_as_pythons_does(
 def test_kept_sums_are_read_back_through_the_backends_digest(
     col: Collection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first, _, _ = _run(col, monkeypatch, True, backend=False)
-    cache_path = total_knowledge._day_sums_cache_path(SimpleNamespace(col=col))
-    assert cache_path is not None
+    first, _, _, cache_path = _run(col, monkeypatch, True, backend=False)
     # the sums Python kept, read by a run the backend builds
     os.replace(cache_path + ".python", cache_path)
     reads: list[int] = []
@@ -174,7 +172,7 @@ def test_kept_sums_are_read_back_through_the_backends_digest(
             "_cached_day_sums",
             lambda *args: reads.append(len(result := real(*args))) or result,
         )
-        again, runtime, _ = _run(col, monkeypatch, True, backend=True)
+        again, runtime, _, _ = _run(col, monkeypatch, True, backend=True)
     assert reads and reads[0] == len(first.sum_r) - 1
     assert again.sum_r == first.sum_r
     assert runtime.warm_ups

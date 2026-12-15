@@ -4,6 +4,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from anki.decks import FilteredDeckConfig
 from aqt.filtered_deck import FilteredDeckConfigDialog
 
@@ -16,6 +18,19 @@ def available_orders(*, fsrs_enabled: bool) -> list[int]:
     )
 
 
+def _orders_dialog() -> MagicMock:
+    dialog = MagicMock()
+    dialog._order_values = available_orders(fsrs_enabled=False)
+    dialog.DEFAULT_ORDER = FilteredDeckConfigDialog.DEFAULT_ORDER
+    dialog.form = MagicMock()
+    return dialog
+
+
+def _selected_order(dialog: MagicMock, combo: MagicMock) -> int:
+    row = combo.setCurrentIndex.call_args.args[0]
+    return dialog._order_values[row]
+
+
 def test_available_orders_follow_fsrs_state() -> None:
     all_orders = available_orders(fsrs_enabled=True)
     assert all_orders == list(range(len(Order.keys())))
@@ -26,21 +41,17 @@ def test_available_orders_follow_fsrs_state() -> None:
     assert Order.RELATIVE_OVERDUENESS in sm2_orders
 
 
-@patch("aqt.filtered_deck.restoreGeom")
-@patch("aqt.filtered_deck.disable_help_button")
-@patch("aqt.filtered_deck.qconnect")
-@patch("aqt.filtered_deck.theme_manager")
-@patch("aqt.filtered_deck.tr")
-@patch("aqt.filtered_deck.aqt.forms.filtered_deck.Ui_Dialog")
 def test_initial_setup_hides_retrievability_orders_without_fsrs(
-    ui_dialog: MagicMock,
-    _tr: MagicMock,
-    _theme_manager: MagicMock,
-    _qconnect: MagicMock,
-    _disable_help_button: MagicMock,
-    _restore_geom: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     labels = list(Order.keys())
+    ui_dialog = MagicMock()
+    monkeypatch.setattr("aqt.filtered_deck.restoreGeom", MagicMock())
+    monkeypatch.setattr("aqt.filtered_deck.disable_help_button", MagicMock())
+    monkeypatch.setattr("aqt.filtered_deck.qconnect", MagicMock())
+    monkeypatch.setattr("aqt.filtered_deck.theme_manager", MagicMock())
+    monkeypatch.setattr("aqt.filtered_deck.tr", MagicMock())
+    monkeypatch.setattr("aqt.forms.filtered_deck.Ui_Dialog", ui_dialog)
     dialog = MagicMock()
     dialog.col.sched.filtered_deck_order_labels.return_value = labels
     dialog.mw.col.get_config.return_value = False
@@ -61,9 +72,7 @@ def test_initial_setup_hides_retrievability_orders_without_fsrs(
 
 
 def test_combo_row_preserves_available_order_and_falls_back_to_random() -> None:
-    dialog = MagicMock()
-    dialog._order_values = available_orders(fsrs_enabled=False)
-    dialog.DEFAULT_ORDER = FilteredDeckConfigDialog.DEFAULT_ORDER
+    dialog = _orders_dialog()
 
     relative_overdueness_row = FilteredDeckConfigDialog._combo_row(
         dialog, Order.RELATIVE_OVERDUENESS
@@ -81,10 +90,7 @@ def test_combo_row_preserves_available_order_and_falls_back_to_random() -> None:
 def test_load_deck_maps_saved_orders_to_combo_rows(
     _tr: MagicMock, _without_unicode_isolation: MagicMock
 ) -> None:
-    dialog = MagicMock()
-    dialog.form = MagicMock()
-    dialog._order_values = available_orders(fsrs_enabled=False)
-    dialog.DEFAULT_ORDER = FilteredDeckConfigDialog.DEFAULT_ORDER
+    dialog = _orders_dialog()
     dialog._combo_row.side_effect = lambda order: FilteredDeckConfigDialog._combo_row(
         dialog, order
     )
@@ -110,23 +116,18 @@ def test_load_deck_maps_saved_orders_to_combo_rows(
 
     FilteredDeckConfigDialog._load_deck(dialog)
 
-    first_row = dialog.form.order.setCurrentIndex.call_args.args[0]
-    second_row = dialog.form.order_2.setCurrentIndex.call_args.args[0]
-    assert dialog._order_values[first_row] == Order.RANDOM
-    assert dialog._order_values[second_row] == Order.RELATIVE_OVERDUENESS
+    assert _selected_order(dialog, dialog.form.order) == Order.RANDOM
+    assert _selected_order(dialog, dialog.form.order_2) == Order.RELATIVE_OVERDUENESS
 
     dialog.deck.config.search_terms.pop()
     dialog.form.order_2.setCurrentIndex.reset_mock()
     FilteredDeckConfigDialog._load_deck(dialog)
 
-    default_second_row = dialog.form.order_2.setCurrentIndex.call_args.args[0]
-    assert dialog._order_values[default_second_row] == Order.RANDOM
+    assert _selected_order(dialog, dialog.form.order_2) == Order.RANDOM
 
 
 def test_update_deck_maps_combo_rows_back_to_orders() -> None:
-    dialog = MagicMock()
-    dialog._order_values = available_orders(fsrs_enabled=False)
-    dialog.form = MagicMock()
+    dialog = _orders_dialog()
     dialog.deck = SimpleNamespace(
         name="Filtered",
         config=FilteredDeckConfig(),

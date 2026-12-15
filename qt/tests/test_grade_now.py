@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -83,6 +84,13 @@ def _collection(tmp_path: Path, algorithm: str) -> Collection:
     return col
 
 
+_PREDICTION_SQL = "select prediction from search_stats_rwkv_review_retrievability"
+
+
+def _stored_prediction(col: Collection) -> object:
+    return col.db.scalar(_PREDICTION_SQL)
+
+
 def _add_review_card(col: Collection) -> int:
     note = col.new_note(col.models.by_name("Basic"))
     note.fields[0] = "front"
@@ -109,8 +117,7 @@ def _fsrs7_good_days(col: Collection, card_id: int) -> int:
 def test_grade_now_gives_rwkv_curve_cards_rwkv_curve_intervals(
     tmp_path: Path,
 ) -> None:
-    col = _collection(tmp_path, "rwkvCurve")
-    try:
+    with closing(_collection(tmp_path, "rwkvCurve")) as col:
         card_id = _add_review_card(col)
         fsrs7_good = _fsrs7_good_days(col, card_id)
         backend = _RwkvBackend(_CURVE_PREDICTION)
@@ -134,19 +141,14 @@ def test_grade_now_gives_rwkv_curve_cards_rwkv_curve_intervals(
         # one review-log row, as the reviewer's answer writes it
         rows = col.db.all("select ease, type, ivl from revlog where cid = ?", card_id)
         assert rows == [[3, 1, card.ivl]]
-        assert col.db.scalar(
-            "select prediction from search_stats_rwkv_review_retrievability"
-        ) == pytest.approx(0.83)
+        assert _stored_prediction(col) == pytest.approx(0.83)
         assert col.undo_status().undo == col.tr.actions_grade_now()
-    finally:
-        col.close()
 
 
 def test_grade_now_leaves_rwkv_curve_cards_without_intervals_unanswered(
     tmp_path: Path,
 ) -> None:
-    col = _collection(tmp_path, "rwkvCurve")
-    try:
+    with closing(_collection(tmp_path, "rwkvCurve")) as col:
         card_id = _add_review_card(col)
         # no RWKV model, its state not loaded yet, a prediction without intervals
         for backend, ready in (
@@ -165,15 +167,12 @@ def test_grade_now_leaves_rwkv_curve_cards_without_intervals_unanswered(
             assert card.memory_state is not None
             assert card.memory_state.stability == pytest.approx(20)
             assert col.db.scalar("select count() from revlog") == 0
-    finally:
-        col.close()
 
 
 def test_backend_grade_now_refuses_rwkv_curve_cards_without_their_states(
     tmp_path: Path,
 ) -> None:
-    col = _collection(tmp_path, "rwkvCurve")
-    try:
+    with closing(_collection(tmp_path, "rwkvCurve")) as col:
         card_id = _add_review_card(col)
 
         with pytest.raises(InvalidInput):
@@ -183,15 +182,12 @@ def test_backend_grade_now_refuses_rwkv_curve_cards_without_their_states(
 
         assert col.get_card(card_id).ivl == 20
         assert col.db.scalar("select count() from revlog") == 0
-    finally:
-        col.close()
 
 
 def test_grade_now_under_rwkv_instant_answers_as_the_reviewer(
     tmp_path: Path,
 ) -> None:
-    col = _collection(tmp_path, "rwkvInstant")
-    try:
+    with closing(_collection(tmp_path, "rwkvInstant")) as col:
         card_id = _add_review_card(col)
         fsrs_good = _fsrs7_good_days(col, card_id)
         _use_rwkv(col, _RwkvBackend(RwkvReviewPrediction(retrievability=0.61)))
@@ -203,26 +199,20 @@ def test_grade_now_under_rwkv_instant_answers_as_the_reviewer(
         # retrievability its reviewer's answer carries
         # (sched.rwkv-instant-no-intervals)
         assert col.get_card(card_id).ivl == fsrs_good
-        assert col.db.scalar(
-            "select prediction from search_stats_rwkv_review_retrievability"
-        ) == pytest.approx(0.61)
-    finally:
-        col.close()
+        assert _stored_prediction(col) == pytest.approx(0.61)
 
 
 def test_grade_now_under_fsrs7_keeps_the_given_options(tmp_path: Path) -> None:
-    col = _collection(tmp_path, "fsrs7")
-    try:
+    with closing(_collection(tmp_path, "fsrs7")) as col:
         card_id = _add_review_card(col)
         backend = _RwkvBackend(_CURVE_PREDICTION)
         _use_rwkv(col, backend)
+        reviewer = _reviewer(col)
 
-        cards = rwkv_scheduler.rwkv_grade_now_cards(_reviewer(col), [card_id], GOOD)
+        cards = rwkv_scheduler.rwkv_grade_now_cards(reviewer, [card_id], GOOD)
 
         assert cards.answered_card_ids == (card_id,)
         assert not cards.card_options[0].HasField("scheduling_states")
         assert backend.predicted_card_ids == []
-        grade_cards_now(col, [card_id], GOOD, reviewer=_reviewer(col))
+        grade_cards_now(col, [card_id], GOOD, reviewer=reviewer)
         assert col.db.scalar("select count() from revlog") == 1
-    finally:
-        col.close()
