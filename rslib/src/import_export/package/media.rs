@@ -47,6 +47,12 @@ pub(super) struct SafeMediaEntry {
     pub(super) index: usize,
 }
 
+fn corrupt() -> AnkiError {
+    AnkiError::ImportError {
+        source: ImportError::Corrupt,
+    }
+}
+
 pub(super) fn new_media_entry(
     name: impl Into<String>,
     size: impl TryInto<u32>,
@@ -64,7 +70,7 @@ impl SafeMediaEntry {
     pub(super) fn from_entry(enumerated: (usize, MediaEntry)) -> Result<Self> {
         let (index, entry) = enumerated;
         if let Ok(sha1) = entry.sha1.try_into() {
-            if !matches!(safe_normalized_file_name(&entry.name)?, Cow::Owned(_)) {
+            if matches!(safe_normalized_file_name(&entry.name)?, Cow::Borrowed(_)) {
                 return Ok(Self {
                     name: entry.name,
                     size: entry.size,
@@ -73,9 +79,7 @@ impl SafeMediaEntry {
                 });
             }
         }
-        Err(AnkiError::ImportError {
-            source: ImportError::Corrupt,
-        })
+        Err(corrupt())
     }
 
     pub(super) fn from_legacy(legacy_entry: (&str, String)) -> Result<Self> {
@@ -110,8 +114,7 @@ impl SafeMediaEntry {
         &self,
         get_checksum: &mut impl FnMut(&str) -> Result<Option<Sha1Hash>>,
     ) -> Result<bool> {
-        get_checksum(&self.name)
-            .map(|opt| opt.is_some_and(|sha1| sha1 == self.sha1.expect("sha1 not set")))
+        Ok(get_checksum(&self.name)?.is_some_and(|sha1| sha1 == self.sha1.expect("sha1 not set")))
     }
 
     pub(super) fn has_size_equal_to(&self, other_path: &Path) -> bool {
@@ -146,7 +149,7 @@ pub(super) fn extract_media_entries(
     archive: &mut ZipArchive<File>,
 ) -> Result<Vec<SafeMediaEntry>> {
     let media_list_data = get_media_list_data(archive, meta)?;
-    if meta.media_list_is_hashmap() {
+    if meta.is_legacy() {
         let map: HashMap<&str, String> = serde_json::from_slice(&media_list_data)?;
         map.into_iter().map(SafeMediaEntry::from_legacy).collect()
     } else {
@@ -155,12 +158,10 @@ pub(super) fn extract_media_entries(
 }
 
 pub(super) fn safe_normalized_file_name(name: &str) -> Result<Cow<'_, str>> {
-    if !filename_is_safe(name) {
-        Err(AnkiError::ImportError {
-            source: ImportError::Corrupt,
-        })
-    } else {
+    if filename_is_safe(name) {
         Ok(normalize_filename(name))
+    } else {
+        Err(corrupt())
     }
 }
 
@@ -283,12 +284,11 @@ impl MediaIter {
         list: impl IntoIterator<Item = String> + 'static,
         folder: PathBuf,
     ) -> Self {
-        Self::new(
-            list.into_iter()
-                .map(move |file| folder.join(file))
-                .filter(|path| path.exists())
-                .map(|path| MediaIterEntry::try_from(path.as_path())),
-        )
+        Self::new(list.into_iter().filter_map(move |file| {
+            let path = folder.join(file);
+            path.exists()
+                .then(|| MediaIterEntry::try_from(path.as_path()))
+        }))
     }
 
     pub fn empty() -> Self {

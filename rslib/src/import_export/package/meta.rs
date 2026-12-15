@@ -48,7 +48,6 @@ pub(in crate::import_export) trait MetaExt: Sized {
     fn collection_filename(&self) -> &'static str;
     fn schema_version(&self) -> SchemaVersion;
     fn zstd_compressed(&self) -> bool;
-    fn media_list_is_hashmap(&self) -> bool;
     fn is_legacy(&self) -> bool;
     fn copy(&self, reader: &mut impl Read, writer: &mut impl io::Write) -> io::Result<()>;
 }
@@ -106,10 +105,6 @@ impl MetaExt for Meta {
 
     fn zstd_compressed(&self) -> bool {
         !self.is_legacy()
-    }
-
-    fn media_list_is_hashmap(&self) -> bool {
-        self.is_legacy()
     }
 
     fn is_legacy(&self) -> bool {

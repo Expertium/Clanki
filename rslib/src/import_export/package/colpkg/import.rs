@@ -2,7 +2,6 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::fs::File;
-use std::io;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -15,7 +14,6 @@ use anki_io::FileIoSnafu;
 use anki_io::FileOp;
 use zip::read::ZipFile;
 use zip::ZipArchive;
-use zstd::stream::copy_decode;
 
 use super::super::meta::MetaExt;
 use crate::collection::CollectionBuilder;
@@ -60,22 +58,24 @@ pub fn import_colpkg(
     Ok(())
 }
 
+fn corrupt() -> AnkiError {
+    AnkiError::ImportError {
+        source: ImportError::Corrupt,
+    }
+}
+
 fn check_collection_and_mod_schema(col_path: &Path) -> Result<()> {
-    CollectionBuilder::new(col_path)
+    let mut col = CollectionBuilder::new(col_path)
         .build()
-        .ok()
-        .and_then(|mut col| {
-            col.set_schema_modified().ok()?;
-            col.set_modified().ok()?;
-            col.storage
-                .db
-                .pragma_query_value(None, "integrity_check", |row| row.get::<_, String>(0))
-                .ok()
-        })
-        .and_then(|s| (s == "ok").then_some(()))
-        .ok_or(AnkiError::ImportError {
-            source: ImportError::Corrupt,
-        })
+        .map_err(|_| corrupt())?;
+    col.set_schema_modified().map_err(|_| corrupt())?;
+    col.set_modified().map_err(|_| corrupt())?;
+    let integrity: String = col
+        .storage
+        .db
+        .pragma_query_value(None, "integrity_check", |row| row.get(0))
+        .map_err(|_| corrupt())?;
+    (integrity == "ok").then_some(()).ok_or_else(corrupt)
 }
 
 fn restore_media(
@@ -97,29 +97,15 @@ fn restore_media(
     let mut incrementor = progress.incrementor(ImportProgress::Media);
     for mut entry in media_entries {
         incrementor.increment()?;
-        maybe_restore_media_file(meta, media_folder, archive, &mut entry, &mut media_comparer)?;
+        let file_path = entry.file_path(media_folder);
+        let mut zip_file = entry.fetch_file(archive)?;
+        if meta.is_legacy() {
+            entry.size = zip_file.size() as u32;
+        }
+        if !media_comparer.entry_is_equal_to(&entry, &file_path)? {
+            restore_media_file(meta, &mut zip_file, &file_path)?;
+        }
     }
-
-    Ok(())
-}
-
-fn maybe_restore_media_file(
-    meta: &Meta,
-    media_folder: &Path,
-    archive: &mut ZipArchive<File>,
-    entry: &mut SafeMediaEntry,
-    media_comparer: &mut MediaComparer,
-) -> Result<()> {
-    let file_path = entry.file_path(media_folder);
-    let mut zip_file = entry.fetch_file(archive)?;
-    if meta.media_list_is_hashmap() {
-        entry.size = zip_file.size() as u32;
-    }
-
-    let already_exists = media_comparer.entry_is_equal_to(entry, &file_path)?;
-    if !already_exists {
-        restore_media_file(meta, &mut zip_file, &file_path)?;
-    };
 
     Ok(())
 }
@@ -141,18 +127,10 @@ fn copy_collection(
     writer: &mut impl Write,
     meta: &Meta,
 ) -> Result<()> {
-    let mut file =
-        archive
-            .by_name(meta.collection_filename())
-            .map_err(|_| AnkiError::ImportError {
-                source: ImportError::Corrupt,
-            })?;
-    if !meta.zstd_compressed() {
-        io::copy(&mut file, writer)?;
-    } else {
-        copy_decode(file, writer)?;
-    }
-
+    let mut file = archive
+        .by_name(meta.collection_filename())
+        .map_err(|_| corrupt())?;
+    meta.copy(&mut file, writer)?;
     Ok(())
 }
 
@@ -166,7 +144,7 @@ impl<'a> MediaComparer<'a> {
         progress: &mut ThrottlingProgressHandler<ImportProgress>,
         media_manager: &'a MediaManager,
     ) -> Result<Self> {
-        Ok(Self(if meta.media_list_is_hashmap() {
+        Ok(Self(if meta.is_legacy() {
             None
         } else {
             let mut db_progress_fn = progress.media_db_fn(ImportProgress::MediaCheck)?;
@@ -177,7 +155,7 @@ impl<'a> MediaComparer<'a> {
 
     fn entry_is_equal_to(&mut self, entry: &SafeMediaEntry, other_path: &Path) -> Result<bool> {
         if let Some(ref mut get_checksum) = self.0 {
-            Ok(entry.has_checksum_equal_to(get_checksum)?)
+            entry.has_checksum_equal_to(get_checksum)
         } else {
             Ok(entry.has_size_equal_to(other_path))
         }

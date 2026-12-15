@@ -64,7 +64,7 @@ impl ExchangeData {
             }
         } else {
             self.reset_cards_and_notes(guard.col);
-        };
+        }
 
         if with_deck_configs {
             self.deck_configs = guard
@@ -104,11 +104,9 @@ impl ExchangeData {
 
     fn remove_system_tags(&mut self) {
         const SYSTEM_TAGS: [&str; 2] = ["marked", "leech"];
-        for note in self.notes.iter_mut() {
-            note.tags = std::mem::take(&mut note.tags)
-                .into_iter()
-                .filter(|tag| !SYSTEM_TAGS.iter().any(|s| tag.eq_ignore_ascii_case(s)))
-                .collect();
+        for note in &mut self.notes {
+            note.tags
+                .retain(|tag| !SYSTEM_TAGS.iter().any(|s| tag.eq_ignore_ascii_case(s)));
         }
     }
 
@@ -155,23 +153,15 @@ impl ExchangeData {
     /// 2. If exported with scheduling, cards have not been reset, but their
     ///    original deck ids may point to missing decks.
     fn enables_filtered_decks(&self) -> bool {
-        self.cards
-            .iter()
-            .all(|c| self.card_and_its_deck_are_normal(c) || self.original_deck_exists(c))
-    }
-
-    fn card_and_its_deck_are_normal(&self, card: &Card) -> bool {
-        card.original_deck_id.0 == 0
-            && self
-                .decks
-                .iter()
-                .find(|d| d.id == card.deck_id)
-                .map(|d| !d.is_filtered())
-                .unwrap_or_default()
-    }
-
-    fn original_deck_exists(&self, card: &Card) -> bool {
-        card.original_deck_id.0 == 1 || self.decks.iter().any(|d| d.id == card.original_deck_id)
+        self.cards.iter().all(|card| {
+            card.original_deck_id.0 == 1
+                || (card.original_deck_id.0 == 0
+                    && self
+                        .decks
+                        .iter()
+                        .any(|d| d.id == card.deck_id && !d.is_filtered()))
+                || self.decks.iter().any(|d| d.id == card.original_deck_id)
+        })
     }
 
     fn reset_cards(&mut self, col: &Collection) {
