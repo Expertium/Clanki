@@ -64,9 +64,7 @@ pub(crate) fn i18n_resources(
     tr: &I18n,
     input: I18nResourcesRequest,
 ) -> error::Result<generic::Json> {
-    serde_json::to_vec(&tr.resources_for_js(&input.modules))
-        .map(Into::into)
-        .map_err(Into::into)
+    Ok(serde_json::to_vec(&tr.resources_for_js(&input.modules))?.into())
 }
 
 fn build_fluent_args(
@@ -82,10 +80,8 @@ fn build_fluent_args(
 fn translate_arg_to_fluent_val(arg: &anki_proto::i18n::TranslateArgValue) -> FluentValue<'static> {
     use anki_proto::i18n::translate_arg_value::Value as V;
     match &arg.value {
-        Some(val) => match val {
-            V::Str(s) => FluentValue::String(s.to_owned().into()),
-            V::Number(f) => FluentValue::Number(f.into()),
-        },
+        Some(V::Str(s)) => FluentValue::String(s.to_owned().into()),
+        Some(V::Number(f)) => FluentValue::Number(f.into()),
         None => FluentValue::String("".into()),
     }
 }
