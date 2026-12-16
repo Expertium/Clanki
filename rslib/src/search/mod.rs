@@ -987,13 +987,8 @@ fn card_order_from_sort_column(column: Column, timing: SchedTimingToday) -> Cow<
         Column::Answer | Column::Custom | Column::Question => "".into(),
         Column::Stability => "extract_fsrs_variable(c.data, 's') asc".into(),
         Column::Difficulty => "extract_fsrs_variable(c.data, 'd') asc".into(),
-        Column::Retrievability => format!(
-            "extract_fsrs_retrievability(c.data, case when c.odue !=0 then c.odue else c.due end, c.ivl, {}, {}, {}) asc",
-            timing.days_elapsed,
-            timing.next_day_at.0,
-            timing.now.0,
-        )
-        .into(),
+        // Retrievability sorts are always resolved through exact_fsrs_sort_mode.
+        Column::Retrievability => "".into(),
     }
 }
 
@@ -1092,10 +1087,12 @@ mod test {
     fn column_default_sort_order_should_match_order_by_clause() {
         let timing = SchedTimingToday::zero();
         for column in Column::iter() {
-            assert_eq!(
-                card_order_from_sort_column(column, timing).is_empty(),
-                matches!(column.default_cards_order(), Sorting::None)
-            );
+            if column != Column::Retrievability {
+                assert_eq!(
+                    card_order_from_sort_column(column, timing).is_empty(),
+                    matches!(column.default_cards_order(), Sorting::None)
+                );
+            }
             assert_eq!(
                 note_order_from_sort_column(column).is_empty(),
                 matches!(column.default_notes_order(), Sorting::None)

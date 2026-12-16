@@ -264,7 +264,6 @@ impl QueueBuilder {
         let mut cards = Vec::new();
 
         col.storage.for_each_scored_card_in_active_decks(
-            self.context.timing,
             self.context.sort_options.review_order,
             self.context.fsrs,
             |card| {
@@ -749,14 +748,9 @@ impl ExactReviewOrderKeys {
         let timing = self.timing;
         let Some(state) = card.memory_state else {
             // keep SM2-style fallback ordering when FSRS state is missing
-            let due = card.original_or_current_due() as i64;
-            let review_day = due.saturating_sub(card.interval as i64);
-            let days_elapsed = if due > 365_000 {
-                (timing.next_day_at.0 as u32).saturating_sub(due as u32) / 86_400
-            } else {
-                timing.days_elapsed.saturating_sub(review_day as u32)
-            };
-            return Ok(-((days_elapsed as f32) + 0.001) / (card.interval as f32).max(1.0));
+            return Ok(crate::scheduler::filtered::sm2_relative_overdueness_key(
+                card, timing,
+            ));
         };
         let elapsed_days = card.seconds_since_last_review(&timing) as f32 / 86_400.0;
         if matches!(self.order, ReviewCardOrder::RelativeOverdueness) {
@@ -808,14 +802,9 @@ mod test {
                 col.fsrs_current_retrievability_for_card_state(card.id, state, elapsed_days)
             }
         } else {
-            let due = card.original_or_current_due() as i64;
-            let review_day = due.saturating_sub(card.interval as i64);
-            let days_elapsed = if due > 365_000 {
-                (timing.next_day_at.0 as u32).saturating_sub(due as u32) / 86_400
-            } else {
-                timing.days_elapsed.saturating_sub(review_day as u32)
-            };
-            Ok(-((days_elapsed as f32) + 0.001) / (card.interval as f32).max(1.0))
+            Ok(crate::scheduler::filtered::sm2_relative_overdueness_key(
+                &card, timing,
+            ))
         }
     }
 
