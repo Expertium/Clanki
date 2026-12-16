@@ -471,7 +471,7 @@ pub(crate) fn sm2_relative_overdueness_key(card: &Card, timing: SchedTimingToday
     let due = card.original_or_current_due() as i64;
     let review_day = due - card.interval as i64;
     let days_elapsed = if due > 365_000 {
-        (timing.next_day_at.0 - due) / 86_400
+        (timing.now.0 - due).max(0) / 86_400
     } else {
         timing.days_elapsed as i64 - review_day
     };
@@ -585,6 +585,23 @@ mod test {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn sm2_relative_overdueness_key_uses_now_for_learning_cards() {
+        let now = TimestampSecs(1_000_000);
+        let timing = SchedTimingToday {
+            now,
+            days_elapsed: 12,
+            next_day_at: TimestampSecs(now.0 + 23 * 3_600),
+        };
+        let card = Card {
+            due: (now.0 - 3_600) as i32,
+            interval: 2,
+            ..Default::default()
+        };
+        let key = sm2_relative_overdueness_key(&card, timing);
+        assert!((key + 0.0005).abs() < 1e-6, "{key}");
     }
 
     #[test]
