@@ -11,6 +11,7 @@ import "anki/collection.proto";
 
 service CardsService {
   rpc GetCard(CardId) returns (Card);
+  rpc GetCards(CardIds) returns (Cards);
   rpc UpdateCards(UpdateCardsRequest) returns (collection.OpChanges);
   rpc RemoveCards(RemoveCardsRequest) returns (collection.OpChangesWithCount);
   rpc SetDeck(SetDeckRequest) returns (collection.OpChangesWithCount);
@@ -27,6 +28,10 @@ message CardId {
 
 message CardIds {
   repeated int64 cids = 1;
+}
+
+message Cards {
+  repeated Card cards = 1;
 }
 
 message Card {

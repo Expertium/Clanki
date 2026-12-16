@@ -4,6 +4,7 @@
 pub(crate) mod data;
 pub(crate) mod filtered;
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::convert::TryFrom;
 use std::fmt;
@@ -203,6 +204,27 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
             .query_row(params![cid], row_to_card)
             .optional()
             .map_err(Into::into)
+    }
+
+    /// The given cards, by id, read in one query; ids with no card are
+    /// absent.
+    pub(crate) fn get_cards_by_id(&self, cids: &[CardId]) -> Result<HashMap<CardId, Card>> {
+        if cids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut sql = String::from(include_str!("get_card.sql"));
+        sql += " where id in ";
+        ids_to_string(&mut sql, cids);
+        let mut map = HashMap::new();
+        for row in self
+            .db
+            .prepare(&sql)?
+            .query_and_then([], |row| row_to_card(row).map(|card| (card.id, card)))?
+        {
+            let (id, card) = row?;
+            map.insert(id, card);
+        }
+        Ok(map)
     }
 
     pub(crate) fn get_all_card_entries(&self) -> Result<Vec<CardEntry>> {
