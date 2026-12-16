@@ -29,6 +29,20 @@ impl crate::services::CardsService for Collection {
             .map(Into::into)
     }
 
+    fn get_cards(
+        &mut self,
+        input: anki_proto::cards::CardIds,
+    ) -> error::Result<anki_proto::cards::Cards> {
+        let cids: Vec<CardId> = input.cids.into_iter().map(Into::into).collect();
+        let mut map = self.storage.get_cards_by_id(&cids)?;
+        let cards = cids
+            .iter()
+            .filter_map(|cid| map.remove(cid))
+            .map(Into::into)
+            .collect();
+        Ok(anki_proto::cards::Cards { cards })
+    }
+
     fn update_cards(
         &mut self,
         input: anki_proto::cards::UpdateCardsRequest,

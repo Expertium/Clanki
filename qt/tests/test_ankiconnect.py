@@ -1189,14 +1189,14 @@ def test_cards_info_and_details_reuse_deck_names_and_shared_notes(
         cids[1]: "Other",
     }
     assert [info["note"] for info in infos] == [nid, nid]
-    assert calls == {"get_note": 1, "all_names_and_ids": 1, "decks_get": 0}
+    assert calls == {"get_note": 0, "all_names_and_ids": 1, "decks_get": 0}
 
     calls.update(get_note=0, all_names_and_ids=0, decks_get=0)
     details = server.invoke("cardsDetails", cards=cids, noteFields=["Front"])
     assert details == [
         {"cardId": cid, "fields": {"Front": {"value": "q", "order": 0}}} for cid in cids
     ]
-    assert calls == {"get_note": 1, "all_names_and_ids": 0, "decks_get": 0}
+    assert calls == {"get_note": 0, "all_names_and_ids": 0, "decks_get": 0}
 
 
 def test_suspend(server: Server) -> None:

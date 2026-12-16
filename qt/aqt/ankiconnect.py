@@ -765,6 +765,35 @@ class AnkiConnect:
             return self.deckNameFromId(card.did)
         return name
 
+    def _batch_cards(self, cids: Sequence[int]) -> dict[int, Card]:
+        if not cids:
+            return {}
+        col = self.collection()
+        return {
+            card.id: Card(col, backend_card=card)
+            for card in col._backend.get_cards(cids=list(cids))
+        }
+
+    def _batch_notes(self, nids: Sequence[int]) -> dict[int, Note]:
+        if not nids:
+            return {}
+        col = self.collection()
+        notes: dict[int, Note] = {}
+        for backend_note in col._backend.get_notes(note_ids=list(nids)):
+            note = Note.__new__(Note)
+            note.col = col.weakref()
+            note._load_from_backend_note(backend_note)
+            notes[note.id] = note
+        return notes
+
+    def _notes_for_cards(
+        self, card_ids: list[int], cards: dict[int, Card]
+    ) -> dict[int, Note]:
+        note_ids = list(
+            dict.fromkeys(cards[cid].nid for cid in card_ids if cid in cards)
+        )
+        return self._batch_notes(note_ids)
+
     def _note_for_card(self, card: Card, notes: dict[int, Note]) -> Note:
         note = notes.get(card.nid)
         if note is None:
@@ -1124,17 +1153,31 @@ class AnkiConnect:
 
     @api()
     def deckNamesAndIds(self) -> dict[str, int]:
-        decks = {}
-        for deck in self.deckNames():
-            decks[deck] = self.decks().id(deck)
-        return decks
+        return {deck.name: int(deck.id) for deck in self.decks().all_names_and_ids()}
 
     @api()
     def getDecks(self, cards: list[int]) -> dict[str, list[int]]:
         decks: dict[str, list[int]] = {}
+        if not cards:
+            return decks
+        col = self.collection()
+        deck_names = self._deck_names_by_id()
+        did_by_card: dict[int, Any] = {}
+        for batch in _batched(cards, 999):
+            placeholders = ",".join("?" * len(batch))
+            for cid, card_did in col.db.all(
+                "select id, did from cards where id in ({})".format(placeholders),
+                *batch,
+            ):
+                did_by_card[cid] = card_did
+        fallback_names: dict[Any, str] = {}
         for card in cards:
-            did = self.database().scalar("select did from cards where id=?", card)
-            deck = self.decks().get(did)["name"]
+            did: Any = did_by_card.get(card)
+            deck = deck_names.get(did)
+            if deck is None:
+                if did not in fallback_names:
+                    fallback_names[did] = self.decks().get(did)["name"]
+                deck = fallback_names[did]
             if deck in decks:
                 decks[deck].append(card)
             else:
@@ -1618,17 +1661,10 @@ class AnkiConnect:
     def getEaseFactors(self, cards: list[int]) -> list[int | None]:
         # the card's stored ease factor; Clanki's algorithms keep it but do
         # not use it (spec ankiconnect.one-algorithm)
-        easeFactors: list[int | None] = []
-        for card in cards:
-            try:
-                ankiCard = self.getCard(card)
-            except NotFoundError:
-                easeFactors.append(None)
-                continue
-
-            easeFactors.append(ankiCard.factor)
-
-        return easeFactors
+        cards_by_id = self._batch_cards(cards)
+        return [
+            cards_by_id[card].factor if card in cards_by_id else None for card in cards
+        ]
 
     @api(changes=_CARDS, preserve=_card_ids)
     def suspend(self, cards: list[int], suspend: bool = True) -> bool:
@@ -1660,14 +1696,11 @@ class AnkiConnect:
 
     @api()
     def areSuspended(self, cards: list[int]) -> list[bool | None]:
-        suspended: list[bool | None] = []
-        for card in cards:
-            try:
-                suspended.append(self.suspended(card))
-            except NotFoundError:
-                suspended.append(None)
-
-        return suspended
+        cards_by_id = self._batch_cards(cards)
+        return [
+            cards_by_id[card].queue == -1 if card in cards_by_id else None
+            for card in cards
+        ]
 
     @api()
     def areDue(self, cards: list[int]) -> list[bool | None]:
@@ -1764,11 +1797,10 @@ class AnkiConnect:
 
     @api()
     def modelNamesAndIds(self) -> dict[str, int]:
-        models = {}
-        for model in self.modelNames():
-            models[model] = int(self.collection().models.by_name(model)["id"])
-
-        return models
+        return {
+            model.name: int(model.id)
+            for model in self.collection().models.all_names_and_ids()
+        }
 
     @api()
     def findModelsById(self, modelIds: list[int]) -> list[Any]:
@@ -2163,10 +2195,19 @@ class AnkiConnect:
         requested_note_fields_set = _note_field_set(requested_note_fields)
         _require_fields(requested_fields, _CARDS_DETAILS_FIELDS)
 
+        cards_by_id = self._batch_cards(card_ids)
+        notes = (
+            self._notes_for_cards(card_ids, cards_by_id)
+            if requested_note_fields is not None
+            else {}
+        )
         result = []
-        notes: dict[int, Note] = {}
         for cid in card_ids:
-            card = self.getCard(cid)
+            card = cards_by_id.get(cid)
+            if card is None:
+                raise NotFoundError(
+                    "Card was not found: {}".format(cid), None, None, None
+                )
             card_result: dict[str, Any] = {"cardId": card.id}
 
             if requested_note_fields is not None:
@@ -2224,12 +2265,17 @@ class AnkiConnect:
         if info_mode not in ["ALL", "COMPACT", "FIELDS_ONLY"]:
             raise Exception("invalid retrieved_info_mode: {}".format(info_mode))
 
+        cards_by_id = self._batch_cards(cards)
+        notes = self._notes_for_cards(cards, cards_by_id)
         result: list[Any] = []
-        notes: dict[int, Note] = {}
         deck_names: dict[int, str] | None = None
         for cid in cards:
             try:
-                card = self.getCard(cid)
+                card = cards_by_id.get(cid)
+                if card is None:
+                    raise NotFoundError(
+                        "Card was not found: {}".format(cid), None, None, None
+                    )
                 note = self._note_for_card(card, notes)
                 model = card.note_type()
                 note_fields = self._note_fields(note, model, requested_note_fields_set)
@@ -2599,10 +2645,15 @@ class AnkiConnect:
                 card_ids.append(cid)
                 nid_to_card_ids[nid] = card_ids
 
+        notes_by_id = self._batch_notes(notes)
         result: list[Any] = []
         for nid in notes:
             try:
-                note = self.getNote(nid)
+                note = notes_by_id.get(nid)
+                if note is None:
+                    raise NotFoundError(
+                        "Note was not found: {}".format(nid), None, None, None
+                    )
                 model = note.note_type()
                 fields = self._note_fields(note, model, None)
 

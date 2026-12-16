@@ -98,6 +98,20 @@ impl crate::services::NotesService for Collection {
             .map(Into::into)
     }
 
+    fn get_notes(
+        &mut self,
+        input: anki_proto::notes::NoteIds,
+    ) -> error::Result<anki_proto::notes::Notes> {
+        let nids: Vec<NoteId> = input.note_ids.into_iter().map(Into::into).collect();
+        let mut map = self.storage.get_notes_by_id(&nids)?;
+        let notes = nids
+            .iter()
+            .filter_map(|nid| map.remove(nid))
+            .map(Into::into)
+            .collect();
+        Ok(anki_proto::notes::Notes { notes })
+    }
+
     fn remove_notes(
         &mut self,
         input: anki_proto::notes::RemoveNotesRequest,
