@@ -21,7 +21,6 @@ use rusqlite::Row;
 
 use self::data::CardData;
 use super::ids_to_string;
-use super::sqlite::SqlSortOrder;
 use super::sqlite::RETRIEVABILITY_CACHE_DB_SCHEMA;
 use crate::card::Card;
 use crate::card::CardId;
@@ -371,7 +370,7 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     where
         F: FnMut(DueCard) -> Result<bool>,
     {
-        let order_clause = review_order_sql(order, timing, fsrs);
+        let order_clause = review_order_sql(order, fsrs);
         let mut stmt = self.db.prepare_cached(&format!(
             "{} order by {}",
             include_str!("due_cards.sql"),
@@ -452,7 +451,6 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     /// configured review order: the cards RWKV-Instant scores.
     pub(crate) fn for_each_scored_card_in_active_decks<F>(
         &self,
-        timing: SchedTimingToday,
         order: ReviewCardOrder,
         fsrs: bool,
         mut func: F,
@@ -460,7 +458,7 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     where
         F: FnMut(DueCard) -> Result<bool>,
     {
-        let order_clause = review_order_sql(order, timing, fsrs);
+        let order_clause = review_order_sql(order, fsrs);
         let mut stmt = self.db.prepare_cached(&format!(
             "{} order by {}",
             include_str!("review_cards_in_active_decks.sql"),
@@ -1341,21 +1339,12 @@ pub(crate) enum ReviewOrderSubclause {
     DifficultyAscending,
     /// FSRS
     DifficultyDescending,
-    RetrievabilityFsrs {
-        timing: SchedTimingToday,
-        order: SqlSortOrder,
-    },
-    RelativeOverdueness {
-        fsrs: bool,
-        timing: SchedTimingToday,
-    },
     Added,
     ReverseAdded,
 }
 
 impl fmt::Display for ReviewOrderSubclause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let temp_string;
         let clause = match self {
             ReviewOrderSubclause::Day => "due",
             ReviewOrderSubclause::Deck => "(select rowid from active_decks ad where ad.id = did)",
@@ -1366,28 +1355,6 @@ impl fmt::Display for ReviewOrderSubclause {
             ReviewOrderSubclause::EaseDescending => "factor desc",
             ReviewOrderSubclause::DifficultyAscending => "extract_fsrs_variable(data, 'd') asc",
             ReviewOrderSubclause::DifficultyDescending => "extract_fsrs_variable(data, 'd') desc",
-            ReviewOrderSubclause::RetrievabilityFsrs { timing, order } => {
-                let today = timing.days_elapsed;
-                let next_day_at = timing.next_day_at.0;
-                let now = timing.now.0;
-                temp_string =
-                    format!("extract_fsrs_retrievability(data, case when odue !=0 then odue else due end, ivl, {today}, {next_day_at}, {now}) {order}");
-                &temp_string
-            }
-            ReviewOrderSubclause::RelativeOverdueness { fsrs, timing } => {
-                let today = timing.days_elapsed;
-                let next_day_at = timing.next_day_at.0;
-                let now = timing.now.0;
-                temp_string = if *fsrs {
-                    format!("extract_fsrs_relative_retrievability(data, case when odue !=0 then odue else due end, ivl, {today}, {next_day_at}, {now}) asc")
-                } else {
-                    format!(
-                        // - (elapsed days+0.001)/(scheduled interval)
-                        "-(1 + cast({today}-due+0.001 as real)/ivl) asc"
-                    )
-                };
-                &temp_string
-            }
             ReviewOrderSubclause::Added => "nid asc, ord asc",
             ReviewOrderSubclause::ReverseAdded => "nid desc, ord asc",
         };
@@ -1395,7 +1362,7 @@ impl fmt::Display for ReviewOrderSubclause {
     }
 }
 
-fn review_order_sql(order: ReviewCardOrder, timing: SchedTimingToday, fsrs: bool) -> String {
+fn review_order_sql(order: ReviewCardOrder, fsrs: bool) -> String {
     let mut subclauses = match order {
         ReviewCardOrder::Day => vec![ReviewOrderSubclause::Day],
         ReviewCardOrder::DayThenDeck => vec![ReviewOrderSubclause::Day, ReviewOrderSubclause::Deck],
@@ -1414,20 +1381,10 @@ fn review_order_sql(order: ReviewCardOrder, timing: SchedTimingToday, fsrs: bool
         } else {
             ReviewOrderSubclause::EaseDescending
         }],
-        ReviewCardOrder::RetrievabilityAscending => {
-            vec![ReviewOrderSubclause::RetrievabilityFsrs {
-                timing,
-                order: SqlSortOrder::Ascending,
-            }]
-        }
-        ReviewCardOrder::RetrievabilityDescending => {
-            vec![ReviewOrderSubclause::RetrievabilityFsrs {
-                timing,
-                order: SqlSortOrder::Descending,
-            }]
-        }
-        ReviewCardOrder::RelativeOverdueness => {
-            vec![ReviewOrderSubclause::RelativeOverdueness { fsrs, timing }]
+        ReviewCardOrder::RetrievabilityAscending
+        | ReviewCardOrder::RetrievabilityDescending
+        | ReviewCardOrder::RelativeOverdueness => {
+            unreachable!("retrievability orders use the exact scheduling path")
         }
         // Draw from the entire pool before queue gathering applies eligibility
         // and deck limits. A stable id/mtime hash lets recently answered cards

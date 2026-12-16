@@ -373,8 +373,7 @@ fn deck_is_within_scope(deck: &Deck, scope_root: &Deck) -> bool {
 
 impl Context {
     fn non_news_sorted_by_retrievability(&self) -> bool {
-        self.fsrs
-            && !self.sort_options.uses_rwkv_review_order()
+        !self.sort_options.uses_rwkv_review_order()
             && !self.sort_options.rwkv_review_enabled
             && self.sort_options.review_order_ranks_by_retrievability()
     }

@@ -126,10 +126,9 @@ impl Collection {
     fn build_filtered_deck(&mut self, ctx: DeckFilterContext) -> Result<usize> {
         let start = -100_000;
         let mut position = start;
-        let fsrs = self.get_config_bool(BoolKey::Fsrs);
         let algorithm = self.effective_scheduling_algorithm()?;
         for term in ctx.config.search_terms.iter().take(2) {
-            position = self.move_cards_matching_term(&ctx, term, position, fsrs, algorithm)?;
+            position = self.move_cards_matching_term(&ctx, term, position, algorithm)?;
         }
 
         Ok((position - start) as usize)
@@ -142,7 +141,6 @@ impl Collection {
         ctx: &DeckFilterContext,
         term: &FilteredSearchTerm,
         mut position: i32,
-        fsrs: bool,
         algorithm: SchedulingAlgorithm,
     ) -> Result<i32> {
         let search = format!(
@@ -154,17 +152,16 @@ impl Collection {
             }
         );
 
-        // under RWKV a retrievability or relative-overdueness order is
-        // RWKV's own, never the SQL order's FSRS or SM-2 formula (spec
-        // sched.filtered-deck-one-algorithm)
-        let rwkv = algorithm != SchedulingAlgorithm::Fsrs7;
-        if let Some(order) = exact_fsrs_search_order(term.order()).filter(|_| fsrs || rwkv) {
+        // Retrievability orders always use the scheduling algorithm's exact
+        // value: FSRS-7's curve under FSRS-7, RWKV's curve or rating head under
+        // RWKV (spec sched.filtered-deck-one-algorithm).
+        if let Some(order) = exact_fsrs_search_order(term.order()) {
             return self.move_cards_matching_term_with_exact_fsrs_order(
                 ctx, term, &search, position, order, algorithm,
             );
         }
 
-        let order = order_and_limit_for_search(term, ctx.timing, fsrs);
+        let order = order_and_limit_for_search(term, ctx.timing);
 
         for mut card in self.all_cards_for_search_in_order(&search, SortMode::Custom(order))? {
             let original = card.clone();
@@ -470,13 +467,13 @@ fn exact_fsrs_search_key_for_card(
     }
 }
 
-fn sm2_relative_overdueness_key(card: &Card, timing: SchedTimingToday) -> f32 {
+pub(crate) fn sm2_relative_overdueness_key(card: &Card, timing: SchedTimingToday) -> f32 {
     let due = card.original_or_current_due() as i64;
-    let review_day = due.saturating_sub(card.interval as i64);
+    let review_day = due - card.interval as i64;
     let days_elapsed = if due > 365_000 {
-        (timing.next_day_at.0 as u32).saturating_sub(due as u32) / 86_400
+        (timing.next_day_at.0 - due) / 86_400
     } else {
-        timing.days_elapsed.saturating_sub(review_day as u32)
+        timing.days_elapsed as i64 - review_day
     };
     -((days_elapsed as f32) + 0.001) / (card.interval as f32).max(1.0)
 }

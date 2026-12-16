@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::fmt::Display;
 use std::hash::Hasher;
 use std::path::Path;
 use std::path::PathBuf;
@@ -12,8 +11,6 @@ use std::sync::Arc;
 
 use bitflags::bitflags;
 use fnv::FnvHasher;
-use fsrs::current_retrievability;
-use fsrs::FSRS5_DEFAULT_DECAY;
 use regex::Regex;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::params;
@@ -114,8 +111,6 @@ fn open_or_create_collection_db(
     add_extract_original_position_function(&db)?;
     add_extract_custom_data_function(&db)?;
     add_extract_fsrs_variable(&db)?;
-    add_extract_fsrs_retrievability(&db)?;
-    add_extract_fsrs_relative_retrievability(&db)?;
     add_card_and_review_changes_function(&mut db)?;
 
     db.create_collation("unicase", unicase_compare)?;
@@ -445,139 +440,6 @@ fn add_extract_fsrs_variable(db: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// eg. extract_fsrs_retrievability(card.data, card.due, card.ivl,
-/// timing.days_elapsed, timing.next_day_at, timing.now) -> float | null
-fn add_extract_fsrs_retrievability(db: &Connection) -> rusqlite::Result<()> {
-    db.create_scalar_function(
-        "extract_fsrs_retrievability",
-        6,
-        FunctionFlags::SQLITE_DETERMINISTIC,
-        move |ctx| {
-            assert_eq!(ctx.len(), 6, "called with unexpected number of arguments");
-            let Ok(card_data) = ctx.get_raw(0).as_str() else {
-                return Ok(None);
-            };
-            if card_data.is_empty() {
-                return Ok(None);
-            }
-            let card_data = &CardData::from_str(card_data);
-            let Ok(due) = ctx.get_raw(1).as_i64() else {
-                return Ok(None);
-            };
-            let Ok(now) = ctx.get_raw(5).as_i64() else {
-                return Ok(None);
-            };
-            let seconds_elapsed = if let Some(last_review_time) = card_data.last_review_time {
-                // This and any following
-                // (x as u32).saturating_sub(y as u32)
-                // must not be changed to
-                // x.saturating_sub(y) as u32
-                // as x and y are i64's and saturating_sub will therfore allow negative numbers
-                // before converting to u32 in the latter example.
-                (now as u32).saturating_sub(last_review_time.0 as u32)
-            } else {
-                let Ok(ivl) = ctx.get_raw(2).as_i64() else {
-                    return Ok(None);
-                };
-                let review_day = (due as u32).saturating_sub(ivl as u32);
-                if due > 365_000 {
-                    // (re)learning card in seconds
-                    (now as u32).saturating_sub(review_day)
-                } else {
-                    // timing.days_elapsed
-                    let Ok(today) = ctx.get_raw(3).as_i64() else {
-                        return Ok(None);
-                    };
-                    (today as u32).saturating_sub(review_day) * 86_400
-                }
-            };
-            let decay = card_data.decay.unwrap_or(FSRS5_DEFAULT_DECAY);
-            Ok(card_data.memory_state().map(|state| {
-                current_retrievability(state.into(), seconds_elapsed as f32 / 86_400.0, decay)
-            }))
-        },
-    )
-}
-
-/// eg. extract_fsrs_relative_retrievability(card.data, card.due,
-/// card.ivl, timing.days_elapsed, timing.next_day_at, timing.now) -> float |
-/// null. The higher the number, the higher the card's retrievability relative
-/// to the configured desired retention.
-fn add_extract_fsrs_relative_retrievability(db: &Connection) -> rusqlite::Result<()> {
-    db.create_scalar_function(
-        "extract_fsrs_relative_retrievability",
-        6,
-        FunctionFlags::SQLITE_DETERMINISTIC,
-        move |ctx| {
-            assert_eq!(ctx.len(), 6, "called with unexpected number of arguments");
-
-            let Ok(due) = ctx.get_raw(1).as_i64() else {
-                return Ok(None);
-            };
-            let Ok(interval) = ctx.get_raw(2).as_i64() else {
-                return Ok(None);
-            };
-            let Ok(now) = ctx.get_raw(5).as_i64() else {
-                return Ok(None);
-            };
-            let secs_elapsed = if due > 365_000 {
-                // (re)learning card with due in seconds
-
-                // Don't change this to now.subtracting_sub(due) as u32
-                // for the same reasons listed in the comment
-                // in add_extract_fsrs_retrievability
-                (now as u32).saturating_sub(due as u32)
-            } else {
-                // timing.days_elapsed
-                let Ok(today) = ctx.get_raw(3).as_i64() else {
-                    return Ok(None);
-                };
-                let review_day = due.saturating_sub(interval);
-                (today as u32).saturating_sub(review_day as u32) * 86_400
-            };
-            if let Ok(card_data) = ctx.get_raw(0).as_str() {
-                if !card_data.is_empty() {
-                    let card_data = &CardData::from_str(card_data);
-                    if let (Some(state), Some(desired_retrievability)) =
-                        (card_data.memory_state(), card_data.fsrs_desired_retention)
-                    {
-                        // avoid div by zero
-                        let desired_retrievability = desired_retrievability.max(0.0001);
-                        let decay = card_data.decay.unwrap_or(FSRS5_DEFAULT_DECAY);
-
-                        let seconds_elapsed =
-                            if let Some(last_review_time) = card_data.last_review_time {
-                                // Don't change this to now.subtracting_sub(due) as u32
-                                // for the same reasons listed in the comment
-                                // in add_extract_fsrs_retrievability
-                                (now as u32).saturating_sub(last_review_time.0 as u32)
-                            } else {
-                                secs_elapsed
-                            };
-
-                        let current_retrievability = current_retrievability(
-                            state.into(),
-                            seconds_elapsed as f32 / 86_400.0,
-                            decay,
-                        )
-                        .max(0.0001);
-
-                        return Ok(Some(
-                            -(current_retrievability.powf(-1.0 / decay) - 1.)
-                                / (desired_retrievability.powf(-1.0 / decay) - 1.),
-                        ));
-                    }
-                }
-            }
-            let days_elapsed = secs_elapsed / 86_400;
-            // FSRS data missing; fall back to SM2 ordering
-            Ok(Some(
-                -((days_elapsed as f32) + 0.001) / (interval as f32).max(1.0),
-            ))
-        },
-    )
-}
-
 /// Fetch schema version from database.
 /// Return (must_create, version)
 fn schema_version(db: &Connection) -> Result<(bool, u8)> {
@@ -856,26 +718,9 @@ impl SqliteStorage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SqlSortOrder {
-    Ascending,
-    Descending,
-}
-
-impl Display for SqlSortOrder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            SqlSortOrder::Ascending => "asc",
-            SqlSortOrder::Descending => "desc",
-        })
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::scheduler::answering::test::v3_test_collection;
-    use crate::storage::card::ReviewOrderSubclause;
     use crate::tests::NoteAdder;
 
     /// SQLite is built without STAT4 (LIBSQLITE3_FLAGS in .cargo/config.toml):
@@ -923,34 +768,6 @@ mod test {
             .map(|card| card.nid)
             .collect();
         assert_eq!(nids, vec![first.id, first.id, second.id]);
-        Ok(())
-    }
-
-    #[test]
-    fn missing_memory_state_falls_back_to_sm2() -> Result<()> {
-        let (mut col, _cids) = v3_test_collection(1)?;
-        col.set_config_bool(BoolKey::Fsrs, true, true)?;
-        col.answer_easy();
-
-        let timing = col.timing_today()?;
-        let sql_func = ReviewOrderSubclause::RelativeOverdueness { fsrs: true, timing }
-            .to_string()
-            .replace(" asc", "");
-        let sql = format!("select {sql_func} from cards");
-
-        // value from fsrs
-        let pos: Option<f64> = col.storage.db_scalar(&sql).unwrap();
-        // The ratio is computed from whole seconds, so a card that is exactly
-        // on time reads a fraction of a percent late when the clock crosses a
-        // second boundary between the answer and this query. What matters is
-        // that it is on time, not the sub-second measurement error.
-        assert!(pos.unwrap().abs() < 1e-4);
-        // erasing the memory state should not result in None output
-        col.storage.db.execute("update cards set data=''", [])?;
-        let pos: Option<f64> = col.storage.db_scalar(&sql).unwrap();
-        assert!(pos.is_some());
-        // but it won't match the fsrs value
-        assert!(pos.unwrap() < -0.0);
         Ok(())
     }
 }
