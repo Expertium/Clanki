@@ -91,8 +91,6 @@ from anki.utils import (
     from_json_bytes,
     ids2str,
     int_time,
-    split_fields,
-    strip_html_media,
     to_json_bytes,
 )
 
@@ -813,36 +811,12 @@ class Collection(DeprecatedNamesMixin):
 
     # returns array of ("dupestr", [nids])
     def find_dupes(self, field_name: str, search: str = "") -> list[tuple[str, list]]:
-        nids = self.find_notes(
-            self.build_search_string(search, SearchNode(field_name=field_name))
-        )
-        # go through notes
-        vals: dict[str, list[int]] = {}
-        dupes = []
-        fields: dict[int, int] = {}
-
-        def ord_for_mid(mid: NotetypeId) -> int:
-            if mid not in fields:
-                model = self.models.get(mid)
-                for idx, field in enumerate(model["flds"]):
-                    if field["name"].lower() == field_name.lower():
-                        fields[mid] = idx
-                        break
-            return fields[mid]
-
-        for nid, mid, flds in self.db.all(
-            f"select id, mid, flds from notes where id in {ids2str(nids)}"
-        ):
-            flds = split_fields(flds)
-            val = flds[ord_for_mid(mid)]
-            val = strip_html_media(val)
-            # empty does not count as duplicate
-            if not val:
-                continue
-            vals.setdefault(val, []).append(nid)
-            if len(vals[val]) == 2:
-                dupes.append((val, vals[val]))
-        return dupes
+        response = self._backend.find_duplicates(field_name=field_name, search=search)
+        if response.missing_notetype_id:
+            raise TypeError("'NoneType' object is not subscriptable")
+        if response.missing_field_notetype_id:
+            raise KeyError(response.missing_field_notetype_id)
+        return [(dupe.value, list(dupe.note_ids)) for dupe in response.duplicates]
 
     # Search Strings
     ##########################################################################

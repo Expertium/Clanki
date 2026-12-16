@@ -4,12 +4,16 @@
 mod browser_table;
 mod search_node;
 
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use anki_proto::generic;
 use anki_proto::search::search_node::group::Joiner;
+use anki_proto::search::search_node::Filter;
+use anki_proto::search::search_node::Group as ProtoGroup;
 use anki_proto::search::sort_order::Value as SortOrderProto;
+use anki_proto::search::SearchNode as ProtoSearchNode;
 
 use crate::browser_table::Column;
 use crate::notes::service::to_note_ids;
@@ -19,6 +23,7 @@ use crate::search::service::browser_table::string_list_to_browser_columns;
 use crate::search::JoinSearches;
 use crate::search::Node;
 use crate::search::SortMode;
+use crate::text::strip_html_preserving_media_filenames;
 
 impl crate::services::SearchService for Collection {
     fn build_search_string(
@@ -48,6 +53,106 @@ impl crate::services::SearchService for Collection {
         let nids = self.search_notes(&input.search, order)?;
         Ok(anki_proto::search::SearchResponse {
             ids: nids.into_iter().map(|v| v.0).collect(),
+        })
+    }
+
+    fn find_duplicates(
+        &mut self,
+        input: anki_proto::search::FindDuplicatesRequest,
+    ) -> Result<anki_proto::search::FindDuplicatesResponse> {
+        let field_name = input.field_name;
+        let node = Node::try_from(ProtoSearchNode {
+            filter: Some(Filter::Group(ProtoGroup {
+                nodes: vec![
+                    ProtoSearchNode {
+                        filter: Some(Filter::ParsableText(input.search)),
+                    },
+                    ProtoSearchNode {
+                        filter: Some(Filter::FieldName(field_name.clone())),
+                    },
+                ],
+                joiner: Joiner::And as i32,
+            })),
+        })?;
+        let search = SearchBuilder::from_root(node).write();
+        let nids = self.search_notes(&search, SortMode::NoOrder)?;
+        if nids.is_empty() {
+            return Ok(Default::default());
+        }
+
+        let mut ids_buf = String::new();
+        crate::storage::ids_to_string(&mut ids_buf, nids.iter().map(|nid| nid.0));
+        let rows: Vec<(i64, i64, String)> = {
+            let sql = format!("select id, mid, flds from notes where id in {ids_buf} order by id");
+            let mut stmt = self.storage.db.prepare(&sql)?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            rows
+        };
+
+        let field_name_lower = field_name.to_lowercase();
+        let mut field_ordinals: HashMap<i64, Option<usize>> = HashMap::new();
+        let mut grouped: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut duplicate_order: Vec<String> = Vec::new();
+
+        for (nid, mid, flds) in rows {
+            let ordinal = match field_ordinals.get(&mid) {
+                Some(ordinal) => *ordinal,
+                None => {
+                    let Some(notetype) = self.get_notetype(NotetypeId(mid))? else {
+                        return Ok(anki_proto::search::FindDuplicatesResponse {
+                            missing_notetype_id: mid,
+                            ..Default::default()
+                        });
+                    };
+                    let ordinal = notetype
+                        .fields
+                        .iter()
+                        .position(|field| field.name.to_lowercase() == field_name_lower);
+                    field_ordinals.insert(mid, ordinal);
+                    ordinal
+                }
+            };
+            let Some(ordinal) = ordinal else {
+                return Ok(anki_proto::search::FindDuplicatesResponse {
+                    missing_field_notetype_id: mid,
+                    ..Default::default()
+                });
+            };
+            let Some(raw_value) = flds.split('\x1f').nth(ordinal) else {
+                return Ok(anki_proto::search::FindDuplicatesResponse {
+                    missing_field_notetype_id: mid,
+                    ..Default::default()
+                });
+            };
+            let value = strip_html_preserving_media_filenames(raw_value).into_owned();
+            if value.is_empty() {
+                continue;
+            }
+            let note_ids = grouped.entry(value.clone()).or_default();
+            note_ids.push(nid);
+            if note_ids.len() == 2 {
+                duplicate_order.push(value);
+            }
+        }
+
+        let duplicates = duplicate_order
+            .into_iter()
+            .map(|value| {
+                let note_ids = grouped.remove(&value).unwrap_or_default();
+                anki_proto::search::find_duplicates_response::Duplicate { value, note_ids }
+            })
+            .collect();
+        Ok(anki_proto::search::FindDuplicatesResponse {
+            duplicates,
+            ..Default::default()
         })
     }
 
@@ -420,5 +525,54 @@ mod tests {
             };
             assert_eq!(col.join_search_nodes(input).unwrap().val, expected);
         }
+    }
+
+    #[test]
+    fn find_duplicates_groups_ordered_by_second_occurrence() {
+        let mut col = Collection::new();
+        let n1 = NoteAdder::basic(&mut col)
+            .fields(&["front1", "<b>bar</b>"])
+            .add(&mut col);
+        let n2 = NoteAdder::basic(&mut col)
+            .fields(&["front2", "baz"])
+            .add(&mut col);
+        let n3 = NoteAdder::basic(&mut col)
+            .fields(&["front3", "bar"])
+            .add(&mut col);
+        let n4 = NoteAdder::basic(&mut col)
+            .fields(&["front4", "baz"])
+            .add(&mut col);
+        let n5 = NoteAdder::basic(&mut col)
+            .fields(&["front5", "bar"])
+            .add(&mut col);
+        NoteAdder::basic(&mut col)
+            .fields(&["front6", ""])
+            .add(&mut col);
+
+        let request = |field_name: &str, search: &str| anki_proto::search::FindDuplicatesRequest {
+            field_name: field_name.to_string(),
+            search: search.to_string(),
+        };
+        let response = col.find_duplicates(request("back", "")).unwrap();
+        assert_eq!(response.missing_field_notetype_id, 0);
+        assert_eq!(response.missing_notetype_id, 0);
+        assert_eq!(
+            response
+                .duplicates
+                .iter()
+                .map(|d| (d.value.as_str(), d.note_ids.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("bar", vec![n1.id.0, n3.id.0, n5.id.0]),
+                ("baz", vec![n2.id.0, n4.id.0]),
+            ]
+        );
+
+        let filtered = col.find_duplicates(request("Back", "front1")).unwrap();
+        assert!(filtered.duplicates.is_empty());
+
+        let unknown = col.find_duplicates(request("Missing", "")).unwrap();
+        assert!(unknown.duplicates.is_empty());
+        assert_eq!(unknown.missing_field_notetype_id, 0);
     }
 }

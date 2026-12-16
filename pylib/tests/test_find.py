@@ -263,3 +263,29 @@ def test_findDupes():
     assert not r
     # front isn't dupe
     assert col.find_dupes("Front") == []
+
+
+def test_findDupes_characterization():
+    col = getEmptyCol()
+    # Values are grouped after stripping HTML/media, empty values are ignored,
+    # and note ids are reported in ascending note id order.
+    n1 = _add_note(col, "front1", "<b>bar</b>")
+    n2 = _add_note(col, "front2", "baz")
+    n3 = _add_note(col, "front3", "bar")
+    n4 = _add_note(col, "front4", "baz")
+    n5 = _add_note(col, "front5", "bar")
+    _add_note(col, "front6", "")
+    assert col.find_dupes("back") == [
+        ("bar", [n1.id, n3.id, n5.id]),
+        ("baz", [n2.id, n4.id]),
+    ]
+    assert col.find_dupes("Front") == []
+    assert col.find_dupes("Missing") == []
+    assert col.find_dupes("Back", "front2") == []
+    assert col.find_dupes("Back", "baz") == [("baz", [n2.id, n4.id])]
+
+    # A field containing only an image keeps its media filename when stripped.
+    col2 = getEmptyCol()
+    m1 = _add_note(col2, "one", "<img src=pic.jpg>")
+    m2 = _add_note(col2, "two", " pic.jpg ")
+    assert col2.find_dupes("Back") == [(" pic.jpg ", [m1.id, m2.id])]
