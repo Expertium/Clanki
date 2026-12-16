@@ -14,6 +14,7 @@ service SearchService {
   rpc BuildSearchString(SearchNode) returns (generic.String);
   rpc SearchCards(SearchRequest) returns (SearchResponse);
   rpc SearchNotes(SearchRequest) returns (SearchResponse);
+  rpc FindDuplicates(FindDuplicatesRequest) returns (FindDuplicatesResponse);
   rpc JoinSearchNodes(JoinSearchNodesRequest) returns (generic.String);
   rpc ReplaceSearchNode(ReplaceSearchNodeRequest) returns (generic.String);
   rpc FindAndReplace(FindAndReplaceRequest)
@@ -117,6 +118,25 @@ message SearchRequest {
 
 message SearchResponse {
   repeated int64 ids = 1;
+}
+
+message FindDuplicatesRequest {
+  string field_name = 1;
+  string search = 2;
+}
+
+message FindDuplicatesResponse {
+  message Duplicate {
+    string value = 1;
+    repeated int64 note_ids = 2;
+  }
+  repeated Duplicate duplicates = 1;
+  // Set when a matched note's notetype has no field with the requested name.
+  // The Python wrapper raises KeyError with this id, matching the previous
+  // Python implementation's error.
+  int64 missing_field_notetype_id = 2;
+  // Set when a matched note references a missing notetype.
+  int64 missing_notetype_id = 3;
 }
 
 message SortOrder {

@@ -103,6 +103,31 @@ def test_fsrs_preset_overlay_helper_validates_rule_preset_ids():
     assertException(Exception, lambda: col.set_fsrs_preset_overlay(overlay))
 
 
+def test_aux_config_helpers_round_trip():
+    col = getEmptyCol()
+    model = col.models.by_name("Basic")
+    assert model is not None
+
+    col.set_aux_notetype_config(model["id"], "key", {"a": 1})
+    assert col.get_aux_notetype_config(model["id"], "key") == {"a": 1}
+    assert col.get_aux_notetype_config(model["id"], "missing", 5) == 5
+
+    col.set_aux_template_config(model["id"], 0, "tkey", "v")
+    assert col.get_aux_template_config(model["id"], 0, "tkey") == "v"
+
+
+def test_browser_column_helpers_round_trip():
+    col = getEmptyCol()
+    columns = ["note", "deck"]
+    col.set_browser_card_columns(columns)
+    assert col.load_browser_card_columns() == columns
+
+    all_columns = col.all_browser_columns()
+    assert all_columns
+    assert col.get_browser_column(all_columns[0].key) is not None
+    assert col.get_browser_column("missing-column") is None
+
+
 def _memory_state_col(state: FakeProto) -> collection.Collection:
     col = object.__new__(collection.Collection)
     col._backend = cast(
