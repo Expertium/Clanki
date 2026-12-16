@@ -109,7 +109,11 @@ trait DiffTrait {
 
 // Utility Functions
 fn normalize(string: &str) -> Vec<char> {
-    normalize_to_nfc(string).chars().collect()
+    if string.is_ascii() {
+        string.chars().collect()
+    } else {
+        normalize_to_nfc(string).chars().collect()
+    }
 }
 
 fn slice(chars: &[char], start: usize, end: usize) -> String {
@@ -194,6 +198,18 @@ impl DiffTrait for DiffNonCombining {
     }
 
     fn new(expected: &str, typed: &str) -> Self {
+        if expected.is_ascii() && typed.is_ascii() {
+            let expected_stripped: Vec<char> = expected.chars().collect();
+            let expected_split = expected_stripped.iter().map(|c| c.to_string()).collect();
+            return Self {
+                base: Diff {
+                    typed: typed.chars().collect(),
+                    expected: expected_stripped,
+                },
+                expected_split,
+                expected_original: expected.to_string(),
+            };
+        }
         // filter out combining elements
         let typed_stripped: Vec<char> = typed.nfkd().filter(|&c| !is_combining_mark(c)).collect();
         let mut expected_stripped: Vec<char> = Vec::new();
