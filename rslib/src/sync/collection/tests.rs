@@ -10,6 +10,9 @@ use std::sync::LazyLock;
 use anki_proto::sync::sync_status_response;
 use axum::http::StatusCode;
 use fsrs::DEFAULT_PARAMETERS;
+use futures::FutureExt;
+use reqwest::multipart::Form;
+use reqwest::multipart::Part;
 use reqwest::Client;
 use reqwest::Url;
 use serde_json::json;
@@ -52,7 +55,9 @@ use crate::scheduler::fsrs::memory_state::UpdateMemoryStateRequest;
 use crate::scheduler::fsrs::params::ignore_revlogs_before_ms_from_config;
 use crate::search::SearchNode;
 use crate::search::SortMode;
+use crate::sync::collection::chunks::CHUNK_SIZE;
 use crate::sync::collection::graves::ApplyGravesRequest;
+use crate::sync::collection::graves::Graves;
 use crate::sync::collection::meta::MetaRequest;
 use crate::sync::collection::normal::AlgorithmChangedBySync;
 use crate::sync::collection::normal::NormalSyncer;
@@ -64,13 +69,18 @@ use crate::sync::collection::start::StartRequest;
 use crate::sync::collection::status::online_sync_status_check;
 use crate::sync::collection::upload::UploadResponse;
 use crate::sync::collection::upload::CORRUPT_MESSAGE;
+use crate::sync::error::HttpResult;
 use crate::sync::http_client::HttpSyncClient;
 use crate::sync::http_server::default_ip_header;
 use crate::sync::http_server::SimpleServer;
 use crate::sync::http_server::SyncServerConfig;
 use crate::sync::login::HostKeyRequest;
 use crate::sync::login::SyncAuth;
+use crate::sync::request::header_and_stream::SyncHeader;
+use crate::sync::request::header_and_stream::SYNC_HEADER_NAME;
 use crate::sync::request::IntoSyncRequest;
+use crate::sync::request::MAXIMUM_HOST_KEY_PAYLOAD_BYTES_UNCOMPRESSED;
+use crate::sync::version::SyncVersion;
 
 const FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE: &str = "search_stats_fsrs_review_retrievability";
 const RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE: &str = "search_stats_rwkv_review_retrievability";
@@ -247,6 +257,102 @@ async fn meta() -> Result<()> {
             .code,
             StatusCode::NOT_IMPLEMENTED
         );
+
+        Ok(())
+    })
+    .await
+}
+
+fn sync_header_value(sync_key: &str) -> String {
+    serde_json::to_string(&SyncHeader {
+        sync_version: SyncVersion::latest(),
+        sync_key: sync_key.into(),
+        client_ver: String::new(),
+        session_key: String::new(),
+    })
+    .unwrap()
+}
+
+/// An invalid sync key must be rejected before the body is decompressed, so
+/// that unauthenticated clients can't make the server inflate a small
+/// payload into a large allocation. The bodies below are not valid zstd/gzip,
+/// so decompressing them first would produce a 400 instead of a 403.
+#[tokio::test]
+async fn invalid_sync_key_is_rejected_before_decompression() -> Result<()> {
+    with_active_server(|client| async move {
+        let http = Client::new();
+        for method in [
+            "sync/meta",
+            "sync/upload",
+            "msync/begin",
+            "msync/uploadChanges",
+        ] {
+            let resp = http
+                .post(client.endpoint().join(method).unwrap())
+                .header(&SYNC_HEADER_NAME, sync_header_value("bad key"))
+                .body(b"not zstd".to_vec())
+                .send()
+                .await?;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{method}");
+        }
+
+        // legacy multipart requests carry a gzipped body
+        let form = Form::new()
+            .text("k", "bad key")
+            .text("c", "1")
+            .part("data", Part::bytes(b"not gzip".to_vec()));
+        let resp = http
+            .post(client.endpoint().join("sync/meta").unwrap())
+            .multipart(form)
+            .send()
+            .await?;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn oversized_host_key_request_is_truncated_before_login() -> Result<()> {
+    with_active_server(|client| async move {
+        // valid credentials, padded beyond the login payload limit
+        let json = serde_json::to_vec(&json!({
+            "u": AUTH.username,
+            "p": AUTH.password,
+            "pad": "x".repeat(MAXIMUM_HOST_KEY_PAYLOAD_BYTES_UNCOMPRESSED as usize),
+        }))?;
+        let resp = Client::new()
+            .post(client.endpoint().join("sync/hostKey").unwrap())
+            .header(&SYNC_HEADER_NAME, sync_header_value(""))
+            .body(zstd::encode_all(json.as_slice(), 0)?)
+            .send()
+            .await?;
+        // the truncated body is no longer valid json
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn oversized_legacy_uncompressed_host_key_request_is_truncated_before_login() -> Result<()> {
+    with_active_server(|client| async move {
+        let json = serde_json::to_vec(&json!({
+            "u": AUTH.username,
+            "p": AUTH.password,
+            "pad": "x".repeat(MAXIMUM_HOST_KEY_PAYLOAD_BYTES_UNCOMPRESSED as usize),
+        }))?;
+        let form = Form::new().part("data", Part::bytes(json));
+        let resp = Client::new()
+            .post(client.endpoint().join("sync/hostKey").unwrap())
+            .multipart(form)
+            .send()
+            .await?;
+        let status = resp.status();
+        let body = resp.text().await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
         Ok(())
     })
@@ -1952,6 +2058,127 @@ async fn sync_errors_should_prompt_db_check() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+/// A misbehaving client can delete objects the server has already queued for
+/// sending. This must fail only that sync, and not panic and take down the
+/// server for all users.
+#[tokio::test]
+async fn chunk_should_fail_cleanly_when_pending_objects_were_deleted() -> Result<()> {
+    with_active_server(|client| async move {
+        let ctx = SyncTestContext::new(client.clone());
+        let mut col1 = ctx.col1();
+        // enough notes (and cards) that the server needs more than one chunk
+        let nt = col1.get_notetype_by_name("Basic")?.unwrap();
+        for i in 0..CHUNK_SIZE {
+            let mut note = nt.new_note();
+            note.set_field(0, i.to_string())?;
+            col1.add_note(&mut note, DeckId(1))?;
+        }
+        let graves = Graves {
+            cards: col1.search_cards("", SortMode::NoOrder)?,
+            decks: vec![],
+            notes: col1.search_notes_unordered("")?,
+        };
+        ctx.full_upload(col1).await;
+
+        // a client with nothing synced fetches the first chunk, which caches the
+        // ids of the remaining objects on the server
+        let start_req = StartRequest {
+            client_usn: Usn(0),
+            local_is_newer: false,
+            deprecated_client_graves: None,
+        }
+        .try_into_sync_request()?;
+        client.start(start_req).await?;
+        client.chunk(EmptyInput::request()).await?;
+        // out of protocol order, it then deletes those objects
+        client
+            .apply_graves(ApplyGravesRequest { chunk: graves }.try_into_sync_request()?)
+            .await?;
+
+        // fetching the next chunk fails with a normal error
+        let err = client.chunk(EmptyInput::request()).await.unwrap_err();
+        assert_eq!(err.code, StatusCode::BAD_REQUEST);
+        // the sync was aborted
+        let err = client.chunk(EmptyInput::request()).await.unwrap_err();
+        assert_eq!(err.code, StatusCode::CONFLICT);
+        // and the server can still handle logins and syncs
+        client
+            .host_key(
+                HostKeyRequest {
+                    username: AUTH.username.clone(),
+                    password: AUTH.password.clone(),
+                }
+                .try_into_sync_request()?,
+            )
+            .await?;
+        ctx.full_download(ctx.col2()).await;
+        let mut col2 = ctx.col2();
+        let out = ctx.normal_sync(&mut col2).await;
+        assert_eq!(out.required, SyncActionRequired::NoChanges);
+
+        Ok(())
+    })
+    .await
+}
+
+/// A panic that occurs while handling one account's request must only abort
+/// that account's sync, and not stop other accounts from logging in or
+/// syncing until the server is restarted.
+#[tokio::test]
+async fn panic_in_one_account_does_not_affect_other_accounts() -> Result<()> {
+    let dir = tempdir()?;
+    std::env::set_var("SYNC_USER1", "user:pass");
+    std::env::set_var("SYNC_USER2", "user2:pass2");
+    let server = SimpleServer::new(dir.path()).unwrap();
+    std::env::remove_var("SYNC_USER2");
+    let request_as = |username: &str, password: &str| -> Result<_> {
+        let key = server
+            .get_host_key(HostKeyRequest {
+                username: username.into(),
+                password: password.into(),
+            })
+            .unwrap()
+            .json()?
+            .key;
+        let mut req = EmptyInput::request();
+        req.sync_key = key;
+        Ok(req)
+    };
+    let result = std::panic::AssertUnwindSafe(server.with_authenticated_user(
+        request_as("user", "pass")?,
+        |user, _req| -> HttpResult<()> {
+            user.start_new_sync("skey")?;
+            // panic while a media DB transaction is open
+            let _ = user
+                .media
+                .db
+                .with_transaction(|_db, _meta| panic!("simulated bug in a sync op"));
+            unreachable!()
+        },
+    ))
+    .catch_unwind()
+    .await;
+    assert!(result.is_err());
+
+    // other accounts can still log in and run authenticated ops
+    server
+        .with_authenticated_user(request_as("user2", "pass2")?, |_user, _req| Ok(()))
+        .await
+        .unwrap();
+    // and the account that panicked is usable again, with its sync aborted
+    server
+        .with_authenticated_user(request_as("user", "pass")?, |user, _req| {
+            assert!(user.sync_state.is_none());
+            assert!(user.col.is_none());
+            // the open media transaction was rolled back
+            user.media.db.with_transaction(|_db, _meta| Ok(())).unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    Ok(())
 }
 
 /// Old AnkiMobile versions sent grave ids as strings
