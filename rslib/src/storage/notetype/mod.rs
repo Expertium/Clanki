@@ -52,6 +52,71 @@ impl SqliteStorage {
             .transpose()
     }
 
+    pub(crate) fn get_notetypes_by_ids(
+        &self,
+        ntids: &[NotetypeId],
+    ) -> Result<HashMap<NotetypeId, Notetype>> {
+        if ntids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut sql = String::from(include_str!("get_notetype.sql"));
+        sql.push_str(" WHERE id IN ");
+        ids_to_string(&mut sql, ntids.iter().map(|id| id.0));
+        let mut notetypes = self
+            .db
+            .prepare(&sql)?
+            .query_and_then([], |row| {
+                let notetype = row_to_notetype_core(row)?;
+                Ok((notetype.id, notetype))
+            })?
+            .collect::<Result<HashMap<_, _>>>()?;
+
+        let mut sql = String::from("SELECT ntid, ord, name, config FROM fields WHERE ntid IN ");
+        ids_to_string(&mut sql, ntids.iter().map(|id| id.0));
+        sql.push_str(" ORDER BY ntid, ord");
+        self.db
+            .prepare(&sql)?
+            .query_and_then([], |row| {
+                let ntid: NotetypeId = row.get(0)?;
+                if let Some(nt) = notetypes.get_mut(&ntid) {
+                    let config = NoteFieldConfig::decode(row.get_ref_unwrap(3).as_blob()?)?;
+                    nt.fields.push(NoteField {
+                        ord: Some(row.get(1)?),
+                        name: row.get(2)?,
+                        config,
+                    });
+                }
+                Ok(())
+            })?
+            .collect::<Result<()>>()?;
+
+        let mut sql = String::from(
+            "SELECT ntid, ord, name, mtime_secs, usn, config FROM templates WHERE ntid IN ",
+        );
+        ids_to_string(&mut sql, ntids.iter().map(|id| id.0));
+        sql.push_str(" ORDER BY ntid, ord");
+        self.db
+            .prepare(&sql)?
+            .query_and_then([], |row| {
+                let ntid: NotetypeId = row.get(0)?;
+                if let Some(nt) = notetypes.get_mut(&ntid) {
+                    let config = CardTemplateConfig::decode(row.get_ref_unwrap(5).as_blob()?)?;
+                    nt.templates.push(CardTemplate {
+                        ord: Some(row.get(1)?),
+                        name: row.get(2)?,
+                        mtime_secs: row.get(3)?,
+                        usn: row.get(4)?,
+                        config,
+                    });
+                }
+                Ok(())
+            })?
+            .collect::<Result<()>>()?;
+
+        Ok(notetypes)
+    }
+
     fn with_fields_and_templates(&self, mut nt: Notetype) -> Result<Notetype> {
         nt.fields = self.get_notetype_fields(nt.id)?;
         nt.templates = self.get_notetype_templates(nt.id)?;

@@ -176,7 +176,20 @@ class ModelManager(DeprecatedNamesMixin):
 
     def all(self) -> list[NotetypeDict]:
         "Get all models."
-        return [self.get(NotetypeId(nt.id)) for nt in self.all_names_and_ids()]
+        entries = self.all_names_and_ids()
+        missing = [
+            NotetypeId(entry.id)
+            for entry in entries
+            if self._get_cached(NotetypeId(entry.id)) is None
+        ]
+        if missing:
+            notetypes = from_json_bytes(
+                self.col._backend.get_notetypes_legacy(ntids=missing)
+            )
+            for notetype in notetypes:
+                if notetype is not None:
+                    self._update_cache(notetype)
+        return [self.get(NotetypeId(nt.id)) for nt in entries]
 
     def by_name(self, name: str) -> NotetypeDict | None:
         "Get model with NAME."

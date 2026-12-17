@@ -112,6 +112,19 @@ impl crate::services::NotetypesService for Collection {
         Ok(serde_json::to_vec(&schema11)?.into())
     }
 
+    fn get_notetypes_legacy(
+        &mut self,
+        input: anki_proto::notetypes::GetNotetypesLegacyRequest,
+    ) -> error::Result<generic::Json> {
+        let ntids: Vec<NotetypeId> = input.ntids.into_iter().map(NotetypeId).collect();
+        let mut notetypes = self.storage.get_notetypes_by_ids(&ntids)?;
+        let notetypes: Vec<Option<NotetypeSchema11>> = ntids
+            .into_iter()
+            .map(|ntid| notetypes.remove(&ntid).map(NotetypeSchema11::from))
+            .collect();
+        Ok(serde_json::to_vec(&notetypes)?.into())
+    }
+
     fn get_notetype_names(&mut self) -> error::Result<anki_proto::notetypes::NotetypeNames> {
         let entries = self
             .storage

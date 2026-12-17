@@ -20,6 +20,7 @@ service NotetypesService {
   rpc GetStockNotetypeLegacy(StockNotetype) returns (generic.Json);
   rpc GetNotetype(NotetypeId) returns (Notetype);
   rpc GetNotetypeLegacy(NotetypeId) returns (generic.Json);
+  rpc GetNotetypesLegacy(GetNotetypesLegacyRequest) returns (generic.Json);
   rpc GetNotetypeNames(generic.Empty) returns (NotetypeNames);
   rpc GetNotetypeNamesAndCounts(generic.Empty) returns (NotetypeUseCounts);
   rpc GetNotetypeIdByName(generic.String) returns (NotetypeId);
@@ -134,6 +135,10 @@ message AddOrUpdateNotetypeRequest {
   bytes json = 1;
   bool preserve_usn_and_mtime = 2;
   bool skip_checks = 3;
+}
+
+message GetNotetypesLegacyRequest {
+  repeated int64 ntids = 1;
 }
 
 message UpdateNotetypeLegacyRequest {
