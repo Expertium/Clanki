@@ -5,8 +5,29 @@ $(init);
 // a deck list drawn into the open page (webview.ts) has not loaded
 window.addEventListener("clanki-page-shown", init);
 
+// jQuery UI's draggable and droppable widgets are expensive to install on
+// every row, and a collapse or expand replaces the table and would install
+// them again. Install the draggable on a row when the mouse goes down on it,
+// and the drop targets when a drag actually starts.
+let listenersInstalled = false;
+
 function init() {
-    $("tr.deck").draggable({
+    if (listenersInstalled) {
+        return;
+    }
+    listenersInstalled = true;
+    // Capture on the document so the row gets its draggable before the
+    // mousedown event reaches the row.
+    document.addEventListener("mousedown", initDraggableForRow, true);
+}
+
+function initDraggableForRow(event: MouseEvent) {
+    const target = event.target as Element | null;
+    const row = target?.closest("tr.deck");
+    if (!row || row.classList.contains("ui-draggable")) {
+        return;
+    }
+    $(row).draggable({
         scroll: false,
 
         // can't use "helper: 'clone'" because of a bug in jQuery 1.5
@@ -15,12 +36,17 @@ function init() {
         },
         delay: 200,
         opacity: 0.7,
+        start: initDroppables,
     });
-    $("tr.deck").droppable({
+}
+
+function initDroppables() {
+    const table = $("#decktree");
+    table.find("tr.deck:not(.ui-droppable):not(.ui-draggable-dragging)").droppable({
         drop: handleDropEvent,
         hoverClass: "drag-hover",
     });
-    $("tr.top-level-drag-row").droppable({
+    table.find("tr.top-level-drag-row:not(.ui-droppable)").droppable({
         drop: handleDropEvent,
         hoverClass: "drag-hover",
     });
@@ -44,5 +70,4 @@ function replaceDeckTree(html: string) {
     }
     // the same newlines as around the rows of a freshly drawn page
     table.innerHTML = "\n" + html + "\n";
-    init();
 }

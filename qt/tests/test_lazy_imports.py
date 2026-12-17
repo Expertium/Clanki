@@ -1,7 +1,7 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-"""bs4, requests and the HTTP client load on first use, not while aqt starts."""
+"""Heavy modules load on first use, not while aqt starts."""
 
 from __future__ import annotations
 
@@ -58,3 +58,135 @@ def test_starting_aqt_does_not_import_bs4() -> None:
         env=_env(),
     )
     assert out.stdout.strip() == "False"
+
+
+def test_starting_aqt_does_not_import_dialogs_or_forms() -> None:
+    modules = (
+        "aqt.addcards",
+        "aqt.browser",
+        "aqt.editcurrent",
+        "aqt.filtered_deck",
+        "aqt.forms.main",
+        "aqt.forms.profiles",
+        "aqt.preferences",
+        "aqt.rwkv_scheduler",
+        "aqt.stats",
+    )
+    code = (
+        "import sys\n"
+        "import aqt\n"
+        "import aqt.main\n"
+        f"print([name for name in {modules!r} if name in sys.modules])\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    assert out.stdout.strip() == "[]"
+
+
+def test_aqt_keeps_its_lazy_dialog_module_attributes() -> None:
+    code = (
+        "import aqt\n"
+        "print(aqt.addcards.__name__, aqt.browser.__name__, aqt.stats.__name__)\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    assert out.stdout.strip() == "aqt.addcards aqt.browser aqt.stats"
+
+
+def test_reviewer_does_not_import_the_browser_package() -> None:
+    code = (
+        "import sys\n"
+        "import aqt.reviewer, aqt.overview\n"
+        "assert 'aqt.browser' not in sys.modules\n"
+        "from aqt.card_info import ReviewerCardInfo\n"
+        "from aqt.browser.card_info import ReviewerCardInfo as BrowserCardInfo\n"
+        "assert ReviewerCardInfo is BrowserCardInfo\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    assert out.stdout.strip() == "ok"
+
+
+def test_legacy_sidebar_and_previewer_imports_still_work() -> None:
+    code = (
+        "import aqt.sidebar, aqt.previewer\n"
+        "from aqt.sidebar import SidebarItem\n"
+        "from aqt.previewer import Previewer\n"
+        "assert aqt.sidebar.SidebarItem is SidebarItem\n"
+        "assert aqt.previewer.Previewer is Previewer\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    assert out.stdout.strip() == "ok"
+
+
+def test_forms_package_exposes_every_form_module() -> None:
+    import aqt.forms
+
+    expected = {
+        "about",
+        "addcards",
+        "addfield",
+        "addmodel",
+        "addonconf",
+        "addons",
+        "browser",
+        "browserdisp",
+        "browseropts",
+        "changemodel",
+        "clayout_top",
+        "customstudy",
+        "dconf",
+        "debug",
+        "editcurrent",
+        "edithtml",
+        "emptycards",
+        "exporting",
+        "fields",
+        "filtered_deck",
+        "finddupes",
+        "findreplace",
+        "forget",
+        "getaddons",
+        "main",
+        "modelopts",
+        "models",
+        "preferences",
+        "preview",
+        "profiles",
+        "progress",
+        "reposition",
+        "setgroup",
+        "setlang",
+        "stats",
+        "studydeck",
+        "synclog",
+        "taglimit",
+        "template",
+        "widgets",
+    }
+    assert expected <= set(dir(aqt.forms))
+    with pytest.raises(AttributeError):
+        _ = aqt.forms.no_such_form

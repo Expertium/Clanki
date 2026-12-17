@@ -5,6 +5,7 @@ from __future__ import annotations
 
 # ruff: noqa: F401
 import atexit
+import importlib
 import logging
 import os
 import sys
@@ -51,7 +52,9 @@ if sys.platform == "win32":
 
     def _ask_platform() -> None:
         platform.system()
-        platform.win32_ver()
+        from anki.utils import plat_desc
+
+        plat_desc()
 
     threading.Thread(target=_ask_platform, daemon=True).start()
 
@@ -99,6 +102,18 @@ from aqt.utils import TR, tr
 
 if TYPE_CHECKING:
     import aqt.profiles
+    from aqt import (  # noqa: F401
+        addcards,
+        addons,
+        browser,
+        editcurrent,
+        filtered_deck,
+        mediasync,
+        preferences,
+        previewer,
+        sidebar,
+        stats,
+    )
 
 # compat aliases
 anki.version = _version  # type: ignore
@@ -163,31 +178,74 @@ import aqt.forms
 # - make preferences modal? cmd+q does wrong thing
 
 
-from aqt import addcards, addons, browser, editcurrent, filtered_deck  # isort:skip
-from aqt import stats, about, support, preferences, mediasync  # isort:skip
+from aqt import about, support  # isort:skip
+
+
+class _LazyDialogCreator:
+    """Imports a dialog module only when its dialog is first opened."""
+
+    def __init__(self, module: str, attribute: str) -> None:
+        self._module = module
+        self._attribute = attribute
+
+    def resolve(self) -> Any:
+        return getattr(importlib.import_module(self._module), self._attribute)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self.resolve()(*args, **kwargs)
 
 
 class DialogManager:
     _dialogs: dict[str, list] = {
-        "AddCards": [addcards.AddCards, None],
-        "NewAddCards": [addcards.NewAddCards, None],
-        "AddonsDialog": [addons.AddonsDialog, None],
-        "Browser": [browser.Browser, None],
-        "EditCurrent": [editcurrent.EditCurrent, None],
-        "NewEditCurrent": [editcurrent.NewEditCurrent, None],
-        "FilteredDeckConfigDialog": [filtered_deck.FilteredDeckConfigDialog, None],
-        "DeckStats": [stats.DeckStats, None],
-        "NewDeckStats": [stats.NewDeckStats, None],
+        "AddCards": [_LazyDialogCreator("aqt.addcards", "AddCards"), None],
+        "NewAddCards": [_LazyDialogCreator("aqt.addcards", "NewAddCards"), None],
+        "AddonsDialog": [
+            _LazyDialogCreator("aqt.addons", "AddonsDialog"),
+            None,
+        ],
+        "Browser": [_LazyDialogCreator("aqt.browser", "Browser"), None],
+        "EditCurrent": [_LazyDialogCreator("aqt.editcurrent", "EditCurrent"), None],
+        "NewEditCurrent": [
+            _LazyDialogCreator("aqt.editcurrent", "NewEditCurrent"),
+            None,
+        ],
+        "FilteredDeckConfigDialog": [
+            _LazyDialogCreator("aqt.filtered_deck", "FilteredDeckConfigDialog"),
+            None,
+        ],
+        "DeckStats": [_LazyDialogCreator("aqt.stats", "DeckStats"), None],
+        "NewDeckStats": [_LazyDialogCreator("aqt.stats", "NewDeckStats"), None],
         "About": [about.show, None],
         "Support": [support.show, None],
-        "Preferences": [preferences.Preferences, None],
-        "sync_log": [mediasync.MediaSyncDialog, None],
+        "Preferences": [_LazyDialogCreator("aqt.preferences", "Preferences"), None],
+        "sync_log": [_LazyDialogCreator("aqt.mediasync", "MediaSyncDialog"), None],
     }
     _classes = set(filter(isclass, (v[0] for _, v in _dialogs.items())))
+    # The classes behind _LazyDialogCreator entries, keyed by defining module,
+    # so focus tracking can recognise an open dialog without importing modules
+    # that are not loaded yet.
+    _lazy_classes: tuple[tuple[str, str], ...] = (
+        ("aqt.addcards_legacy", "AddCards"),
+        ("aqt.addcards", "NewAddCards"),
+        ("aqt.addons", "AddonsDialog"),
+        ("aqt.browser.browser", "Browser"),
+        ("aqt.editcurrent_legacy", "EditCurrent"),
+        ("aqt.editcurrent", "NewEditCurrent"),
+        ("aqt.filtered_deck", "FilteredDeckConfigDialog"),
+        ("aqt.stats", "DeckStats"),
+        ("aqt.stats", "NewDeckStats"),
+        ("aqt.preferences", "Preferences"),
+        ("aqt.mediasync", "MediaSyncDialog"),
+    )
     _activeWindow = None
 
     def open(self, name: str, *args: Any, **kwargs: Any) -> Any:
-        (creator, instance) = self._dialogs[name]
+        entry = self._dialogs[name]
+        creator = entry[0]
+        if isinstance(creator, _LazyDialogCreator):
+            creator = creator.resolve()
+            entry[0] = creator
+        instance = entry[1]
         if instance:
             if instance.windowState() & Qt.WindowState.WindowMinimized:
                 instance.setWindowState(
@@ -199,16 +257,24 @@ class DialogManager:
                 instance.reopen(*args, **kwargs)
         else:
             instance = creator(*args, **kwargs)
-            self._dialogs[name][1] = instance
+            entry[1] = instance
         gui_hooks.dialog_manager_did_open_dialog(self, name, instance)
         return instance
 
+    def _is_managed_window(self, window: QWidget) -> bool:
+        if any(isinstance(window, klass) for klass in self._classes):
+            return True
+        for module_name, attribute in self._lazy_classes:
+            module = sys.modules.get(module_name)
+            if module is None:
+                continue
+            klass = getattr(module, attribute, None)
+            if isclass(klass) and isinstance(window, klass):
+                return True
+        return False
+
     def _on_focus_did_change(self, new: QWidget | None):
-        if (
-            new
-            and (window := new.window())
-            and any(isinstance(window, klass) for klass in self._classes)
-        ):
+        if new and (window := new.window()) and self._is_managed_window(window):
             self._activeWindow = window
 
     def activeWindow(self) -> QWidget:
@@ -280,6 +346,35 @@ class DialogManager:
 
 
 dialogs = DialogManager()
+
+# Dialog modules are imported on first access: add-ons use aqt.addcards and
+# friends, but the main window does not need them at start-up.
+_LAZY_DIALOG_MODULES = {
+    "addcards": "aqt.addcards",
+    "addons": "aqt.addons",
+    "browser": "aqt.browser",
+    "editcurrent": "aqt.editcurrent",
+    "filtered_deck": "aqt.filtered_deck",
+    "stats": "aqt.stats",
+    "preferences": "aqt.preferences",
+    "mediasync": "aqt.mediasync",
+    "sidebar": "aqt.browser.sidebar",
+    "previewer": "aqt.browser.previewer",
+}
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _LAZY_DIALOG_MODULES.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = importlib.import_module(module_name)
+    globals()[name] = module
+    return module
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_DIALOG_MODULES))
+
 
 # Language handling
 ##########################################################################

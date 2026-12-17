@@ -17,7 +17,6 @@ from functools import partial
 from typing import Any, Literal, Match, cast
 
 import aqt
-import aqt.browser
 import aqt.operations
 import aqt.rwkv_scheduler
 import aqt.ui_split
@@ -39,7 +38,7 @@ from anki.tags import MARKED_TAG
 from anki.types import assert_exhaustive
 from anki.utils import is_mac
 from aqt import AnkiQt, gui_hooks
-from aqt.browser.card_info import PreviousReviewerCardInfo, ReviewerCardInfo
+from aqt.card_info import PreviousReviewerCardInfo, ReviewerCardInfo
 from aqt.deckoptions import confirm_deck_then_display_options
 from aqt.errors import show_exception
 from aqt.operations.card import set_card_flag

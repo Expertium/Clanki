@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import json as _json
 import os
 import platform
@@ -260,6 +261,7 @@ def invalid_filename(str: str, dirsep: bool = True) -> str | None:
     return None
 
 
+@functools.cache
 def plat_desc() -> str:
     # we may get an interrupted system call, so try this in a loop
     theos = "unknown"
