@@ -25,6 +25,7 @@ from anki._legacy import deprecated
 from anki.lang import is_rtl
 from anki.utils import hmr_mode, is_lin, is_mac, is_win, to_json_bytes
 from aqt import colors, gui_hooks
+from aqt.branding import APP_NAME
 from aqt.operations import OpChanges
 from aqt.page_reveal import (
     HOLD_ATTRIBUTE,
@@ -37,7 +38,7 @@ from aqt.page_reveal import (
 from aqt.qt import *
 from aqt.qt import sip
 from aqt.theme import theme_manager
-from aqt.utils import askUser, is_gesture_or_zoom_event, openLink, showInfo, tr
+from aqt.utils import is_gesture_or_zoom_event, openLink, tr
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,21 @@ class AnkiWebViewKind(Enum):
     PREFERENCES = "preferences"
 
 
+def _is_internal_url(url: QUrl) -> bool:
+    from aqt import mw
+
+    server = QUrl(mw.serverURL())
+    if url.scheme() == server.scheme() and url.authority() == server.authority():
+        return True
+    # Vite server
+    return (
+        bool(hmr_mode)
+        and url.scheme() == "http"
+        and url.host() == "127.0.0.1"
+        and url.port() == 5173
+    )
+
+
 class AuthInterceptor(QWebEngineUrlRequestInterceptor):
     _api_enabled = False
 
@@ -88,7 +104,13 @@ class AuthInterceptor(QWebEngineUrlRequestInterceptor):
     def interceptRequest(self, info):
         from aqt.mediasrv import _APIKEY
 
-        if self._api_enabled and info.requestUrl().host() == "127.0.0.1":
+        if (
+            self._api_enabled
+            and _is_internal_url(info.requestUrl())
+            and info.resourceType()
+            == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeXhr
+            and info.requestMethod() == b"POST"
+        ):
             info.setHttpHeader(b"Authorization", f"Bearer {_APIKEY}".encode("utf-8"))
 
 
@@ -145,6 +167,16 @@ _bridge_script = _create_bridge_script()
 
 _profile_with_api_access: QWebEngineProfile | None = None
 _profile_without_api_access: QWebEngineProfile | None = None
+
+
+def _js_dialog(
+    text: str, buttons: QMessageBox.StandardButton, icon: QMessageBox.Icon
+) -> QMessageBox:
+    from aqt import mw
+
+    mb = QMessageBox(icon, APP_NAME, text, buttons, mw.app.activeWindow() or mw)
+    mb.setTextFormat(Qt.TextFormat.PlainText)
+    return mb
 
 
 class AnkiWebPage(QWebEnginePage):
@@ -275,13 +307,17 @@ class AnkiWebPage(QWebEnginePage):
     ) -> bool:
         from aqt.mediasrv import get_sveltekit_route
 
-        if (
-            not self.open_links_externally
-            or "_anki/pages" in url.path()
-            or url.path() == "/_anki/legacyPageData"
-            or get_sveltekit_route(url.path()[1:])
-        ):
+        if not self.open_links_externally:
             return super().acceptNavigationRequest(url, navType, isMainFrame)
+
+        if _is_internal_url(url):
+            path = url.path()
+            if (
+                path.startswith("/_anki/pages/")
+                or path == "/_anki/legacyPageData"
+                or get_sveltekit_route(path[1:])
+            ):
+                return super().acceptNavigationRequest(url, navType, isMainFrame)
 
         if not isMainFrame:
             return True
@@ -309,13 +345,23 @@ class AnkiWebPage(QWebEnginePage):
         if text is None:
             return
 
-        showInfo(text)
+        dialog = _js_dialog(
+            text,
+            QMessageBox.StandardButton.Ok,
+            QMessageBox.Icon.Information,
+        )
+        dialog.exec()
 
     def javaScriptConfirm(self, frame: Any, text: str | None) -> bool:
         if text is None:
             return False
 
-        return askUser(text)
+        dialog = _js_dialog(
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.Icon.Question,
+        )
+        return dialog.exec() == QMessageBox.StandardButton.Yes
 
 
 # Add-ons

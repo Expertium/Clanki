@@ -5,7 +5,7 @@ import { createDummyDoc } from "@tslib/parsing";
 
 const parser = new DOMParser();
 
-const prohibitedTags = ["script", "link"];
+const prohibitedTags = ["script", "link", "base"];
 
 /**
  * The use cases for using those tags in the field html are slim to none.
@@ -15,7 +15,7 @@ function removeProhibitedTags(html: string): string {
     const doc = parser.parseFromString(createDummyDoc(html), "text/html");
 
     for (const tag of prohibitedTags) {
-        for (const elem of doc.body.getElementsByTagName(tag)) {
+        for (const elem of doc.body.querySelectorAll(tag)) {
             elem.remove();
         }
     }

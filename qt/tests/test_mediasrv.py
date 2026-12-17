@@ -28,11 +28,13 @@ from aqt.mediasrv import (
     BundledFileRequest,
     LegacyPage,
     LocalFileRequest,
+    NotFound,
     PageContext,
     UnsafePathException,
     _add_rwkv_curve,
     _check_dynamic_request_permissions,
     _editor_content_security_policy,
+    _extract_addon_request,
     _extract_collection_post_request,
     _handle_builtin_file_request,
     _handle_local_file_request,
@@ -914,6 +916,20 @@ class TestEditorPageCSP:
         assert directives["form-action"] == "'none'"
         assert directives["frame-ancestors"] == "'none'"
 
+    @pytest.mark.parametrize(
+        "csp",
+        [
+            _legacy_editor_content_security_policy(port=12345),
+            _untrusted_sveltekit_content_security_policy(12345, "'sha256-abc='"),
+        ],
+    )
+    def test_editor_csp_keeps_base_url_on_local_server(self, csp: str) -> None:
+        """The page's API calls use root-relative URLs, so a <base> in field
+        content must not be able to point them at another origin. The legacy
+        editor injects its own same-origin <base>, so 'none' is not an option."""
+        directives = _csp_directives(csp)
+        assert directives["base-uri"] == "http://127.0.0.1:12345"
+
     def test_sveltekit_editor_csp_allows_render_script_hash(self) -> None:
         csp = _untrusted_sveltekit_content_security_policy(12345, "'sha256-abc='")
         directives = _csp_directives(csp)
@@ -1228,3 +1244,125 @@ def test_card_info_can_ask_for_the_exact_fsrs7_recall() -> None:
     recall = list(curves[0].recall)
     assert recall[0] == pytest.approx(1.0, abs=1e-4)
     assert 1 > recall[1] > recall[2] > 0
+
+
+class TestAddonRequestExtraction:
+    def _mock_mw(self, monkeypatch) -> mock.Mock:
+        import aqt
+
+        mw = mock.Mock()
+        mw.addonManager.getWebExports.return_value = "bar"
+        mw.addonManager.addonsFolder.return_value = "addons2"
+        monkeypatch.setattr(aqt, "mw", mw, raising=False)
+        return mw
+
+    def test_only_addons_prefix_matched(self, monkeypatch) -> None:
+        self._mock_mw(monkeypatch)
+        assert _extract_addon_request("_addons/foo/bar") == LocalFileRequest(
+            root="addons2", path="foo/bar", untrusted=False
+        )
+        assert _extract_addon_request("_anki/foo/bar") is None
+
+    def test_no_fallback(self, monkeypatch) -> None:
+        """If the prefix matches but other conditions don't apply (e.g., no pattern matches), NotFound should be returned."""
+        mw = self._mock_mw(monkeypatch)
+
+        # Add-on manager is not set
+        manager = mw.addonManager
+        del mw.addonManager
+        assert isinstance(_extract_addon_request("_addons/foo/bar"), NotFound)
+        mw.addonManager = manager
+
+        # No subpath
+        assert isinstance(_extract_addon_request("_addons/"), NotFound)
+
+        # Empty add-on name
+        assert isinstance(_extract_addon_request("_addons//bar"), NotFound)
+
+        # No pattern
+        mw.addonManager.getWebExports.return_value = ""
+        assert isinstance(_extract_addon_request("_addons/foo/bar"), NotFound)
+
+        # No matching pattern
+        mw.addonManager.getWebExports.return_value = "bar"
+        assert isinstance(_extract_addon_request("_addons/foo/baz"), NotFound)
+
+
+class TestAddonPathTraversal:
+    """/_addons/ URLs that match no add-on must not fall through to collection
+    media."""
+
+    def _get(self, monkeypatch, media_dir: str, url: str):
+        import aqt
+        from aqt.mediasrv import app
+
+        mw = mock.Mock()
+        mw.addonManager.getWebExports.return_value = None
+        mw.col.media.dir.return_value = media_dir
+        monkeypatch.setattr(aqt, "mw", mw, raising=False)
+        client = app.test_client()
+        return client.get(url, base_url="http://127.0.0.1:40000")
+
+    def test_media_file_is_served_directly(self, monkeypatch) -> None:
+        """Control: the file is reachable as plain media."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as media_dir:
+            _make_media_file(media_dir, "file.js")
+            resp = self._get(monkeypatch, media_dir, "/file.js")
+            assert resp.status_code == 200
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # encoded backslash
+            "/_addons/..%5cfile.js",
+            # encoded slash
+            "/_addons/..%2ffile.js",
+            "/_addons/..%2Ffile.js",
+            "/_addons/%2e%2e%2ffile.js",
+            "/_addons/foo/..%2f..%2ffile.js",
+        ],
+    )
+    def test_encoded_traversal_does_not_reach_media(
+        self, monkeypatch, url: str
+    ) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as media_dir:
+            _make_media_file(media_dir, "file.js")
+            resp = self._get(monkeypatch, media_dir, url)
+            assert resp.status_code == 404
+
+
+class TestOpenLink:
+    """Only https links are opened."""
+
+    def _open_link(self, monkeypatch, url: str) -> mock.Mock:
+        import aqt
+        from anki import generic_pb2
+        from aqt import mediasrv
+
+        mw = mock.Mock()
+        mw.taskman.run_on_main.side_effect = lambda fn: fn()
+        monkeypatch.setattr(aqt, "mw", mw, raising=False)
+        open_link_mock = mock.Mock()
+        monkeypatch.setattr(mediasrv, "openLink", open_link_mock)
+        with mediasrv.app.test_request_context(
+            method="POST", data=generic_pb2.String(val=url).SerializeToString()
+        ):
+            mediasrv.open_link()
+        return open_link_mock
+
+    def test_opens_https_link(self, monkeypatch) -> None:
+        url = "https://docs.ankiweb.net/"
+        self._open_link(monkeypatch, url).assert_called_once_with(url)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "file:///etc/hosts",
+            "http://example.com/",
+            "javascript:alert(1)",
+            "/_anki/legacyPageData?id=1",
+            "",
+        ],
+    )
+    def test_ignores_other_links(self, monkeypatch, url: str) -> None:
+        self._open_link(monkeypatch, url).assert_not_called()

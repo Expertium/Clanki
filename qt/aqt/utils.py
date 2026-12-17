@@ -1017,28 +1017,46 @@ def show_in_folder(path: str) -> None:
     if is_win:
         _show_in_folder_win32(path)
     elif is_mac:
-        script = f"""
-        tell application "Finder"
-            activate
-            select POSIX file "{path}"
-        end tell
+        script = """
+        on run argv
+            set theFile to POSIX file (item 1 of argv)
+            tell application "Finder"
+                activate
+                select theFile
+            end tell
+        end run
         """
-        call(osascript_to_args(script))
+        call(osascript_to_args(script) + [path])
     else:
-        # For linux, there are multiple file managers. Let's test if one of the
-        # most common file managers is found and use it in case it is installed.
-        # If none of this list are installed, use a fallback. The fallback
-        # might open the image in a web browser, image viewer or others,
-        # depending on the users defaults.
-        # GNOME, KDE, LXDE, XFCE, Cinnamon, MATE
-        file_managers = "nautilus dolphin pcmanfm thunar nemo caja".split()
-        file_manager = next((fm for fm in file_managers if shutil.which(fm)), None)
+        file_manager = _available_linux_file_manager()
         if file_manager:
             subprocess.run([file_manager, path], check=False)
         else:
             # Just open the file in any other platform
             with no_bundled_libs():
                 QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+
+def _available_linux_file_manager() -> str | None:
+    # For linux, there are multiple file managers. Let's test if one of the
+    # most common file managers is found and use it in case it is installed.
+    # If none of this list are installed, use a fallback. The fallback
+    # might open the image in a web browser, image viewer or others,
+    # depending on the users defaults.
+    file_managers = [
+        "nautilus",  # GNOME
+        "dolphin",  # KDE
+        "pcmanfm",  # LXDE
+        "thunar",  # XFCE
+        "nemo",  # Cinnamon
+        "caja",  # MATE
+    ]
+
+    # Test if a file manager is installed and use it, fallback otherwise
+    for file_manager in file_managers:
+        if shutil.which(file_manager):
+            return file_manager
+    return None
 
 
 def _show_in_folder_win32(path: str) -> None:
