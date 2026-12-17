@@ -1,0 +1,237 @@
+# Copyright: Ankitects Pty Ltd and contributors
+# License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from google.protobuf.json_format import MessageToDict
+
+import aqt
+from anki.cards import Card, CardId
+from anki.errors import NotFoundError
+from anki.lang import without_unicode_isolation
+from aqt.qt import *
+from aqt.utils import (
+    disable_help_button,
+    qconnect,
+    restoreGeom,
+    saveGeom,
+    setWindowIcon,
+    tooltip,
+    tr,
+)
+from aqt.webview import AnkiWebView, AnkiWebViewKind
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class CardInfoRow:
+    label: str
+    value: str
+
+
+class CardInfoDialog(QDialog):
+    TITLE = "browser card info"
+    GEOMETRY_KEY = "revlog"
+    silentlyClose = True
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        mw: aqt.AnkiQt,
+        card: Card | None,
+        on_close: Callable | None = None,
+        geometry_key: str | None = None,
+        window_title: str | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.mw = mw
+        self._on_close = on_close
+        card_id = card.id if card else None
+        self._card_id: CardId | None = card_id
+        self.GEOMETRY_KEY = geometry_key or self.GEOMETRY_KEY
+        if window_title:
+            self.setWindowTitle(window_title)
+        self._setup_ui(card_id)
+        self.show()
+
+    def _setup_ui(self, card_id: CardId | None) -> None:
+        self.mw.garbage_collect_on_dialog_finish(self)
+        self.setMinimumSize(400, 300)
+        disable_help_button(self)
+        restoreGeom(self, self.GEOMETRY_KEY, default_size=(800, 800))
+        setWindowIcon(self)
+
+        self.web: AnkiWebView | None = AnkiWebView(
+            kind=AnkiWebViewKind.BROWSER_CARD_INFO
+        )
+        self.web.setVisible(False)
+        self.web.load_sveltekit_page(f"card-info/{card_id}")
+        layout = QVBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.web)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.setContentsMargins(10, 0, 10, 10)
+        layout.addWidget(buttons)
+        qconnect(buttons.rejected, self.reject)
+
+        self.copy_debug_info = QShortcut(  # type: ignore
+            "ctrl+c", self, activated=lambda: self.copy_card_info(card_id)
+        )
+
+        self.setLayout(layout)
+
+    def copy_card_info(self, card_id: CardId | None) -> None:
+        if self.web and self.web.selectedText():
+            self.web.onCopy()
+            return
+        if card_id is None:
+            return
+        assert aqt.mw.col.db, tr.errors_inconsistent_db_state()
+
+        proto_info = aqt.mw.col.card_stats_data(card_id)
+        info = MessageToDict(proto_info)
+
+        card = aqt.mw.col.get_card(card_id)
+
+        revlog = aqt.mw.col.db.execute(
+            f"SELECT * FROM revlog WHERE cid == {card_id} ORDER BY id DESC"
+        )
+        deck = aqt.mw.col.decks.get(card.did) or dict()
+        config = aqt.mw.col.decks.get_config(deck.get("conf", -1)) or dict()
+
+        info["deck"] = deck
+        info["config"] = config
+
+        info["config"].pop("name", None)
+        for key in ("name", "desc", "usn"):
+            info["deck"].pop(key, None)
+        for key in ("usn", "cardType", "notetype", "preset"):
+            info.pop(key, None)
+
+        info["cardRow"] = aqt.mw.col.db.execute(
+            f"SELECT * FROM cards WHERE id == {card_id} ORDER BY id DESC"
+        )[0]
+
+        info["revlog"] = [
+            {"row": row, "info": review}
+            for row, review in zip(revlog, info.get("revlog", []))
+        ]
+        info["rollover"] = aqt.mw.col.get_config("rollover")
+
+        clipboard = QApplication.clipboard()
+        assert clipboard is not None
+        clipboard.setText(json.dumps(info, indent=2))
+
+        tooltip(tr.about_copied_to_clipboard())
+
+    def redraw(self) -> None:
+        """Draws the same card again, for a value that was not ready when the
+        page was built. The RWKV-Curve chart says it is being computed while
+        the RWKV state loads, and nothing else would take that message away
+        (spec sched.rwkv-startup-no-window)."""
+        if self.web is not None:
+            self.update_card(self._card_id)
+
+    def update_card(self, card_id: CardId | None) -> None:
+        start = time.monotonic()
+        requested_card_id = card_id
+        self._card_id = card_id
+        try:
+            self.mw.col.get_card(card_id)
+        except NotFoundError:
+            card_id = None
+
+        assert self.web is not None
+        self.web.eval(f"anki.updateCard('{card_id}');")
+        logger.debug(
+            "card info update requested: requested_card_id=%s card_id=%s elapsed_ms=%.1f",
+            requested_card_id,
+            card_id,
+            (time.monotonic() - start) * 1000,
+        )
+
+    def reject(self) -> None:
+        if self._on_close:
+            self._on_close()
+        assert self.web is not None
+        self.web.cleanup()
+        self.web = None
+        saveGeom(self, self.GEOMETRY_KEY)
+        return QDialog.reject(self)
+
+
+class CardInfoManager:
+    """Wrapper class to conveniently toggle, update and close a card info dialog."""
+
+    def __init__(self, mw: aqt.AnkiQt, geometry_key: str, window_title: str):
+        self.mw = mw
+        self.geometry_key = geometry_key
+        self.window_title = window_title
+        self._card: Card | None = None
+        self._dialog: CardInfoDialog | None = None
+
+    def show(self) -> None:
+        if self._dialog:
+            self._dialog.activateWindow()
+            self._dialog.raise_()
+        else:
+            self._dialog = CardInfoDialog(
+                None,
+                self.mw,
+                self._card,
+                self._on_close,
+                self.geometry_key,
+                self.window_title,
+            )
+
+    def set_card(self, card: Card | None) -> None:
+        self._card = card
+        if self._dialog:
+            self._dialog.update_card(card.id if card else None)
+
+    def close(self) -> None:
+        if self._dialog:
+            self._dialog.reject()
+
+    def _on_close(self) -> None:
+        self._dialog = None
+
+
+class BrowserCardInfo(CardInfoManager):
+    def __init__(self, mw: aqt.AnkiQt):
+        super().__init__(
+            mw,
+            "revlog",
+            without_unicode_isolation(
+                tr.card_stats_current_card(context=tr.qt_misc_browse())
+            ),
+        )
+
+
+class ReviewerCardInfo(CardInfoManager):
+    def __init__(self, mw: aqt.AnkiQt):
+        super().__init__(
+            mw,
+            "reviewerCardInfo",
+            without_unicode_isolation(
+                tr.card_stats_current_card(context=tr.decks_study())
+            ),
+        )
+
+
+class PreviousReviewerCardInfo(CardInfoManager):
+    def __init__(self, mw: aqt.AnkiQt):
+        super().__init__(
+            mw,
+            "previousReviewerCardInfo",
+            without_unicode_isolation(
+                tr.card_stats_previous_card(context=tr.decks_study())
+            ),
+        )
