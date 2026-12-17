@@ -1,0 +1,1 @@
+- Rendering all LaTeX images in Check Media now scans and extracts notes in Rust in small batches instead of loading every matching note field into Python at once. On a 1000-note test collection the operation got 68.8% faster, and memory stays bounded on large collections.

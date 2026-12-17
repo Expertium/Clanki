@@ -101,11 +101,32 @@ def render_latex_returning_errors(
 
     proto = col._backend.extract_latex(text=html, svg=svg, expand_clozes=expand_clozes)
     out = ExtractedLatexOutput.from_proto(proto)
+    errors = _render_latex_errors(out.latex, col, header, footer, svg)
+    return out.html, errors
+
+
+def render_extracted_latex(
+    latex_items: list[ExtractedLatex],
+    model: NotetypeDict,
+    col: anki.collection.Collection,
+) -> list[str]:
+    svg = model.get("latexsvg", False)
+    header = model["latexPre"]
+    footer = model["latexPost"]
+    return _render_latex_errors(latex_items, col, header, footer, svg)
+
+
+def _render_latex_errors(
+    latex_items: list[ExtractedLatex],
+    col: anki.collection.Collection,
+    header: str,
+    footer: str,
+    svg: bool,
+) -> list[str]:
     errors = []
-    html = out.html
     render_latex: bool | None = None
 
-    for latex in out.latex:
+    for latex in latex_items:
         # don't need to render?
         if col.media.have(latex.filename):
             continue
@@ -113,13 +134,13 @@ def render_latex_returning_errors(
             render_latex = col.get_config_bool(Config.Bool.RENDER_LATEX)
         if not render_latex:
             errors.append(col.tr.preferences_latex_generation_disabled())
-            return html, errors
+            return errors
 
         err = _save_latex_image(col, latex, header, footer, svg)
         if err is not None:
             errors.append(err)
 
-    return html, errors
+    return errors
 
 
 def _save_latex_image(

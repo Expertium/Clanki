@@ -1,6 +1,8 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+use std::collections::HashMap;
+
 use anki_proto::card_rendering::ExtractClozeForTypingRequest;
 use anki_proto::generic;
 
@@ -14,7 +16,9 @@ use crate::error::Result;
 use crate::latex::extract_latex;
 use crate::latex::extract_latex_expanding_clozes;
 use crate::markdown::render_markdown;
+use crate::notes::NoteId;
 use crate::notetype::CardTemplateSchema11;
+use crate::notetype::NotetypeId;
 use crate::notetype::RenderCardOutput;
 use crate::template::RenderedNode;
 use crate::text::decode_iri_paths;
@@ -61,6 +65,56 @@ impl crate::services::CardRenderingService for Collection {
                 })
                 .collect(),
         })
+    }
+
+    fn extract_latex_from_notes(
+        &mut self,
+        input: anki_proto::card_rendering::ExtractLatexFromNotesRequest,
+    ) -> Result<anki_proto::card_rendering::ExtractLatexFromNotesResponse> {
+        let limit = input.limit.max(1) as usize;
+        let mut rows = {
+            let mut stmt = self.storage.db.prepare(
+                "select id, mid, flds from notes where id > ? and flds like '%[%' order by id limit ?",
+            )?;
+            let mut rows = stmt.query(rusqlite::params![input.after_id, limit as i64 + 1])?;
+            let mut rows_out = Vec::with_capacity(limit + 1);
+            while let Some(row) = rows.next()? {
+                rows_out.push((
+                    row.get::<_, NoteId>(0)?,
+                    row.get::<_, NotetypeId>(1)?,
+                    row.get::<_, String>(2)?,
+                ));
+            }
+            rows_out
+        };
+        let has_more = rows.len() > limit;
+        rows.truncate(limit);
+        let mut svg_by_notetype: HashMap<NotetypeId, bool> = HashMap::new();
+        let mut notes = Vec::with_capacity(limit);
+        for (note_id, notetype_id, flds) in rows {
+            let svg = if let Some(svg) = svg_by_notetype.get(&notetype_id) {
+                *svg
+            } else {
+                let svg = self
+                    .get_notetype(notetype_id)?
+                    .is_some_and(|nt| nt.config.latex_svg);
+                svg_by_notetype.insert(notetype_id, svg);
+                svg
+            };
+            let (_text, extracted) = extract_latex_expanding_clozes(&flds, svg);
+            notes.push(anki_proto::card_rendering::NoteLatex {
+                note_id: note_id.0,
+                notetype_id: notetype_id.0,
+                latex: extracted
+                    .into_iter()
+                    .map(|e| anki_proto::card_rendering::ExtractedLatex {
+                        filename: e.fname,
+                        latex_body: e.latex,
+                    })
+                    .collect(),
+            });
+        }
+        Ok(anki_proto::card_rendering::ExtractLatexFromNotesResponse { notes, has_more })
     }
 
     fn get_empty_cards(&mut self) -> Result<anki_proto::card_rendering::EmptyCardsReport> {
