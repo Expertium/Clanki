@@ -1,4 +1,4 @@
-// Copyright: Anki Software, LLC and contributors
+// Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 //! Packages whose members decode to more data than allowed must be rejected
