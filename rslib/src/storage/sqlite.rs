@@ -484,8 +484,10 @@ impl SqliteStorage {
         tr: &I18n,
         server: bool,
         check_integrity: bool,
+        in_memory_sidecars: bool,
     ) -> Result<Self> {
-        let (db, sidecar_recovery) = open_or_create_collection_db(path, !check_integrity)?;
+        let (db, sidecar_recovery) =
+            open_or_create_collection_db(path, !check_integrity && !in_memory_sidecars)?;
         let (create, ver) = schema_version(&db)?;
 
         if ver < SCHEMA_MIN_VERSION {
