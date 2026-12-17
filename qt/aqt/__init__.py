@@ -562,7 +562,11 @@ def parseArgs(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     return parser.parse_known_args(argv[1:])
 
 
+_gl_handler_installed = False
+
+
 def setupGL(pm: aqt.profiles.ProfileManager, driver: VideoDriver | None = None) -> None:
+    global _gl_handler_installed
     if driver is None:
         driver = pm.video_driver()
     # RHI errors are emitted multiple times so make sure we only handle them once
@@ -627,8 +631,10 @@ def setupGL(pm: aqt.profiles.ProfileManager, driver: VideoDriver | None = None) 
             driver_failed = True
             return
 
-    qInstallMessageHandler(msgHandler)
-    atexit.register(qInstallMessageHandler, None)
+    if not _gl_handler_installed:
+        qInstallMessageHandler(msgHandler)
+        atexit.register(qInstallMessageHandler, None)
+        _gl_handler_installed = True
 
     if driver == VideoDriver.OpenGL:
         # Leaving QT_OPENGL unset appears to sometimes produce different results
@@ -757,6 +763,13 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
         traceback.print_exc()
         pm = None
 
+    pre_app_driver = None
+    if pm:
+        # gl workarounds and scale factor must be set before the app starts
+        pre_app_driver = VideoDriver.Software if opts.safemode else pm.video_driver()
+        setupGL(pm, pre_app_driver)
+        os.environ["QT_SCALE_FACTOR"] = str(pm.uiScale())
+
     # Opt-in to full HiDPI support?
     if not os.environ.get("ANKI_NOHIGHDPI") and qtmajor == 5:
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_EnableHighDpiScaling)  # type: ignore
@@ -782,13 +795,13 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
         # we've signaled the primary instance, so we should close
         return None
 
+    app.safeMode = app.safeMode or opts.safemode
+
     driver = None
     if pm:
         driver = pm.video_driver() if not app.safeMode else VideoDriver.Software
-        # gl workarounds
-        setupGL(pm, driver)
-        # apply user-provided scale factor
-        os.environ["QT_SCALE_FACTOR"] = str(pm.uiScale())
+        if driver != pre_app_driver:
+            setupGL(pm, driver)
     else:
         if i18n_setup:
             QMessageBox.critical(

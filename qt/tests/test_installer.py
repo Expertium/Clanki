@@ -650,9 +650,15 @@ def test_linux_zip_format_supports_uv() -> None:
     assert "uv" in LinuxZipMixin.supported_env_managers
 
 
-def test_linux_zip_package_root_dir_includes_version(tmp_path: Path) -> None:
+def test_linux_zip_package_root_dir_includes_version(
+    tmp_path: Path, monkeypatch
+) -> None:
     from briefcase_plugins.platforms.linux.zip import LinuxZipMixin
 
+    monkeypatch.setattr(
+        "briefcase_plugins.platforms.linux.zip.platform.machine",
+        lambda: "x86_64",
+    )
     app = MagicMock()
     app.app_name = "anki"
     app.version = "25.09"
@@ -660,6 +666,5 @@ def test_linux_zip_package_root_dir_includes_version(tmp_path: Path) -> None:
     mixin = LinuxZipMixin()
     root_folder_name = mixin.root_folder_name(app)
 
-    assert app.app_name in root_folder_name
-    assert app.version in root_folder_name
-    assert "--" not in root_folder_name
+    assert root_folder_name == "anki-25.09-linux-x86_64"
+    assert mixin.distribution_filename(app) == "anki-25.09-linux-x86_64.tar.zst"

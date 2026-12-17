@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import platform
 import subprocess
 from collections.abc import Collection
 from typing import cast
@@ -20,7 +21,10 @@ from briefcase.platforms.linux import (
     LinuxMixin,
     LocalRequirementsMixin,
 )
-from tools.build_installer import get_platform_suffix
+
+
+def platform_suffix() -> str:
+    return f"-linux-{platform.machine()}"
 
 
 class LinuxZipAppConfig(FinalizedAppConfig):
@@ -40,7 +44,7 @@ class LinuxZipMixin(LinuxMixin):
     supported_env_managers: Collection[EnvManagerT] = {"venv", "uv"}
 
     def version_name(self, app: FinalizedAppConfig):
-        return f"{app.app_name}-{app.version}{get_platform_suffix()}"
+        return f"{app.app_name}-{app.version}{platform_suffix()}"
 
     def root_folder_name(self, app: FinalizedAppConfig) -> str:
         return self.version_name(app)
