@@ -562,11 +562,11 @@ def parseArgs(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     return parser.parse_known_args(argv[1:])
 
 
-_gl_handler_installed = False
+_gl_atexit_registered = False
 
 
 def setupGL(pm: aqt.profiles.ProfileManager, driver: VideoDriver | None = None) -> None:
-    global _gl_handler_installed
+    global _gl_atexit_registered
     if driver is None:
         driver = pm.video_driver()
     # RHI errors are emitted multiple times so make sure we only handle them once
@@ -631,10 +631,10 @@ def setupGL(pm: aqt.profiles.ProfileManager, driver: VideoDriver | None = None) 
             driver_failed = True
             return
 
-    if not _gl_handler_installed:
-        qInstallMessageHandler(msgHandler)
+    qInstallMessageHandler(msgHandler)
+    if not _gl_atexit_registered:
         atexit.register(qInstallMessageHandler, None)
-        _gl_handler_installed = True
+        _gl_atexit_registered = True
 
     if driver == VideoDriver.OpenGL:
         # Leaving QT_OPENGL unset appears to sometimes produce different results
