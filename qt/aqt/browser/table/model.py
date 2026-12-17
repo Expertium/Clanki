@@ -11,6 +11,7 @@ from typing import Any
 
 import aqt
 import aqt.browser
+import aqt.usage_stats
 from anki.cards import Card, CardId
 from anki.collection import BrowserColumns as Columns
 from anki.collection import Collection
@@ -356,6 +357,7 @@ class DataModel(QAbstractTableModel):
         did_hook_elapsed_ms = (time.monotonic() - did_hook_start) * 1000
         self._items = context.ids
         self._rows = {}
+        elapsed_ms = (time.monotonic() - start) * 1000
         logger.debug(
             "browser search completed: search=%r notes_mode=%s order=%r reverse=%s "
             "ids=%s ids_from_hook=%s will_hook_elapsed_ms=%.1f find_elapsed_ms=%.1f "
@@ -369,8 +371,10 @@ class DataModel(QAbstractTableModel):
             hook_elapsed_ms,
             find_elapsed_ms,
             did_hook_elapsed_ms,
-            (time.monotonic() - start) * 1000,
+            elapsed_ms,
         )
+        aqt.usage_stats.record_event("browser.search")
+        aqt.usage_stats.record_duration("browser.search", elapsed_ms)
 
     def reverse(self) -> None:
         self.beginResetModel()

@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import time
 
+import aqt.usage_stats
 from anki.collection import Collection, OpChanges, OpChangesAfterUndo, Preferences
 from anki.errors import UndoEmpty
 from aqt import gui_hooks
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 def undo(*, parent: QWidget) -> None:
     "Undo the last operation, and refresh the UI."
 
+    aqt.usage_stats.record_event("undo")
     reviewer = getattr(parent, "reviewer", None)
     requested_at = time.monotonic()
     restored_card_ids: list[int] = []

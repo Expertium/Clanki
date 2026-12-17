@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -15,6 +16,7 @@ import aqt.advance_postpone
 import aqt.operations
 import aqt.rwkv_scheduler
 import aqt.ui_split
+import aqt.usage_stats
 from anki.collection import Collection, OpChanges
 from anki.decks import DeckCollapseScope, DeckId, DeckTreeNode
 from aqt import AnkiQt, gui_hooks
@@ -104,6 +106,8 @@ def _without_still_flag(stats: str) -> str:
 
 
 class DeckBrowser:
+    _usage_deck_toggle: tuple[float, str] | None = None
+    _usage_startup_hook_added = False
     _render_data: RenderData
     # the web view's content_serial right after the deck list drew its page
     _drawn_content_serial: int | None = None
@@ -231,6 +235,8 @@ class DeckBrowser:
         return False
 
     def set_current_deck(self, deck_id: DeckId) -> None:
+        aqt.usage_stats.record_event("deck.open")
+        self.mw._usage_deck_open_started_at = time.monotonic()
         self.cancel_rwkv_count_refresh()
         set_current_deck(parent=self.mw, deck_id=deck_id).success(
             lambda _: self.mw.progress.single_shot(0, self.mw.onOverview)
@@ -384,6 +390,13 @@ class DeckBrowser:
                 )
             ),
         )
+        if not self._usage_startup_hook_added and aqt.usage_stats.startup_pending():
+            self._usage_startup_hook_added = True
+            page_reveal().at_show(aqt.usage_stats.finish_startup)
+        page_reveal().at_show(
+            lambda: aqt.usage_stats.finish_transition_timings(self.mw)
+        )
+        page_reveal().at_show(self._finish_deck_toggle_timing)
         self._drawn_content_serial = self.web.content_serial
         self._drawButtons()
         if offset is not None:
@@ -782,6 +795,9 @@ class DeckBrowser:
         node = self.mw.col.decks.find_deck_in_tree(self._render_data.tree, did)
         if node:
             node.collapsed = not node.collapsed
+            action = "deck.collapse" if node.collapsed else "deck.expand"
+            self._usage_deck_toggle = (time.monotonic(), action)
+            aqt.usage_stats.record_event(action)
             self._pending_collapse[int(did)] = node.collapsed
             set_deck_collapsed(
                 parent=self.mw,
@@ -827,8 +843,19 @@ class DeckBrowser:
             or "<script" in content.tree.lower()
         ):
             return False
-        self.web.eval(f"replaceDeckTree({json.dumps(content.tree)});")
+        self.web.evalWithCallback(
+            f"replaceDeckTree({json.dumps(content.tree)});",
+            lambda _result: self._finish_deck_toggle_timing(),
+        )
         return True
+
+    def _finish_deck_toggle_timing(self) -> None:
+        pending = self._usage_deck_toggle
+        if pending is None:
+            return
+        self._usage_deck_toggle = None
+        started, action = pending
+        aqt.usage_stats.record_elapsed(action, started)
 
     def _handle_drag_and_drop(self, source: DeckId, target: DeckId) -> None:
         reparent_decks(

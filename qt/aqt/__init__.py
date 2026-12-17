@@ -8,9 +8,15 @@ import atexit
 import logging
 import os
 import sys
+import time
 from collections.abc import Callable
 from inspect import isclass
 from typing import TYPE_CHECKING, Any, Union, cast
+
+from aqt import usage_stats
+
+_IMPORT_STARTED_AT = time.monotonic()
+usage_stats.begin_startup(_IMPORT_STARTED_AT)
 
 
 def _use_system_certificates() -> None:
@@ -704,6 +710,7 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
     """
     global mw, profiler
 
+    usage_stats.mark_startup("imports")
     sys.setswitchinterval(GIL_SWITCH_INTERVAL_SECS)
 
     if argv is None:
@@ -756,6 +763,8 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
 
         pm = ProfileManager(base_folder)
         pmLoadResult = pm.setupMeta()
+        usage_stats.configure(pm)
+        usage_stats.mark_startup("profile_manager")
 
         Collection.initialize_backend_logging()
     except Exception:
@@ -817,6 +826,7 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
         pm.addon_logs(),
         level=logging.DEBUG if int(os.getenv("ANKIDEV", "0")) else logging.INFO,
     )
+    usage_stats.mark_startup("qt_app")
 
     # disable icons on mac; this must be done before window created
     if is_mac:
@@ -875,6 +885,7 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
 
     # i18n & backend
     backend = setupLangAndBackend(pm, app, opts.lang, pmLoadResult.firstTime)
+    usage_stats.mark_startup("backend")
 
     if is_lin and driver == VideoDriver.OpenGL:
         from aqt.utils import gfxDriverIsBroken
@@ -892,6 +903,7 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
     import aqt.main
 
     mw = aqt.main.AnkiQt(app, pm, backend, opts, args)
+    usage_stats.mark_startup("window_init")
     if exec:
         print("Starting main loop...")
         app.exec()

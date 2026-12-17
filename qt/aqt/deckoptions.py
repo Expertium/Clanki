@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import aqt
 import aqt.fsrs_predictions
 import aqt.main
+import aqt.usage_stats
 from anki.cards import Card
 from anki.collection import Collection
 from anki.decks import DEFAULT_DECK_ID, DeckConfigsForUpdate, DeckDict, DeckId
@@ -344,6 +345,7 @@ def display_options_for_deck_id(deck_id: DeckId) -> None:
 
 
 def display_options_for_deck(deck: DeckDict) -> None:
+    aqt.usage_stats.record_event("deck_options.open")
     if not deck["dyn"]:
         # never the old Qt dialog (Shift+click opened it): it shows the SM-2
         # settings, which Clanki has none of (spec deck-options.no-sm2-settings)

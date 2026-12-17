@@ -18,6 +18,7 @@ import aqt.editor
 import aqt.forms
 import aqt.operations
 import aqt.ui_split
+import aqt.usage_stats
 from anki._legacy import deprecated
 from anki.cards import Card, CardId
 from anki.collection import Collection, Config, ExperimentFlag, OpChanges, SearchNode
@@ -139,6 +140,7 @@ class Browser(QMainWindow):
         """
 
         QMainWindow.__init__(self, None, Qt.WindowType.Window)
+        aqt.usage_stats.record_event("browser.open")
         self.mw = mw
         self.col = self.mw.col
         self.lastFilter = ""
