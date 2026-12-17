@@ -15,7 +15,7 @@ function removeProhibitedTags(html: string): string {
     const doc = parser.parseFromString(createDummyDoc(html), "text/html");
 
     for (const tag of prohibitedTags) {
-        for (const elem of doc.body.getElementsByTagName(tag)) {
+        for (const elem of doc.body.querySelectorAll(tag)) {
             elem.remove();
         }
     }
