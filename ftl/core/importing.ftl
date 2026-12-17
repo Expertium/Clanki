@@ -230,6 +230,7 @@ importing-notetype-help =
     
     You can choose which fields in the file correspond to which note type fields with the
     mapping tool.
+importing-file-too-large = The provided file is too large to import.
 importing-deck-help = Imported cards will be placed in this deck.
 importing-existing-notes-help =
     What to do if an imported note matches an existing one.

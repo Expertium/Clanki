@@ -3,20 +3,26 @@
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::io::Read;
 use std::mem;
 
 use anki_io::FileIoSnafu;
 use anki_io::FileOp;
+use sha1::Digest;
+use sha1::Sha1;
 use zip::ZipArchive;
 
 use super::Context;
+use crate::import_export::package::limits::has_more;
+use crate::import_export::package::limits::too_large;
+use crate::import_export::package::limits::DecodeBudget;
 use crate::import_export::package::media::extract_media_entries;
 use crate::import_export::package::media::persist_staged_file;
 use crate::import_export::package::media::MediaCopier;
 use crate::import_export::package::media::SafeMediaEntry;
+use crate::import_export::package::meta::Meta;
 use crate::import_export::ImportProgress;
 use crate::media::files::add_hash_suffix_to_file_stem;
-use crate::media::files::sha1_of_reader;
 use crate::media::Checksums;
 use crate::prelude::*;
 use crate::progress::ThrottlingProgressHandler;
@@ -44,12 +50,15 @@ impl Context<'_> {
         let existing_sha1s = self
             .media_manager
             .all_checksums_after_checking(db_progress_fn)?;
+        let mut hash_budget = self.budget.clone();
 
         prepare_media(
             media_entries,
             &mut self.archive,
+            &self.meta,
             &existing_sha1s,
             &mut self.progress,
+            &mut hash_budget,
         )
     }
 
@@ -58,6 +67,9 @@ impl Context<'_> {
     /// so a rejected package leaves the media folder untouched.
     pub(super) fn copy_media(&mut self, media_map: &mut MediaUseMap) -> Result<()> {
         let media_folder = &self.target_col.media_folder;
+        for entry in media_map.used_entries() {
+            entry.file_path(media_folder)?;
+        }
         let mut declared_total = 0u64;
         for entry in media_map.used_entries() {
             let declared = entry.declared_size(&mut self.archive, &self.meta)?;
@@ -82,7 +94,7 @@ impl Context<'_> {
 
         self.media_manager.transact(|_db| {
             for (file, entry) in staged {
-                persist_staged_file(file, &entry.file_path(media_folder))?;
+                persist_staged_file(file, &entry.file_path(media_folder)?)?;
                 self.media_manager
                     .add_entry(&entry.name, entry.sha1.unwrap())?;
             }
@@ -94,8 +106,10 @@ impl Context<'_> {
 fn prepare_media(
     media_entries: Vec<SafeMediaEntry>,
     archive: &mut ZipArchive<File>,
+    meta: &Meta,
     existing_sha1s: &Checksums,
     progress: &mut ThrottlingProgressHandler<ImportProgress>,
+    hash_budget: &mut DecodeBudget,
 ) -> Result<MediaUseMap> {
     let mut media_map = MediaUseMap::default();
     let mut incrementor = progress.incrementor(ImportProgress::MediaCheck);
@@ -108,7 +122,7 @@ fn prepare_media(
                 media_map.unchecked.push(entry);
             }
         } else if let Some(other_sha1) = existing_sha1s.get(&entry.name) {
-            entry.ensure_sha1_set(archive)?;
+            entry.ensure_sha1_set(archive, meta, hash_budget)?;
             if entry.sha1.unwrap() != *other_sha1 {
                 let original_name = entry.uniquify_name();
                 media_map.add_checked(original_name, entry);
@@ -140,13 +154,36 @@ impl MediaUseMap {
 }
 
 impl SafeMediaEntry {
-    fn ensure_sha1_set(&mut self, archive: &mut ZipArchive<File>) -> Result<()> {
+    fn ensure_sha1_set(
+        &mut self,
+        archive: &mut ZipArchive<File>,
+        meta: &Meta,
+        budget: &mut DecodeBudget,
+    ) -> Result<()> {
         if self.sha1.is_none() {
+            let declared = self.declared_size(archive, meta)?;
+            let limit = budget.limit_for(declared);
             let mut reader = self.fetch_file(archive)?;
-            self.sha1 = Some(sha1_of_reader(&mut reader).context(FileIoSnafu {
-                path: &self.name,
-                op: FileOp::Read,
-            })?);
+            let mut limited = (&mut reader).take(limit);
+            let mut hasher = Sha1::new();
+            let mut read_total = 0u64;
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                let read = limited.read(&mut buffer).context(FileIoSnafu {
+                    path: &self.name,
+                    op: FileOp::Read,
+                })?;
+                if read == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..read]);
+                read_total += read as u64;
+            }
+            if read_total == limit && has_more(&mut reader)? {
+                return Err(too_large());
+            }
+            budget.consume(read_total);
+            self.sha1 = Some(hasher.finalize().into());
         }
         Ok(())
     }

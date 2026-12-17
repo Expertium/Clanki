@@ -86,10 +86,8 @@ impl ImportError {
             ImportError::NotetypeKindMergeConflict => {
                 tr.importing_cannot_merge_notetypes_of_different_kinds()
             }
-            // Reuses the generic "invalid file" message to avoid a new string.
-            ImportError::Corrupt | ImportError::TooLarge => {
-                tr.importing_the_provided_file_is_not_a()
-            }
+            ImportError::TooLarge => tr.importing_file_too_large(),
+            ImportError::Corrupt => tr.importing_the_provided_file_is_not_a(),
         }
         .into()
     }

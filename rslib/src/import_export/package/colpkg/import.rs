@@ -72,7 +72,7 @@ fn check_collection_and_mod_schema(col_path: &Path) -> Result<()> {
     // temporary file, and leaving sidecars beside it would leak files on
     // failure.
     let mut col = CollectionBuilder::new(col_path)
-        .set_check_integrity(true)
+        .set_in_memory_sidecars(true)
         .build()
         .map_err(|_| corrupt())?;
     col.set_schema_modified().map_err(|_| corrupt())?;
@@ -96,28 +96,32 @@ fn restore_media(
     media_db: &Path,
     budget: &mut DecodeBudget,
 ) -> Result<()> {
-    let media_entries = extract_media_entries(meta, archive)?;
+    let mut media_entries = extract_media_entries(meta, archive)?;
     if media_entries.is_empty() {
         return Ok(());
     }
+    let mut declared_total = 0u64;
+    for entry in &mut media_entries {
+        entry.file_path(media_folder)?;
+        let declared = entry.declared_size(archive, meta)?;
+        declared_total = declared_total.saturating_add(declared.unwrap_or_default());
+    }
+    budget.ensure_declared_fits(declared_total)?;
 
     create_dir_all(media_folder)?;
     let media_manager = MediaManager::new(media_folder, media_db)?;
     let mut media_comparer = MediaComparer::new(meta, progress, &media_manager)?;
 
     let mut pending = Vec::new();
-    let mut declared_total = 0u64;
     for mut entry in media_entries {
         if meta.is_legacy() {
             entry.size = entry.fetch_file(archive)?.size() as u32;
         }
-        if !media_comparer.entry_is_equal_to(&entry, &entry.file_path(media_folder))? {
-            let declared = entry.declared_size(archive, meta)?;
-            declared_total = declared_total.saturating_add(declared.unwrap_or_default());
+        let target_path = entry.file_path(media_folder)?;
+        if !media_comparer.entry_is_equal_to(&entry, &target_path)? {
             pending.push(entry);
         }
     }
-    budget.ensure_declared_fits(declared_total)?;
 
     let mut incrementor = progress.incrementor(ImportProgress::Media);
     let mut copier = MediaCopier::new(false);
@@ -128,7 +132,7 @@ fn restore_media(
     }
 
     for (file, entry) in staged.into_iter().zip(&pending) {
-        persist_staged_file(file, &entry.file_path(media_folder))?;
+        persist_staged_file(file, &entry.file_path(media_folder)?)?;
     }
     Ok(())
 }

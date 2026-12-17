@@ -104,8 +104,8 @@ impl SafeMediaEntry {
         })
     }
 
-    pub(super) fn file_path(&self, media_folder: &Path) -> PathBuf {
-        media_folder.join(&self.name)
+    pub(super) fn file_path(&self, media_folder: &Path) -> Result<PathBuf> {
+        Ok(media_folder.join(safe_normalized_file_name(&self.name)?.as_ref()))
     }
 
     pub(super) fn fetch_file<'a>(

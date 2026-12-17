@@ -1477,7 +1477,7 @@ mod test {
 
     fn create_test_storage() -> SqliteStorage {
         let tr: I18n = I18n::template_only();
-        SqliteStorage::open_or_create(Path::new(":memory:"), &tr, false, false).unwrap()
+        SqliteStorage::open_or_create(Path::new(":memory:"), &tr, false, false, false).unwrap()
     }
 
     #[test]

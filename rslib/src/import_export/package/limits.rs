@@ -59,15 +59,22 @@ thread_local! {
 /// Runs `func` with `limits` in effect on the current thread.
 #[cfg(test)]
 pub(super) fn with_test_limits<T>(limits: DecodeLimits, func: impl FnOnce() -> T) -> T {
+    struct RestoreLimits(DecodeLimits);
+
+    impl Drop for RestoreLimits {
+        fn drop(&mut self) {
+            TEST_LIMITS.with(|current| current.set(self.0));
+        }
+    }
+
     let previous = TEST_LIMITS.with(|current| current.replace(limits));
-    let result = func();
-    TEST_LIMITS.with(|current| current.set(previous));
-    result
+    let _restore = RestoreLimits(previous);
+    func()
 }
 
 /// Tracks how many more bytes the collection and media files of a package may
 /// decode to.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct DecodeBudget {
     remaining: u64,
 }

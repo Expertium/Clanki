@@ -53,6 +53,7 @@ pub struct CollectionBuilder {
     server: Option<bool>,
     tr: Option<I18n>,
     check_integrity: bool,
+    in_memory_sidecars: bool,
     progress_handler: Option<Arc<Mutex<ProgressState>>>,
     as_package: bool,
 }
@@ -75,7 +76,13 @@ impl CollectionBuilder {
         let server = self.server.unwrap_or_default();
         let media_folder = self.media_folder.clone().unwrap_or_default();
         let media_db = self.media_db.clone().unwrap_or_default();
-        let storage = SqliteStorage::open_or_create(&col_path, &tr, server, self.check_integrity)?;
+        let storage = SqliteStorage::open_or_create(
+            &col_path,
+            &tr,
+            server,
+            self.check_integrity,
+            self.in_memory_sidecars,
+        )?;
         let mut col = Collection {
             storage,
             col_path,
@@ -162,6 +169,13 @@ impl CollectionBuilder {
 
     pub fn set_check_integrity(&mut self, check_integrity: bool) -> &mut Self {
         self.check_integrity = check_integrity;
+        self
+    }
+
+    /// Keep the persistent SQLite sidecar tables in memory instead of
+    /// creating sidecar files next to the collection.
+    pub(crate) fn set_in_memory_sidecars(&mut self, in_memory_sidecars: bool) -> &mut Self {
+        self.in_memory_sidecars = in_memory_sidecars;
         self
     }
 
