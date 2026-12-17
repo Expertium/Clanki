@@ -2653,3 +2653,37 @@ Upstream Anki has the same race.
 `test_a_plain_dom_done_counts_only_for_a_page_without_a_load_number`,
 `test_the_load_number_is_read_from_the_page_url`
 (`qt/tests/test_webview_dom_done.py`).
+
+## ui.usage-stats
+
+Local usage statistics are off by default. Preferences has a Usage Stats
+tab with one switch ("Record local usage statistics"), a View button and
+a Reset button. While the switch is on, Clanki adds one to fixed action
+counters (for example `review.show_answer`, `review.grade_good`,
+`deck.collapse`, `deck.open`, `study.start`, `browser.open`,
+`browser.search`, `sync.start`, `app.start`) and to fixed latency-bucket
+counters for the core interactions (startup phases, deck expand/collapse,
+show answer, grade to next card, study to first card, exit review to the
+deck list or overview, deck open to overview). Durations are stored in
+nine coarse fixed buckets (`<16ms`, `16-50ms`, `50-100ms`, `100-250ms`,
+`250-500ms`, `500-1000ms`, `1-2s`, `2-5s`, `>5s`). The data lives only
+in the local file `usage_stats.json` in the base folder, with the shape
+`{"version": 1, "counts": {name: count}, "durations": {name: {bucket: count}}}`;
+it is never in the collection database, never synced and never sent over
+the network. No content is recorded: no card text, deck names, tags,
+search terms, file paths or profile names. Flushes happen after a short
+delay on a background timer, when switching recording off, and at exit.
+Turning the switch off stops recording. View shows the counts and buckets; Reset
+deletes the file and clears memory. A missing, corrupt or invalid file is
+ignored, and invalid entries are dropped when loading.
+
+**Why:** Andrew, 2026-12-17: we need to know which UI actions users hit
+most and where their lag comes from before choosing targeted speedups,
+without a network service or privacy risk.
+
+**Pinned by:** `test_duration_bucket_boundaries`,
+`test_disabled_recording_writes_nothing`,
+`test_enabled_recording_aggregates_counts_and_buckets`,
+`test_stats_load_from_existing_file`, `test_reset_deletes_file_and_memory`,
+`test_corrupt_file_is_ignored`, `test_invalid_values_in_file_are_filtered`,
+`test_startup_timing_records_phases_once` (`qt/tests/test_usage_stats.py`).

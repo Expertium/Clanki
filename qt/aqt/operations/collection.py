@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import time
 
+import aqt.usage_stats
 from anki.collection import Collection, OpChanges, OpChangesAfterUndo, Preferences
 from anki.errors import UndoEmpty
 from aqt import gui_hooks
@@ -39,6 +40,7 @@ def undo(*, parent: QWidget) -> None:
     def perform_undo(col: Collection) -> OpChangesAfterUndo:
         started_at = time.monotonic()
         out = col.undo()
+        aqt.usage_stats.record_event("undo")
         collection_finished_at = time.monotonic()
         from aqt import rwkv_scheduler
 

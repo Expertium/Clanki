@@ -547,6 +547,12 @@ class ProfileManager:
     def set_spacebar_rates_card(self, on: bool) -> None:
         self.meta["spacebar_rates_card"] = on
 
+    def usage_stats_enabled(self) -> bool:
+        return bool(self.meta.get("usage_stats_enabled", False))
+
+    def set_usage_stats_enabled(self, on: bool) -> None:
+        self.meta["usage_stats_enabled"] = bool(on)
+
     def get_answer_key(self, ease: int) -> str | None:
         return self.meta.setdefault("answer_keys", self.default_answer_keys).get(ease)
 

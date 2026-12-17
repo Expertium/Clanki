@@ -95,6 +95,7 @@ class Preferences(QDialog):
         self.setup_global()
         self.setup_configurable_answer_keys()
         self.setup_ui_split()
+        self.setup_usage_stats()
         self.show()
 
     def _setup_webview(self) -> None:
@@ -531,10 +532,31 @@ class Preferences(QDialog):
             self.ui_split_tab = UiSplitPreferences(self.mw)
             return self.ui_split_tab
 
+        self._ui_split_page = _TabBuiltWhenShown(build)
         self.form.tabWidget.insertTab(
             self.form.tabWidget.indexOf(self._ankiconnect_page) + 1,
-            _TabBuiltWhenShown(build),
+            self._ui_split_page,
             tr.preferences_ui_split_tab(),
+        )
+
+    # Global: local usage statistics
+    ######################################################################
+
+    def setup_usage_stats(self) -> None:
+        """The Usage Stats tab, after the UI split (spec ui.usage-stats).
+        Recording is off by default and stays local to this machine."""
+        from aqt.usage_stats_prefs import UsageStatsPreferences
+
+        self.usage_stats_tab: UsageStatsPreferences | None = None
+
+        def build() -> QWidget:
+            self.usage_stats_tab = UsageStatsPreferences(self.mw)
+            return self.usage_stats_tab
+
+        self.form.tabWidget.insertTab(
+            self.form.tabWidget.indexOf(self._ui_split_page) + 1,
+            _TabBuiltWhenShown(build),
+            tr.preferences_usage_stats_tab(),
         )
 
     # legacy - one of Henrik's add-ons is currently wrapping them

@@ -21,6 +21,7 @@ import aqt.browser
 import aqt.operations
 import aqt.rwkv_scheduler
 import aqt.ui_split
+import aqt.usage_stats
 from anki.cards import Card, CardId
 from anki.collection import Config, OpChanges, OpChangesWithCount
 from anki.errors import NotFoundError
@@ -205,6 +206,13 @@ class QuestionAction(Enum):
 
 
 class Reviewer:
+    _usage_question_started_at: float | None = None
+    _usage_question_target_id: int | None = None
+    _usage_show_answer_started_at: float | None = None
+    _usage_show_answer_target_id: int | None = None
+    _usage_answer_started_at: float | None = None
+    _usage_answer_target_id: int | None = None
+
     def __init__(self, mw: AnkiQt) -> None:
         self.mw = mw
         self.web = mw.web
@@ -295,6 +303,12 @@ class Reviewer:
         self._question_rendered = False
         self._answer_update_id = None
         self._answer_rendered = False
+        self._usage_question_started_at = None
+        self._usage_question_target_id = None
+        self._usage_show_answer_started_at = None
+        self._usage_show_answer_target_id = None
+        self._usage_answer_started_at = None
+        self._usage_answer_target_id = None
         self.set_review_actions_blocked(False)
         self._set_review_answer_actions_blocked(False)
 
@@ -776,6 +790,7 @@ class Reviewer:
     ##########################################################################
 
     def replayAudio(self) -> None:
+        aqt.usage_stats.record_event("review.replay_audio")
         if self.state == "question":
             replay_audio(self.card, True)
         elif self.state == "answer":
@@ -851,6 +866,7 @@ class Reviewer:
 
     def _showQuestion(self) -> None:
         start = time.monotonic()
+        self._usage_question_started_at = start
         self._begin_qa_transition()
         self._reps += 1
         self.state = "question"
@@ -880,6 +896,9 @@ class Reviewer:
         a = self.mw.col.media.escape_media_filenames(c.answer())
         update_context = self._next_qa_update_context("question")
         self._question_update_id = self._qa_update_id
+        self._usage_question_target_id = self._question_update_id
+        if self._usage_answer_started_at is not None:
+            self._usage_answer_target_id = self._question_update_id
 
         self.web.eval(
             f"_showQuestion({json.dumps(q)}, {json.dumps(a)}, "
@@ -920,6 +939,7 @@ class Reviewer:
 
         self._question_rendered = True
         self._finish_qa_transition()
+        self._record_question_shown_timing(update_id)
         # a first card already got it before it was shown (_on_qa_held)
         if getattr(self, "_answer_button_update_id", None) != update_id:
             self._showAnswerButton()
@@ -927,6 +947,28 @@ class Reviewer:
         gui_hooks.reviewer_did_show_question(self.card)
         self._auto_advance_to_answer_if_enabled()
         self._run_after_question_shown_callbacks()
+
+    def _record_question_shown_timing(self, update_id: int) -> None:
+        if (
+            self._usage_question_started_at is not None
+            and self._usage_question_target_id == update_id
+        ):
+            started = self._usage_question_started_at
+            self._usage_question_started_at = None
+            self._usage_question_target_id = None
+            aqt.usage_stats.record_elapsed("review.question", started)
+        if (
+            self._usage_answer_started_at is not None
+            and self._usage_answer_target_id == update_id
+        ):
+            started = self._usage_answer_started_at
+            self._usage_answer_started_at = None
+            self._usage_answer_target_id = None
+            aqt.usage_stats.record_elapsed("review.answer", started)
+        study_started = getattr(self.mw, "_usage_study_started_at", None)
+        if study_started is not None:
+            self.mw._usage_study_started_at = None
+            aqt.usage_stats.record_elapsed("study.start_to_card", study_started)
 
     def _auto_advance_timer(
         self, conf_key: str, timeout: Callable[[], None]
@@ -1009,7 +1051,10 @@ class Reviewer:
                 self._question_update_id,
             )
             return
+        started = time.monotonic()
+        self._usage_show_answer_started_at = started
         self._begin_qa_transition()
+        aqt.usage_stats.record_event("review.show_answer")
         self.state = "answer"
         c = self.card
         a = c.answer()
@@ -1023,6 +1068,7 @@ class Reviewer:
         self._answer_rendered = False
         update_context = self._next_qa_update_context("answer")
         self._answer_update_id = self._qa_update_id
+        self._usage_show_answer_target_id = self._answer_update_id
         self.web.eval(
             f"_showAnswer({json.dumps(a)}, null, {json.dumps(update_context)});"
         )
@@ -1037,6 +1083,14 @@ class Reviewer:
             return
         self._answer_rendered = True
         self._finish_qa_transition()
+        if (
+            self._usage_show_answer_started_at is not None
+            and self._usage_show_answer_target_id == update_id
+        ):
+            started = self._usage_show_answer_started_at
+            self._usage_show_answer_started_at = None
+            self._usage_show_answer_target_id = None
+            aqt.usage_stats.record_elapsed("review.show_answer", started)
         self._showEaseButtons()
         self.mw.web.setFocus()
         gui_hooks.reviewer_did_show_answer(self.card)
@@ -1100,6 +1154,14 @@ class Reviewer:
                 self.card.id if self.card else None,
             )
             return
+        grade_event = {
+            1: "review.grade_again",
+            2: "review.grade_hard",
+            3: "review.grade_good",
+            4: "review.grade_easy",
+        }[ease]
+        aqt.usage_stats.record_event(grade_event)
+        self._usage_answer_started_at = start
         build_start = time.monotonic()
         answer = sched.build_answer(
             card=self.card,
@@ -1814,6 +1876,7 @@ class Reviewer:
             val: Literal[1, 2, 3, 4] = int(url[4:])  # type: ignore
             self._answerCard(val)
         elif url == "edit":
+            aqt.usage_stats.record_event("review.edit")
             self.mw.onEditCurrent()
         elif url == "more":
             self.showContextMenu()
@@ -1957,6 +2020,8 @@ class Reviewer:
             return
         if not self._current_question_is_rendered():
             return
+        if getattr(self, "typeCorrect", None):
+            aqt.usage_stats.record_event("review.type_answer")
         card_id = self.card.id if self.card else None
         question_update_id = self._question_update_id
         self.web.evalWithCallback(
@@ -2524,6 +2589,7 @@ timeboxReps = 0;
         return tidy
 
     def showContextMenu(self) -> None:
+        aqt.usage_stats.record_event("review.more")
         opts = self._contextMenu()
         m = QMenu(self.mw)
         self._addMenuItems(m, opts)
@@ -2559,12 +2625,15 @@ timeboxReps = 0;
         confirm_deck_then_display_options(self.card)
 
     def on_previous_card_info(self) -> None:
+        aqt.usage_stats.record_event("review.previous_card_info")
         self._previous_card_info.show()
 
     def on_card_info(self) -> None:
+        aqt.usage_stats.record_event("review.card_info")
         self._card_info.show()
 
     def set_flag_on_current_card(self, desired_flag: int) -> None:
+        aqt.usage_stats.record_event("review.flag")
         # need to toggle off?
         flag = 0 if self.card.user_flag() == desired_flag else desired_flag
 
@@ -2576,6 +2645,8 @@ timeboxReps = 0;
         return lambda: self.set_flag_on_current_card(desired_flag)
 
     def toggle_mark_on_current_note(self) -> None:
+        aqt.usage_stats.record_event("review.mark")
+
         def redraw_mark(out: OpChangesWithCount) -> None:
             # the tag change can finish after the card has left the screen
             # (a busy collection), and then there is no mark to redraw
@@ -2605,9 +2676,11 @@ timeboxReps = 0;
             card_ids=[self.card.id],
             config_key=Config.String.SET_DUE_REVIEWER,
         ):
+            aqt.usage_stats.record_event("review.set_due")
             op.run_in_background()
 
     def suspend_current_note(self) -> None:
+        aqt.usage_stats.record_event("review.suspend_note")
         gui_hooks.reviewer_will_suspend_note(self.card.nid)
         suspend_note(
             parent=self.mw,
@@ -2615,6 +2688,7 @@ timeboxReps = 0;
         ).success(lambda _: tooltip(tr.studying_note_suspended())).run_in_background()
 
     def suspend_current_card(self) -> None:
+        aqt.usage_stats.record_event("review.suspend_card")
         gui_hooks.reviewer_will_suspend_card(self.card.id)
         suspend_cards(
             parent=self.mw,
@@ -2622,6 +2696,7 @@ timeboxReps = 0;
         ).success(lambda _: tooltip(tr.studying_card_suspended())).run_in_background()
 
     def bury_current_note(self) -> None:
+        aqt.usage_stats.record_event("review.bury_note")
         gui_hooks.reviewer_will_bury_note(self.card.nid)
         bury_notes(
             parent=self.mw,
@@ -2629,6 +2704,7 @@ timeboxReps = 0;
         ).success(self._on_bury_current_succeeded).run_in_background()
 
     def bury_current_card(self) -> None:
+        aqt.usage_stats.record_event("review.bury_card")
         gui_hooks.reviewer_will_bury_card(self.card.id)
         bury_cards(
             parent=self.mw,
@@ -2647,10 +2723,12 @@ timeboxReps = 0;
             card_ids=[self.card.id],
             context=ScheduleCardsAsNew.Context.REVIEWER,
         ):
+            aqt.usage_stats.record_event("review.forget")
             op.run_in_background()
 
     def on_create_copy(self) -> None:
         if self.card:
+            aqt.usage_stats.record_event("review.create_copy")
             self.mw._open_new_or_legacy_dialog("AddCards").set_note(
                 self.card.note(), self.card.current_deck_id()
             )

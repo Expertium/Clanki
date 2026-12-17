@@ -187,3 +187,16 @@ preferences-ui-split-daily-limit-tabs = Preset / This deck / Today only tabs of 
 preferences-ui-split-desired-retention-tabs = Preset / This deck tabs of desired retention
 preferences-ui-split-fsrs-search-filter = Search filter of the FSRS parameters
 preferences-ui-split-rwkv-maintenance = Maintenance buttons: read the review history again, prepare the Stats graphs
+
+# Preferences > Usage Stats: local-only counters of actions and latency buckets.
+preferences-usage-stats-tab = Usage Stats
+preferences-usage-stats-enable = Record local usage statistics
+preferences-usage-stats-explanation = Clanki can keep local counters of which actions you use and how long common actions take. Nothing is sent over the network. Only fixed action names and coarse time ranges are stored; card text, deck names, search terms and other content are never recorded. Off by default.
+preferences-usage-stats-view = View statistics...
+preferences-usage-stats-reset = Reset statistics...
+preferences-usage-stats-reset-confirm = Delete all locally recorded usage statistics?
+preferences-usage-stats-reset-failed = Could not delete the usage statistics file. Close any program using it and try again.
+preferences-usage-stats-view-title = Local usage statistics
+preferences-usage-stats-empty = No usage statistics recorded yet.
+preferences-usage-stats-actions = Actions
+preferences-usage-stats-latency = Latency (action to visible result)

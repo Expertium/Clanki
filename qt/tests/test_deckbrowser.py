@@ -116,7 +116,15 @@ def _collapsible(browser, monkeypatch):
     browser._rendered_stats = browser._renderStats()
     scripts: list[str] = []
     reloads: list[bool] = []
-    browser.web = SimpleNamespace(eval=scripts.append, content_serial=1)
+
+    def eval_with_callback(script: str, callback) -> None:
+        scripts.append(script)
+        callback(None)
+
+    browser.web = SimpleNamespace(
+        evalWithCallback=eval_with_callback,
+        content_serial=1,
+    )
     browser._drawn_content_serial = 1
     browser._renderPage = lambda reuse=False: reloads.append(reuse)
     browser.mw = SimpleNamespace(
@@ -375,6 +383,10 @@ class _Page:
         self.scripts.append(script)
 
     def evalWithCallback(self, script, callback):
+        if script.startswith("replaceDeckTree("):
+            self.scripts.append(script)
+            callback(None)
+            return
         assert script == "window.pageYOffset"
         self.offset_requests.append(callback)
 
@@ -442,7 +454,7 @@ def refreshable(browser, monkeypatch):
     state = SimpleNamespace(tree=_tree(), studied_today="studied today")
     browser.web = page
     browser.bottom = SimpleNamespace(web=SimpleNamespace())
-    reveal = SimpleNamespace(expect=lambda web: None)
+    reveal = SimpleNamespace(expect=lambda web: None, at_show=lambda fn: None)
     monkeypatch.setattr(deckbrowser, "page_reveal", lambda: reveal)
     browser.mw = SimpleNamespace(
         state="deckBrowser",

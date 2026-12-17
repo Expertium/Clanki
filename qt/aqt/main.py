@@ -28,6 +28,7 @@ import aqt.sidecar_recovery
 import aqt.sound
 import aqt.stats_prefetch
 import aqt.ui_split
+import aqt.usage_stats
 from anki import hooks
 from anki._backend import RustBackend as _RustBackend
 from anki._legacy import deprecated
@@ -175,6 +176,9 @@ class AnkiQt(QMainWindow):
     pm: ProfileManagerType
     web: MainWebView
     bottomWeb: BottomWebView
+    _usage_study_started_at: float | None = None
+    _usage_review_exit_started_at: float | None = None
+    _usage_deck_open_started_at: float | None = None
 
     def __init__(
         self,
@@ -298,6 +302,7 @@ class AnkiQt(QMainWindow):
             self.closeFires = True
 
     def setupProfile(self) -> None:
+        aqt.usage_stats.mark_startup("webviews")
         if self.pm.meta["firstRun"]:
             # load the new deck user profile
             self.pm.load(self.pm.profiles()[0])
@@ -347,6 +352,7 @@ class AnkiQt(QMainWindow):
         d.show()
         d.activateWindow()
         d.raise_()
+        aqt.usage_stats.finish_startup("profile_manager_visible")
 
     def refreshProfilesList(self) -> None:
         f = self.profileForm
@@ -502,6 +508,7 @@ class AnkiQt(QMainWindow):
         if not self.loadCollection():
             rwkv_scheduler.finish_rwkv_state_cache_startup(self)
             return
+        aqt.usage_stats.mark_startup("collection_loaded")
 
         self.setup_sound()
         self.flags = FlagManager(self)
@@ -514,6 +521,7 @@ class AnkiQt(QMainWindow):
         self.show()
         self.activateWindow()
         self.raise_()
+        aqt.usage_stats.mark_startup("window_shown")
 
         # import pending?
         if self.pendingImport:
@@ -547,6 +555,7 @@ class AnkiQt(QMainWindow):
         self._last_day_cutoff = self.col.sched.day_cutoff
         self._check_day_rollover()
         gui_hooks.profile_did_open()
+        aqt.usage_stats.mark_startup("profile_open")
 
         self.maybe_auto_sync_on_open_close(
             _onsuccess,
@@ -617,6 +626,8 @@ class AnkiQt(QMainWindow):
         self.unloadProfile(self.showProfileManager)
 
     def cleanupAndExit(self) -> None:
+        aqt.usage_stats.record_event("app.close")
+        aqt.usage_stats.flush()
         self.errorHandler.unload()
         from aqt import ankiconnect
 
@@ -904,6 +915,14 @@ class AnkiQt(QMainWindow):
     def moveToState(self, state: MainWindowState, *args: Any) -> None:
         # print("-> move from", self.state, "to", state)
         oldState = self.state
+        if oldState == "overview" and state == "review":
+            aqt.usage_stats.record_event("study.start")
+            self._usage_study_started_at = time.monotonic()
+        elif state != "review":
+            self._usage_study_started_at = None
+        if oldState == "review" and state in {"overview", "deckBrowser"}:
+            aqt.usage_stats.record_event("review.exit")
+            self._usage_review_exit_started_at = time.monotonic()
         cleanup = getattr(self, f"_{oldState}Cleanup", None)
         if cleanup:
             cleanup(state)
@@ -1286,6 +1305,7 @@ title="{}" {}>{}</button>""".format(
         if self.media_syncer.is_syncing():
             self.media_syncer.show_sync_log()
         else:
+            aqt.usage_stats.record_event("sync.start")
             auth = self.pm.sync_auth()
             if not auth:
                 sync_login(
@@ -1665,6 +1685,7 @@ title="{}" {}>{}</button>""".format(
     def onAddCard(self) -> None:
         from aqt.addcards import NewAddCards
 
+        aqt.usage_stats.record_event("add_card.open")
         experimental = self.col.experiment_enabled(ExperimentFlag.SVELTE_EDITOR)
         add_cards = self._open_new_or_legacy_dialog("AddCards", experimental)
         if isinstance(add_cards, NewAddCards):
@@ -1684,9 +1705,11 @@ title="{}" {}>{}</button>""".format(
         deck = self._selectedDeck()
         if not deck:
             return
+        aqt.usage_stats.record_event("stats.open")
         self._open_new_or_legacy_dialog("DeckStats", True)
 
     def onPrefs(self) -> None:
+        aqt.usage_stats.record_event("preferences.open")
         aqt.dialogs.open("Preferences", self)
 
     def on_check_for_updates(self) -> None:

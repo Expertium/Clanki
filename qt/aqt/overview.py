@@ -11,6 +11,7 @@ import aqt
 import aqt.operations
 import aqt.rwkv_scheduler
 import aqt.ui_split
+import aqt.usage_stats
 from anki.collection import Collection, OpChanges
 from anki.scheduler import UnburyDeck
 from aqt import gui_hooks
@@ -273,6 +274,9 @@ class Overview:
         # no congratulations while RWKV-Instant's reviews are still unknown
         if not self._rwkv_counts_pending and self.mw.col.sched._is_finished():
             self._show_finished_screen()
+            page_reveal().at_show(
+                lambda: aqt.usage_stats.finish_transition_timings(self.mw)
+            )
             return
         content = OverviewContent(
             deck=deck["name"],
@@ -297,6 +301,9 @@ class Overview:
                     gui_hooks.overview_did_refresh,
                 )
             ),
+        )
+        page_reveal().at_show(
+            lambda: aqt.usage_stats.finish_transition_timings(self.mw)
         )
 
     def _rwkv_pending_notice(self) -> str:
