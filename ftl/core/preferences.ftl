@@ -195,6 +195,7 @@ preferences-usage-stats-explanation = Clanki can keep local counters of which ac
 preferences-usage-stats-view = View statistics...
 preferences-usage-stats-reset = Reset statistics...
 preferences-usage-stats-reset-confirm = Delete all locally recorded usage statistics?
+preferences-usage-stats-reset-failed = Could not delete the usage statistics file. Close any program using it and try again.
 preferences-usage-stats-view-title = Local usage statistics
 preferences-usage-stats-empty = No usage statistics recorded yet.
 preferences-usage-stats-actions = Actions

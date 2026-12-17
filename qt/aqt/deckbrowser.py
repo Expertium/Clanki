@@ -796,7 +796,8 @@ class DeckBrowser:
         if node:
             node.collapsed = not node.collapsed
             action = "deck.collapse" if node.collapsed else "deck.expand"
-            self._usage_deck_toggle = (time.monotonic(), action)
+            pending = (time.monotonic(), action)
+            self._usage_deck_toggle = pending
             aqt.usage_stats.record_event(action)
             self._pending_collapse[int(did)] = node.collapsed
             set_deck_collapsed(
@@ -805,10 +806,12 @@ class DeckBrowser:
                 collapsed=node.collapsed,
                 scope=DeckCollapseScope.REVIEWER,
             ).run_in_background(initiator=self)
-            if not self._redraw_tree_in_place():
+            if not self._redraw_tree_in_place(pending):
                 self._renderPage(reuse=True)
 
-    def _redraw_tree_in_place(self) -> bool:
+    def _redraw_tree_in_place(
+        self, usage_toggle: tuple[float, str] | None = None
+    ) -> bool:
         """Swap the deck table in the open page instead of reloading the page
         and the bottom bar. The content hook still runs, add-ons included;
         the swap happens only when the result can be the same page: the
@@ -845,15 +848,21 @@ class DeckBrowser:
             return False
         self.web.evalWithCallback(
             f"replaceDeckTree({json.dumps(content.tree)});",
-            lambda _result: self._finish_deck_toggle_timing(),
+            lambda _result, toggle=usage_toggle: self._finish_deck_toggle_timing(
+                toggle
+            ),
         )
         return True
 
-    def _finish_deck_toggle_timing(self) -> None:
-        pending = self._usage_deck_toggle
+    def _finish_deck_toggle_timing(
+        self, pending: tuple[float, str] | None = None
+    ) -> None:
+        if pending is None:
+            pending = self._usage_deck_toggle
         if pending is None:
             return
-        self._usage_deck_toggle = None
+        if self._usage_deck_toggle is pending:
+            self._usage_deck_toggle = None
         started, action = pending
         aqt.usage_stats.record_elapsed(action, started)
 

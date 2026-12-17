@@ -1871,7 +1871,6 @@ class Reviewer:
 
     def _linkHandler(self, url: str) -> None:
         if url == "ans":
-            aqt.usage_stats.record_event("review.type_answer")
             self._getTypedAnswer()
         elif url.startswith("ease"):
             val: Literal[1, 2, 3, 4] = int(url[4:])  # type: ignore
@@ -2021,6 +2020,8 @@ class Reviewer:
             return
         if not self._current_question_is_rendered():
             return
+        if getattr(self, "typeCorrect", None):
+            aqt.usage_stats.record_event("review.type_answer")
         card_id = self.card.id if self.card else None
         question_update_id = self._question_update_id
         self.web.evalWithCallback(

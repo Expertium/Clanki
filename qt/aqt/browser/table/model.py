@@ -327,11 +327,13 @@ class DataModel(QAbstractTableModel):
     def search(self, context: SearchContext) -> None:
         self.begin_reset()
         try:
-            self._search_inner(context)
+            self._search_inner(context, record_search=True)
         finally:
             self.end_reset()
 
-    def _search_inner(self, context: SearchContext) -> None:
+    def _search_inner(
+        self, context: SearchContext, *, record_search: bool = False
+    ) -> None:
         start = time.monotonic()
         if context.order is True:
             try:
@@ -373,8 +375,9 @@ class DataModel(QAbstractTableModel):
             did_hook_elapsed_ms,
             elapsed_ms,
         )
-        aqt.usage_stats.record_event("browser.search")
-        aqt.usage_stats.record_duration("browser.search", elapsed_ms)
+        if record_search:
+            aqt.usage_stats.record_event("browser.search")
+            aqt.usage_stats.record_duration("browser.search", elapsed_ms)
 
     def reverse(self) -> None:
         self.beginResetModel()

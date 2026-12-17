@@ -626,6 +626,8 @@ class AnkiQt(QMainWindow):
         self.unloadProfile(self.showProfileManager)
 
     def cleanupAndExit(self) -> None:
+        aqt.usage_stats.record_event("app.close")
+        aqt.usage_stats.flush()
         self.errorHandler.unload()
         from aqt import ankiconnect
 
@@ -1565,8 +1567,6 @@ title="{}" {}>{}</button>""".format(
             return
 
         self._unload_profile_and_exit_pending = True
-        aqt.usage_stats.record_event("app.close")
-        aqt.usage_stats.flush()
         self._close_wait_started = time.monotonic()
         self._close_wait_window_shown = False
         self._unloadProfileAndExitWhenIdleOnce()

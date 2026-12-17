@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 def undo(*, parent: QWidget) -> None:
     "Undo the last operation, and refresh the UI."
 
-    aqt.usage_stats.record_event("undo")
     reviewer = getattr(parent, "reviewer", None)
     requested_at = time.monotonic()
     restored_card_ids: list[int] = []
@@ -41,6 +40,7 @@ def undo(*, parent: QWidget) -> None:
     def perform_undo(col: Collection) -> OpChangesAfterUndo:
         started_at = time.monotonic()
         out = col.undo()
+        aqt.usage_stats.record_event("undo")
         collection_finished_at = time.monotonic()
         from aqt import rwkv_scheduler
 

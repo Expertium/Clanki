@@ -138,6 +138,27 @@ def test_invalid_values_in_file_are_filtered(tmp_path: Path) -> None:
     assert snapshot["durations"] == {"valid": {"<16ms": 3}}
 
 
+def test_reset_overwrites_file_when_delete_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "usage_stats.json"
+    store = usage_stats.UsageStatsStore(path, flush_delay=0)
+    store.record_event("review.grade_good")
+    store.flush()
+
+    def fail_unlink(self: Path, *args: object, **kwargs: object) -> None:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    assert store.reset() is True
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "version": 1,
+        "counts": {},
+        "durations": {},
+    }
+    assert store.snapshot()["counts"] == {}
+
+
 def test_startup_timing_records_phases_once(tmp_path: Path) -> None:
     usage_stats.configure(FakeProfileManager(tmp_path, enabled=True))
     usage_stats.begin_startup()

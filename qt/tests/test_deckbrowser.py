@@ -116,11 +116,13 @@ def _collapsible(browser, monkeypatch):
     browser._rendered_stats = browser._renderStats()
     scripts: list[str] = []
     reloads: list[bool] = []
+
+    def eval_with_callback(script: str, callback) -> None:
+        scripts.append(script)
+        callback(None)
+
     browser.web = SimpleNamespace(
-        evalWithCallback=lambda script, callback: (
-            scripts.append(script),
-            callback(None),
-        ),
+        evalWithCallback=eval_with_callback,
         content_serial=1,
     )
     browser._drawn_content_serial = 1

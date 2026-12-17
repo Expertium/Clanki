@@ -132,7 +132,7 @@ class UsageStatsStore:
                 },
             }
 
-    def reset(self) -> None:
+    def reset(self) -> bool:
         with self._state_lock:
             timer = self._flush_timer
             self._flush_timer = None
@@ -145,8 +145,22 @@ class UsageStatsStore:
         with self._write_lock:
             try:
                 self.path.unlink(missing_ok=True)
+                return True
             except OSError:
-                logger.debug("could not delete usage stats file", exc_info=True)
+                try:
+                    self.path.parent.mkdir(parents=True, exist_ok=True)
+                    empty = json.dumps(self._empty_payload(), indent=2, sort_keys=True)
+                    self.path.write_text(empty + "\n", encoding="utf-8")
+                    return True
+                except OSError:
+                    logger.debug(
+                        "could not delete or clear usage stats file", exc_info=True
+                    )
+                    return False
+
+    @staticmethod
+    def _empty_payload() -> dict[str, Any]:
+        return {"version": STATS_VERSION, "counts": {}, "durations": {}}
 
     def flush(self) -> None:
         with self._write_lock:
@@ -262,14 +276,15 @@ def snapshot() -> dict[str, Any]:
         return {"version": STATS_VERSION, "counts": {}, "durations": {}}
 
 
-def reset() -> None:
+def reset() -> bool:
     store = _store
     if store is None:
-        return
+        return True
     try:
-        store.reset()
+        return store.reset()
     except Exception:
         logger.debug("failed to reset usage stats", exc_info=True)
+        return False
 
 
 def flush() -> None:

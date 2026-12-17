@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from aqt import usage_stats
 from aqt.qt import *
-from aqt.utils import askUser, tr
+from aqt.utils import askUser, showWarning, tr
 
 if TYPE_CHECKING:
     from aqt.main import AnkiQt
@@ -85,4 +85,5 @@ class UsageStatsPreferences(QWidget):
 
     def _on_reset(self) -> None:
         if askUser(tr.preferences_usage_stats_reset_confirm(), parent=self):
-            usage_stats.reset()
+            if not usage_stats.reset():
+                showWarning(tr.preferences_usage_stats_reset_failed(), parent=self)
