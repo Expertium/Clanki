@@ -1,0 +1,1 @@
+- AnkiConnect `replaceTags`, `replaceTagsInAllNotes` and `repositionNewCards` now filter tags and classify cards in Rust in one batch call instead of calling the backend once per note or card. On a 500-note collection `replaceTagsInAllNotes` dropped from 31.2 ms to 0.4 ms median; on 100 new cards `repositionNewCards` dropped from 33.7 ms to 0.4 ms median (fixed CPU frequency).
