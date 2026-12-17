@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import platform
 import subprocess
 from collections.abc import Collection
 from typing import cast
@@ -22,6 +23,10 @@ from briefcase.platforms.linux import (
 )
 
 
+def platform_suffix() -> str:
+    return f"-linux-{platform.machine()}"
+
+
 class LinuxZipAppConfig(FinalizedAppConfig):
     """A FinalizedAppConfig with Linux zip packaging attributes.
 
@@ -38,15 +43,21 @@ class LinuxZipMixin(LinuxMixin):
     supports_external_packaging = True
     supported_env_managers: Collection[EnvManagerT] = {"venv", "uv"}
 
+    def version_name(self, app: FinalizedAppConfig):
+        return f"{app.app_name}-{app.version}{platform_suffix()}"
+
+    def root_folder_name(self, app: FinalizedAppConfig) -> str:
+        return self.version_name(app)
+
     def project_path(self, app):
-        return self.bundle_path(app) / f"{app.app_name}"
+        return self.bundle_path(app) / app.app_name
 
     def binary_path(self, app):
         return self.project_path(app) / app.app_name
 
     def distribution_filename(self, app: FinalizedAppConfig) -> str:
         app = cast(LinuxZipAppConfig, app)
-        return f"{app.bundle_name}_{app.version}-{getattr(app, 'revision', 1)}.tar.zst"
+        return f"{self.version_name(app)}.tar.zst"
 
     def distribution_path(self, app: FinalizedAppConfig):
         return self.dist_path / self.distribution_filename(app)
@@ -167,7 +178,7 @@ class LinuxZipPackageCommand(LinuxZipMixin, PackageCommand):
                         "-I",
                         "zstd -c --long -T0 -18",
                         "--transform",
-                        f"s%^.%{self.project_path(app).name}-linux%S",
+                        f"s%^.%{self.root_folder_name(app)}%S",
                         "-cf",
                         self.distribution_path(app),
                         "-C",

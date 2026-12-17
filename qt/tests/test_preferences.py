@@ -220,7 +220,7 @@ def test_an_unopened_ankiconnect_tab_saves_nothing() -> None:
     dialog.form.uiScale.value.return_value = 100
     dialog.ankiconnect_tab = None
     dialog.mw.col._get_experiments_dirty.return_value = dialog.mw.col._experiments
-    with patch.object(Preferences, "update_video_driver"):
+    with patch.object(Preferences, "update_video_driver", return_value=False):
         dialog.update_global()
 
 
