@@ -145,7 +145,9 @@ impl RawSyncRequest {
                 } else if compressed {
                     decode_gzipped_data(data, max_uncompressed_bytes).await?
                 } else {
-                    data.to_vec()
+                    let mut data = data.to_vec();
+                    data.truncate(max_uncompressed_bytes.min(data.len() as u64) as usize);
+                    data
                 }
             }
         };

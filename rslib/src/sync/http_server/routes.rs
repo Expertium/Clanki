@@ -2,6 +2,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use async_trait::async_trait;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::Path;
 use axum::extract::Query;
 use axum::extract::State;
@@ -53,6 +54,16 @@ async fn authenticate_and_decode<P: SyncKeyAuthenticator>(
         .await
 }
 
+async fn host_key_handler<P: SyncProtocol + SyncKeyAuthenticator>(
+    State(server): State<P>,
+    request: RawSyncRequest,
+) -> HttpResult<Response> {
+    let request: SyncRequest<Vec<u8>> = request
+        .decode(MAXIMUM_HOST_KEY_PAYLOAD_BYTES_UNCOMPRESSED)
+        .await?;
+    Ok(sync_method!(server, request, host_key))
+}
+
 async fn sync_handler<P: SyncProtocol + SyncKeyAuthenticator>(
     Path(method): Path<SyncMethod>,
     State(server): State<P>,
@@ -83,7 +94,14 @@ async fn sync_handler<P: SyncProtocol + SyncKeyAuthenticator>(
 }
 
 pub fn collection_sync_router<P: SyncProtocol + SyncKeyAuthenticator + Clone>() -> Router<P> {
-    Router::new().route("/{method}", post(sync_handler::<P>))
+    Router::new()
+        .route(
+            "/hostKey",
+            post(host_key_handler::<P>).layer(DefaultBodyLimit::max(
+                MAXIMUM_HOST_KEY_PAYLOAD_BYTES_UNCOMPRESSED as usize * 2,
+            )),
+        )
+        .route("/{method}", post(sync_handler::<P>))
 }
 
 /// The Rust code used to send a GET with query params, which was inconsistent

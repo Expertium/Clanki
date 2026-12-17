@@ -337,6 +337,29 @@ async fn oversized_host_key_request_is_truncated_before_login() -> Result<()> {
 }
 
 #[tokio::test]
+async fn oversized_legacy_uncompressed_host_key_request_is_truncated_before_login() -> Result<()> {
+    with_active_server(|client| async move {
+        let json = serde_json::to_vec(&json!({
+            "u": AUTH.username,
+            "p": AUTH.password,
+            "pad": "x".repeat(MAXIMUM_HOST_KEY_PAYLOAD_BYTES_UNCOMPRESSED as usize),
+        }))?;
+        let form = Form::new().part("data", Part::bytes(json));
+        let resp = Client::new()
+            .post(client.endpoint().join("sync/hostKey").unwrap())
+            .multipart(form)
+            .send()
+            .await?;
+        let status = resp.status();
+        let body = resp.text().await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn aborting_is_idempotent() -> Result<()> {
     with_active_server(|mut client| async move {
         // abort is a no-op if no sync in progress
