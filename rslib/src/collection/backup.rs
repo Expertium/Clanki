@@ -299,6 +299,69 @@ mod test {
     }
 
     #[test]
+    fn backup_snapshot_temp_file_is_beside_collection_not_in_backup_folder() -> Result<()> {
+        let dir = tempdir()?;
+        let col_path = dir.path().join("collection.anki2");
+        let backup_folder = dir.path().join("backups");
+        std::fs::create_dir_all(&backup_folder)?;
+        let mut col = CollectionBuilder::new(&col_path).build()?;
+
+        let mid = col.basic_notetype().id.0;
+        let mut big = vec![0u8; 32 * 1024 * 1024];
+        let mut state = 0x1234_5678u32;
+        for chunk in big.chunks_mut(4) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let bytes = state.to_le_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        }
+        col.storage.db.execute(
+            "insert into notes (guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) \
+             values ('g', ?1, 0, 0, '', ?2, '', 0, 0, '')",
+            rusqlite::params![mid, big],
+        )?;
+
+        let task = col.maybe_backup(backup_folder.clone(), true)?.unwrap();
+        let mut saw_root_temp = false;
+        let mut saw_backup_temp = false;
+        loop {
+            for entry in read_dir(dir.path())? {
+                if entry?.file_name().to_string_lossy().starts_with(".tmp") {
+                    saw_root_temp = true;
+                }
+            }
+            for entry in read_dir(&backup_folder)? {
+                if entry?.file_name().to_string_lossy().starts_with(".tmp") {
+                    saw_backup_temp = true;
+                }
+            }
+            if task.is_finished() {
+                break;
+            }
+            thread::yield_now();
+        }
+        task.join().unwrap()?;
+
+        assert!(
+            saw_root_temp,
+            "snapshot temp file should be beside collection"
+        );
+        assert!(
+            !saw_backup_temp,
+            "snapshot temp file must never be created in backups folder"
+        );
+        assert!(read_dir(dir.path())?.all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tmp")
+        }));
+        Ok(())
+    }
+
+    #[test]
     fn thinning_manual() {
         let today = Local
             .with_ymd_and_hms(2022, 2, 22, 0, 0, 0)

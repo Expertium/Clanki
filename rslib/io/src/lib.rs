@@ -511,6 +511,73 @@ mod test {
         assert_eq!(std::fs::read(&dst).unwrap(), contents);
     }
 
+    fn wait_for_dst_size_at_least(path: &Path, min_len: u64) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if let Ok(meta) = std::fs::metadata(path) {
+                if meta.len() >= min_len {
+                    return;
+                }
+            }
+            std::thread::yield_now();
+        }
+        panic!("destination never reached {min_len} bytes");
+    }
+
+    #[test]
+    fn copy_locked_db_file_stops_at_original_size_when_source_grows() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        let gap_start = 64 * 1024;
+        let initial_len = 32 * 1024 * 1024u64;
+        std::fs::write(&src, vec![b'x'; initial_len as usize]).unwrap();
+
+        let src_for_thread = src.clone();
+        let dst_for_thread = dst.clone();
+        let handle = std::thread::spawn(move || {
+            copy_locked_db_file_inner(&src_for_thread, &dst_for_thread, gap_start, 4)
+        });
+        wait_for_dst_size_at_least(&dst, gap_start + 1);
+        let mut file = OpenOptions::new().append(true).open(&src).unwrap();
+        file.write_all(&vec![b'y'; 4 * 1024 * 1024]).unwrap();
+        drop(file);
+
+        handle.join().unwrap().unwrap();
+        let copied = std::fs::read(&dst).unwrap();
+        assert_eq!(copied.len() as u64, initial_len);
+        assert!(copied[..gap_start as usize]
+            .iter()
+            .all(|byte| *byte == b'x'));
+        assert_eq!(&copied[gap_start as usize..gap_start as usize + 4], &[0; 4]);
+        assert!(copied[gap_start as usize + 4..]
+            .iter()
+            .all(|byte| *byte == b'x'));
+    }
+
+    #[test]
+    fn copy_locked_db_file_errors_when_source_shrinks() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        let gap_start = 64 * 1024;
+        let initial_len = 32 * 1024 * 1024u64;
+        std::fs::write(&src, vec![b'x'; initial_len as usize]).unwrap();
+
+        let src_for_thread = src.clone();
+        let dst_for_thread = dst.clone();
+        let handle = std::thread::spawn(move || {
+            copy_locked_db_file_inner(&src_for_thread, &dst_for_thread, gap_start, 4)
+        });
+        wait_for_dst_size_at_least(&dst, gap_start + 1);
+        let file = OpenOptions::new().write(true).open(&src).unwrap();
+        file.set_len(0).unwrap();
+        drop(file);
+
+        let err = handle.join().unwrap().unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
     #[test]
     fn test_atomic_rename_target_relative_path_one_component() {
         let tmp_cwd = TempCurrentDirectory::new();
