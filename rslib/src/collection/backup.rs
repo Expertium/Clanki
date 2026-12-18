@@ -31,6 +31,15 @@ impl Collection {
         backup_folder: impl AsRef<Path> + Send + 'static,
         force: bool,
     ) -> Result<Option<JoinHandle<Result<()>>>> {
+        self.maybe_backup_with_hook(backup_folder, force, || {})
+    }
+
+    fn maybe_backup_with_hook(
+        &mut self,
+        backup_folder: impl AsRef<Path> + Send + 'static,
+        force: bool,
+        before_export: impl FnOnce() + Send + 'static,
+    ) -> Result<Option<JoinHandle<Result<()>>>> {
         if !self.changed_since_last_backup()? {
             return Ok(None);
         }
@@ -44,7 +53,7 @@ impl Collection {
         copy_locked_db_file(&self.col_path, snapshot.path())?;
         self.update_last_backup_timestamp()?;
         Ok(Some(thread::spawn(move || {
-            backup_inner(snapshot, &backup_folder, limits, &tr)
+            backup_inner(snapshot, &backup_folder, limits, &tr, before_export)
         })))
     }
 }
@@ -75,7 +84,9 @@ fn backup_inner<P: AsRef<Path>>(
     backup_folder: P,
     limits: BackupLimits,
     tr: &I18n,
+    before_export: impl FnOnce(),
 ) -> Result<()> {
+    before_export();
     let out_path = backup_folder
         .as_ref()
         .join(Local::now().format(BACKUP_FORMAT_STRING).to_string());
@@ -322,25 +333,28 @@ mod test {
             rusqlite::params![mid, big],
         )?;
 
-        let task = col.maybe_backup(backup_folder.clone(), true)?.unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let thread_barrier = barrier.clone();
+        let task = col
+            .maybe_backup_with_hook(backup_folder.clone(), true, move || {
+                thread_barrier.wait();
+                thread_barrier.wait();
+            })?
+            .unwrap();
+        barrier.wait();
         let mut saw_root_temp = false;
         let mut saw_backup_temp = false;
-        loop {
-            for entry in read_dir(dir.path())? {
-                if entry?.file_name().to_string_lossy().starts_with(".tmp") {
-                    saw_root_temp = true;
-                }
+        for entry in read_dir(dir.path())? {
+            if entry?.file_name().to_string_lossy().starts_with(".tmp") {
+                saw_root_temp = true;
             }
-            for entry in read_dir(&backup_folder)? {
-                if entry?.file_name().to_string_lossy().starts_with(".tmp") {
-                    saw_backup_temp = true;
-                }
-            }
-            if task.is_finished() {
-                break;
-            }
-            thread::yield_now();
         }
+        for entry in read_dir(&backup_folder)? {
+            if entry?.file_name().to_string_lossy().starts_with(".tmp") {
+                saw_backup_temp = true;
+            }
+        }
+        barrier.wait();
         task.join().unwrap()?;
 
         assert!(

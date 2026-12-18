@@ -204,14 +204,14 @@ fn colpkg_import_accepts_media_with_unknown_size_within_budget() {
 
 #[test]
 fn apkg_import_existing_media_hash_respects_decode_budget() {
-    let src = SourcePackage::apkg(false);
-    let member = src.member_for("b.jpg");
-    let bomb = src.with_members(&[
-        ("media", src.media_list_with_size("b.jpg", 0)),
-        (&member, zstd_zeros(4 * MIB)),
-    ]);
-    let mut target = ApkgTarget::new();
+    // A legacy package has no checksums in its media list, so an existing
+    // target file forces the importer to hash the archived member within the
+    // decode budget.
+    let src = SourcePackage::apkg(true);
+    let member = src.legacy_member_for("b.jpg");
     let big_media = vec![0; 4 * MIB as usize];
+    let bomb = src.with_members(&[(&member, big_media.clone())]);
+    let mut target = ApkgTarget::new();
     target
         .col
         .media()
@@ -416,6 +416,22 @@ impl SourcePackage {
             .position(|entry| entry.name == name)
             .unwrap()
             .to_string()
+    }
+
+    /// Name of the archive member holding the media file `name` in a legacy
+    /// package, whose media list is a plain JSON map.
+    fn legacy_member_for(&self, name: &str) -> String {
+        let mut archive = self.archive();
+        let mut buf = String::new();
+        archive
+            .by_name("media")
+            .unwrap()
+            .read_to_string(&mut buf)
+            .unwrap();
+        let map: std::collections::HashMap<String, String> = serde_json::from_str(&buf).unwrap();
+        map.into_iter()
+            .find_map(|(member, filename)| (filename == name).then_some(member))
+            .unwrap()
     }
 
     /// The media list, with the declared size of `name` replaced.

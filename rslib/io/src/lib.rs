@@ -196,6 +196,16 @@ fn copy_locked_db_file_inner(
     gap_start: u64,
     gap_len: usize,
 ) -> std::io::Result<()> {
+    copy_locked_db_file_inner_with_hook(src, dst, gap_start, gap_len, || {})
+}
+
+fn copy_locked_db_file_inner_with_hook(
+    src: &Path,
+    dst: &Path,
+    gap_start: u64,
+    gap_len: usize,
+    before_tail_copy: impl FnOnce(),
+) -> std::io::Result<()> {
     let mut input = File::open(src)?;
     let mut output = File::create(dst)?;
     let size = input.metadata()?.len();
@@ -217,6 +227,7 @@ fn copy_locked_db_file_inner(
     output.write_all(&vec![0; gap_len])?;
     let tail_start = gap_start + gap_len as u64;
     let expected_tail = size - tail_start;
+    before_tail_copy();
     input.seek(std::io::SeekFrom::Start(tail_start))?;
     let copied_tail = std::io::copy(
         &mut std::io::Read::by_ref(&mut input).take(expected_tail),
@@ -511,19 +522,6 @@ mod test {
         assert_eq!(std::fs::read(&dst).unwrap(), contents);
     }
 
-    fn wait_for_dst_size_at_least(path: &Path, min_len: u64) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            if let Ok(meta) = std::fs::metadata(path) {
-                if meta.len() >= min_len {
-                    return;
-                }
-            }
-            std::thread::yield_now();
-        }
-        panic!("destination never reached {min_len} bytes");
-    }
-
     #[test]
     fn copy_locked_db_file_stops_at_original_size_when_source_grows() {
         let dir = tempdir().unwrap();
@@ -533,12 +531,22 @@ mod test {
         let initial_len = 32 * 1024 * 1024u64;
         std::fs::write(&src, vec![b'x'; initial_len as usize]).unwrap();
 
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let thread_barrier = barrier.clone();
         let src_for_thread = src.clone();
         let dst_for_thread = dst.clone();
         let handle = std::thread::spawn(move || {
-            copy_locked_db_file_inner(&src_for_thread, &dst_for_thread, gap_start, 4)
+            copy_locked_db_file_inner_with_hook(
+                &src_for_thread,
+                &dst_for_thread,
+                gap_start,
+                4,
+                || {
+                    thread_barrier.wait();
+                },
+            )
         });
-        wait_for_dst_size_at_least(&dst, gap_start + 1);
+        barrier.wait();
         let mut file = OpenOptions::new().append(true).open(&src).unwrap();
         file.write_all(&vec![b'y'; 4 * 1024 * 1024]).unwrap();
         drop(file);
@@ -564,12 +572,22 @@ mod test {
         let initial_len = 32 * 1024 * 1024u64;
         std::fs::write(&src, vec![b'x'; initial_len as usize]).unwrap();
 
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let thread_barrier = barrier.clone();
         let src_for_thread = src.clone();
         let dst_for_thread = dst.clone();
         let handle = std::thread::spawn(move || {
-            copy_locked_db_file_inner(&src_for_thread, &dst_for_thread, gap_start, 4)
+            copy_locked_db_file_inner_with_hook(
+                &src_for_thread,
+                &dst_for_thread,
+                gap_start,
+                4,
+                || {
+                    thread_barrier.wait();
+                },
+            )
         });
-        wait_for_dst_size_at_least(&dst, gap_start + 1);
+        barrier.wait();
         let file = OpenOptions::new().write(true).open(&src).unwrap();
         file.set_len(0).unwrap();
         drop(file);
