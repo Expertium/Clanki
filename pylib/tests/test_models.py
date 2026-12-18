@@ -465,6 +465,23 @@ def test_modelChange():
     assert col.db.scalar("select count() from cards where nid = ?", note.id) == 1
 
 
+def test_all_models_populates_and_reuses_cache():
+    col = getEmptyCol()
+    mm = col.models
+    expected_ids = [entry.id for entry in mm.all_names_and_ids()]
+    mm._clear_cache()
+
+    models = mm.all()
+    assert [model["id"] for model in models] == expected_ids
+
+    cached = models[0]
+    cached["tmpls"][0]["qfmt"] = "{{Front}} cached"
+    assert mm.all()[0] is cached
+
+    mm._clear_cache()
+    assert mm.all()[0]["tmpls"][0]["qfmt"] != "{{Front}} cached"
+
+
 def test_req():
     def reqSize(model):
         if model["type"] == MODEL_CLOZE:
