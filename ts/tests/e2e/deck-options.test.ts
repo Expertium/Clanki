@@ -6,6 +6,10 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { isRpc, setAdvancedUi } from "./helpers";
 
+test.afterEach(async ({ page }) => {
+    await setAdvancedUi(page, false);
+});
+
 /**
  * How many elements with exactly this text the user can see. The help modals
  * and the collapsed expanders hold copies that are in the DOM but drawn
