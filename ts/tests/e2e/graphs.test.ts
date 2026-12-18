@@ -158,15 +158,17 @@ test("Total Knowledge with data does not show the No data overlay", async ({ pag
         });
     });
 
-    await page.goto(graphDebugPath);
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Total Knowledge" })).toBeVisible();
+    await setAdvancedUi(page, true);
+    try {
+        await page.goto(graphDebugPath);
+        await expect(page.getByRole("heading", { name: "Total Knowledge" })).toBeVisible();
 
-    const graph = page.locator("svg").filter({ has: page.locator(".total-knowledge") });
-    await expect(graph.locator(".total-knowledge")).toBeVisible();
-    await expect(graph.locator(".no-data")).toHaveCount(0);
-
-    await page.getByRole("button", { name: "Simple", exact: true }).click();
+        const graph = page.locator("svg").filter({ has: page.locator(".total-knowledge") });
+        await expect(graph.locator(".total-knowledge")).toBeVisible();
+        await expect(graph.locator(".no-data")).toHaveCount(0);
+    } finally {
+        await setAdvancedUi(page, false);
+    }
 });
 
 test("seeded RWKV graphs page clears loading after bulk stats scoring", async ({ page }) => {
