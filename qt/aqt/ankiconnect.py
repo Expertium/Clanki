@@ -42,7 +42,7 @@ import anki
 import anki.utils
 from anki.cards import Card
 from anki.collection import OpChanges
-from anki.consts import MODEL_CLOZE
+from anki.consts import CARD_TYPE_NEW, MODEL_CLOZE
 from anki.errors import NotFoundError
 from anki.notes import Note
 from aqt.ankiconnect_server import (
@@ -1573,7 +1573,12 @@ class AnkiConnect:
     ) -> None:
         # the add-on showed a progress window and reset every screen; this
         # runs off the main thread and the screens refresh afterwards
-        for nid in notes:
+        if not notes:
+            return
+        matching = self.collection()._backend.find_note_ids_with_tag(
+            tag=tag_to_replace, all_notes=False, note_ids=notes
+        )
+        for nid in matching:
             try:
                 note = self.getNote(nid)
             except NotFoundError:
@@ -1587,7 +1592,10 @@ class AnkiConnect:
     @api(changes=_TAGS, preserve=_no_ids)
     def replaceTagsInAllNotes(self, tag_to_replace: str, replace_with_tag: str) -> None:
         collection = self.collection()
-        for nid in collection.db.list("select id from notes"):
+        matching = collection._backend.find_note_ids_with_tag(
+            tag=tag_to_replace, all_notes=True, note_ids=[]
+        )
+        for nid in matching:
             note = self.getNote(nid)
             if note.has_tag(tag_to_replace):
                 note.remove_tag(tag_to_replace)
@@ -2560,14 +2568,12 @@ class AnkiConnect:
         skipped_not_found = []
         skipped_not_new = []
 
+        cards = self._batch_cards(deduped_card_ids)
         for card_id in deduped_card_ids:
-            try:
-                self.getCard(card_id)
-            except NotFoundError:
+            card = cards.get(card_id)
+            if card is None:
                 skipped_not_found.append(card_id)
-                continue
-
-            if self.findCards("cid:{} is:new".format(card_id)):
+            elif card.type == CARD_TYPE_NEW:
                 eligible_new_cards.append(card_id)
             else:
                 skipped_not_new.append(card_id)

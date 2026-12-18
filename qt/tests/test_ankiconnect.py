@@ -1003,6 +1003,25 @@ def test_tags(server: Server) -> None:
     assert set(server.invoke("getTags")) == {"c", "d"}
 
 
+def test_replace_tags_filters_requested_notes(server: Server) -> None:
+    first = server.add_basic("1")
+    second = server.add_basic("2")
+    third = server.add_basic("3")
+    server.invoke("addTags", notes=[first, second, third], tags="old keep")
+    server.invoke(
+        "replaceTags",
+        notes=[first, first, 999],
+        tag_to_replace="OLD",
+        replace_with_tag="new",
+    )
+    assert sorted(server.invoke("getNoteTags", note=first)) == ["keep", "new"]
+    assert sorted(server.invoke("getNoteTags", note=second)) == ["keep", "old"]
+    assert sorted(server.invoke("getNoteTags", note=third)) == ["keep", "old"]
+    server.invoke("replaceTagsInAllNotes", tag_to_replace="old", replace_with_tag="new")
+    assert sorted(server.invoke("getNoteTags", note=second)) == ["keep", "new"]
+    assert sorted(server.invoke("getNoteTags", note=third)) == ["keep", "new"]
+
+
 def test_delete_notes_and_cards_to_notes(server: Server) -> None:
     nid = server.add_basic()
     cids = server.cards_of(nid)

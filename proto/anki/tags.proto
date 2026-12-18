@@ -24,6 +24,8 @@ service TagsService {
       returns (collection.OpChangesWithCount);
   rpc FindAndReplaceTag(FindAndReplaceTagRequest)
       returns (collection.OpChangesWithCount);
+  rpc FindNoteIdsWithTag(FindNoteIdsWithTagRequest)
+      returns (FindNoteIdsWithTagResponse);
   rpc CompleteTag(CompleteTagRequest) returns (CompleteTagResponse);
 }
 
@@ -56,6 +58,16 @@ message RenameTagsRequest {
 message NoteIdsAndTagsRequest {
   repeated int64 note_ids = 1;
   string tags = 2;
+}
+
+message FindNoteIdsWithTagRequest {
+  string tag = 1;
+  bool all_notes = 2;
+  repeated int64 note_ids = 3;
+}
+
+message FindNoteIdsWithTagResponse {
+  repeated int64 note_ids = 1;
 }
 
 message FindAndReplaceTagRequest {

@@ -1,10 +1,15 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+use std::collections::HashMap;
+
 use anki_proto::generic;
+use unicase::UniCase;
 
 use crate::collection::Collection;
 use crate::error;
 use crate::notes::service::to_note_ids;
+use crate::notes::NoteId;
+use crate::tags::split_tags;
 
 impl crate::services::TagsService for Collection {
     fn clear_unused_tags(&mut self) -> error::Result<anki_proto::collection::OpChangesWithCount> {
@@ -72,6 +77,40 @@ impl crate::services::TagsService for Collection {
     ) -> error::Result<anki_proto::collection::OpChangesWithCount> {
         self.remove_tags_from_notes(&to_note_ids(input.note_ids), &input.tags)
             .map(Into::into)
+    }
+
+    fn find_note_ids_with_tag(
+        &mut self,
+        input: anki_proto::tags::FindNoteIdsWithTagRequest,
+    ) -> error::Result<anki_proto::tags::FindNoteIdsWithTagResponse> {
+        let target = UniCase::new(input.tag.as_str());
+        let matches = |tags: &str| split_tags(tags).any(|tag| UniCase::new(tag) == target);
+        let note_ids = if input.all_notes {
+            self.storage
+                .get_note_tags_by_predicate(matches)?
+                .into_iter()
+                .map(|note| note.id.0)
+                .collect()
+        } else {
+            let ids = to_note_ids(input.note_ids);
+            let unique_ids: Vec<NoteId> = ids
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
+            let tags_by_id: HashMap<NoteId, String> = self
+                .storage
+                .get_note_tags_by_id_list(&unique_ids)?
+                .into_iter()
+                .map(|note| (note.id, note.tags))
+                .collect();
+            ids.into_iter()
+                .filter(|id| tags_by_id.get(id).is_some_and(|tags| matches(tags)))
+                .map(|id| id.0)
+                .collect()
+        };
+        Ok(anki_proto::tags::FindNoteIdsWithTagResponse { note_ids })
     }
 
     fn find_and_replace_tag(
