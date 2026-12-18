@@ -778,3 +778,47 @@ def test_a_full_sync_stops_the_pass_and_asks_for_it_again() -> None:
     assert backend.refreshed[:3] == [11, 11, 22]
     assert mw.pm.profile[predictions.LAST_PASS_DAY_KEY] == 3
     _wait_for_pass_sleeping()
+
+
+# Pins spec/ui.md#ui.stats-fsrs-predictions-ready
+def test_the_background_pass_never_clears_a_visible_progress_window() -> None:
+    """The automatic pass is quiet: it must use the quiet refresh RPC, not the
+    interactive compute_fsrs_review_retrievability_calibration RPC (which
+    clears the visible progress window), and it must not touch mw.progress or
+    any taskman progress helper."""
+    started, release = _quiet()
+    touched: list[str] = []
+
+    class _InteractiveBackend(_Backend):
+        def compute_fsrs_review_retrievability_calibration(
+            self, *_args: object, **_kwargs: object
+        ) -> None:
+            touched.append("compute_fsrs_review_retrievability_calibration")
+            raise AssertionError("background pass must stay on the quiet refresh RPC")
+
+    class _NoProgress:
+        def __getattr__(self, name: str) -> object:
+            touched.append(f"progress.{name}")
+            raise AssertionError(f"background pass touched mw.progress.{name}")
+
+    class _NoProgressTaskman:
+        def __init__(self, report: list[object]) -> None:
+            self.run_on_main = report.append
+
+        def __getattr__(self, name: str) -> object:
+            touched.append(f"taskman.{name}")
+            raise AssertionError(f"background pass touched mw.taskman.{name}")
+
+    backend = _InteractiveBackend(started, release)
+    mw = _mw(backend)
+    mw.progress = _NoProgress()
+    mw.taskman = _NoProgressTaskman(mw.reported_failures)
+
+    predictions.ensure_ready(mw)
+    started.wait(5)
+    _wait_for_pass()
+
+    assert touched == []
+    assert not mw.reported_failures
+    assert backend.refreshed == [1]
+    assert mw.pm.profile[predictions.LAST_PASS_DAY_KEY] == 3
