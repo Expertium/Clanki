@@ -360,12 +360,12 @@ test("presets without an inner config are skipped when checking invalid FSRS par
             },
         })),
     } as any;
-    // Default (index 0) has no inner DeckConfig_Config at all.
-    delete raw.allConfig[0].config.config;
     const state = new DeckOptionsState(123n, new DeckConfigsForUpdate(raw));
     const configs = (state as any).configs;
     const withoutInnerConfig = configs.find((c: any) => c.config.name === "Default");
     const selected = configs.find((c: any) => c.config.name === "another one");
+    // Default has no inner DeckConfig_Config at all.
+    delete withoutInnerConfig.config.config;
     // The selected "another one" preset has unusable FSRS-7 parameters.
     selected.config.config.fsrsParams7 = [0.1, 0.2, 0.3];
 
