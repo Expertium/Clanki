@@ -327,3 +327,66 @@ test("RWKV-Instant hides the settings that shape an interval", async ({ page }) 
     await expect.poll(() => visibleCount(page, "Learning steps")).toBeGreaterThan(0);
     expect(await visibleCount(page, "Maximum interval")).toBeGreaterThan(0);
 });
+
+// Regression for #35: reopening a dropdown highlights the current value, not
+// the value that was selected when the page opened.
+test("reopening the Algorithm dropdown highlights its current value", async ({ page }) => {
+    await openDeckOptions(page, true);
+    await chooseAlgorithm(page, "FSRS-7");
+
+    const algorithm = page
+        .getByRole("combobox")
+        .filter({ hasText: /FSRS-7|RWKV-Curve|RWKV-Instant/ });
+    await algorithm.click();
+    const selected = page.getByRole("option").filter({
+        has: page.getByText("FSRS-7", { exact: true }),
+    });
+    const other = page.getByRole("option").filter({
+        has: page.getByText("RWKV-Curve", { exact: true }),
+    });
+    await expect(selected).toHaveAttribute("aria-selected", "true");
+    await expect(other).toHaveAttribute("aria-selected", "false");
+    await page.keyboard.press("Escape");
+});
+
+// Regression for #69: under RWKV-Curve, changing the desired retention must
+// not ask FSRS for a workload estimate (which can fail on stale FSRS-7
+// parameters) and must keep showing the plain desired-retention note.
+test("RWKV-Curve does not request an FSRS workload when desired retention changes", async ({ page }) => {
+    let workloadRequests = 0;
+    page.on("request", (request) => {
+        if (isRpc("getRetentionWorkload")(request)) {
+            workloadRequests++;
+        }
+    });
+    await openDeckOptions(page, true);
+    await chooseAlgorithm(page, "RWKV-Curve");
+
+    const retentionRow = page
+        .locator(".row")
+        .filter({ has: page.getByText("Desired retention", { exact: true }) })
+        .first();
+    const retentionInput = retentionRow.locator("input[type=\"number\"]").first();
+    await retentionInput.fill("80");
+    await retentionInput.blur();
+
+    await expect(
+        page.getByText(
+            "The higher your desired retention, the more frequently cards will be shown to you.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText("Expected 0 or 34 values", { exact: false })).toHaveCount(0);
+    await page.waitForTimeout(250);
+    expect(workloadRequests).toBe(0);
+});
+
+// Regression for #204: the First intervals table shows desired retention as a
+// whole percent (90%), never with two decimals (90.00%).
+test("First intervals table labels desired retention with whole percents", async ({ page }) => {
+    await openDeckOptions(page, true);
+    await chooseAlgorithm(page, "FSRS-7");
+
+    await expect(page.getByText("Current DR (90%)", { exact: true })).toBeVisible();
+    await expect(page.getByText("Selected DR (90%)", { exact: true })).toBeVisible();
+    await expect(page.getByText(/DR \(\d+\.\d+%\)/)).toHaveCount(0);
+});

@@ -146,3 +146,33 @@ test("masks drawn shortly before typing in another field are saved", async ({ ed
 
     expect(clozeCount(decoded.note!.fields[OCCLUSIONS_FIELD])).toBe(2);
 });
+
+// Regression for #480: the fields list depends on both the image occlusion
+// mode and its field indices; toggling the mode alone must refresh it.
+test("toggling image occlusion mode refreshes hidden fields", async ({ editor: page }) => {
+    await callRpc(
+        page,
+        "addImageOcclusionNote",
+        new AddImageOcclusionNoteRequest({
+            notetypeId: 0n,
+            imagePath: TEST_IMAGE,
+            occlusions: "{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2}}",
+            header: "seed",
+            backExtra: "",
+            tags: [],
+        }),
+        1,
+    );
+    await openChooserAndSelect(page, "notetype", "Image Occlusion");
+    await page.waitForFunction(
+        () => !document.querySelector(".modal.show") && !document.querySelector(".modal-backdrop"),
+        { timeout: 5_000 },
+    );
+
+    await page.locator("#io-mask-btn").click();
+    const hiddenFields = page.locator(".field-container.hide");
+    await expect(hiddenFields).toHaveCount(2);
+
+    await page.evaluate(() => (globalThis as any).setIsImageOcclusion(false));
+    await expect(hiddenFields).toHaveCount(0);
+});

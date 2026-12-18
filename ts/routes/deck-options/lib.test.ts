@@ -348,3 +348,23 @@ test("optimize_all_presets_clears_the_parameters_it_cannot_use", () => {
     expect(configs[1].config.config.fsrsParams7).toStrictEqual([]);
     expect(state.incompatibleFsrsParamPresetNames()).toStrictEqual([]);
 });
+
+test("presets without an inner config are skipped when checking invalid FSRS params", () => {
+    const raw = structuredClone(exampleData) as any;
+    // Default (index 0) has no inner DeckConfig_Config at all.
+    delete raw.allConfig[0].config.config;
+    const state = new DeckOptionsState(123n, new DeckConfigsForUpdate(raw));
+    const configs = (state as any).configs;
+    const withoutInnerConfig = configs.find((c: any) => c.config.name === "Default");
+    const selected = configs.find((c: any) => c.config.name === "another one");
+    // The selected "another one" preset has unusable FSRS-7 parameters.
+    selected.config.config.fsrsParams7 = [0.1, 0.2, 0.3];
+
+    expect(state.incompatibleFsrsParamPresetNames()).toStrictEqual(["another one"]);
+    expect(state.clearIncompatibleFsrsParams()).toBe(1);
+    expect(withoutInnerConfig.config.config).toBeUndefined();
+    expect(selected.config.config.fsrsParams7).toStrictEqual([]);
+    expect(state.incompatibleFsrsParamPresetNames()).toStrictEqual([]);
+    expect(state.dataForSaving(UpdateDeckConfigsMode.NORMAL).configs.map((c) => c.id)).not
+        .toContain(withoutInnerConfig.config.id);
+});

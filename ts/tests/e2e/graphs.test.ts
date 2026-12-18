@@ -1,10 +1,12 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+import { DeckConfigsForUpdate_SchedulingAlgorithm as SchedulingAlgorithm } from "@generated/anki/deck_config_pb";
 import {
     GraphsResponse,
     GraphsResponse_Retrievability,
     GraphsResponse_Retrievability_Series,
+    TotalKnowledgeResponse,
 } from "@generated/anki/stats_pb";
 import type { Page } from "@playwright/test";
 
@@ -138,6 +140,33 @@ test("Total Knowledge: Advanced mode only, and the checkbox does not load it aga
     // leave the collection in its default mode for the tests that follow
     await page.getByRole("button", { name: "Simple", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Total Knowledge" })).toHaveCount(0);
+});
+
+// Regression for #169: a graph with data must not draw the "No data" overlay.
+test("Total Knowledge with data does not show the No data overlay", async ({ page }) => {
+    await page.route("**/_anki/totalKnowledge", async (route) => {
+        const response = new TotalKnowledgeResponse({
+            algorithm: SchedulingAlgorithm.FSRS7,
+            firstDay: 0,
+            reviewedCards: [1, 2, 3],
+            sumR: [1, 1.5, 2],
+        });
+        await route.fulfill({
+            status: 200,
+            contentType: "application/octet-stream",
+            body: Buffer.from(response.toBinary()),
+        });
+    });
+
+    await page.goto(graphDebugPath);
+    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Total Knowledge" })).toBeVisible();
+
+    const graph = page.locator("svg").filter({ has: page.locator(".total-knowledge") });
+    await expect(graph.locator(".total-knowledge")).toBeVisible();
+    await expect(graph.locator(".no-data")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Simple", exact: true }).click();
 });
 
 test("seeded RWKV graphs page clears loading after bulk stats scoring", async ({ page }) => {
