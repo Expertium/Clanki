@@ -89,8 +89,7 @@ def test_auth_interceptor_does_not_leak_api_key_to_other_localhost_ports(
 def test_navigation_does_not_display_external_url_with_internal_path(
     server_url, mocker, monkeypatch
 ) -> None:
-    page = MagicMock(spec=webview.AnkiWebPage)
-    page.open_links_externally = True
+    page = SimpleNamespace(open_links_externally=True)
     opened = []
     monkeypatch.setattr("aqt.url_schemes.open_url_if_supported_scheme", opened.append)
     nav_type = webview.QWebEnginePage.NavigationType.NavigationTypeLinkClicked
