@@ -40,7 +40,10 @@ impl BuildAction for BuildCommand {
         } else {
             build.add_variable("mpv_arg", "");
         }
-        build.add_inputs("", inputs![":installer:template", glob!["qt/installer/**"]]);
+        build.add_inputs(
+            "",
+            inputs![":installer:template", glob!["qt/installer/**"], "uv.lock"],
+        );
         build.add_output_stamp(if self.portable {
             "portable/briefcase.build.stamp"
         } else {
