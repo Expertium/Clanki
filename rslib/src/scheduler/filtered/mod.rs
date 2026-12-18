@@ -605,6 +605,49 @@ mod test {
     }
 
     #[test]
+    fn sm2_relative_overdueness_key_uses_signed_day_arithmetic() {
+        let now = TimestampSecs(1_000_000);
+        let timing = SchedTimingToday {
+            now,
+            days_elapsed: 12,
+            next_day_at: TimestampSecs(now.0 + 23 * 3_600),
+        };
+        let assert_close = |key: f32, expected: f32| {
+            assert!(
+                (key - expected).abs() < 1e-5,
+                "expected {expected}, got {key}"
+            );
+        };
+
+        // review_day = due - interval is negative when the interval is
+        // longer than the due day, so days_elapsed must grow past days_elapsed.
+        let card = Card {
+            due: 2,
+            interval: 5,
+            ..Default::default()
+        };
+        assert_close(sm2_relative_overdueness_key(&card, timing), -15.001 / 5.0);
+
+        // A due day later than the interval after today gives a negative
+        // days_elapsed (the card is ahead of schedule), not a clamped zero.
+        let card = Card {
+            due: 15,
+            interval: 2,
+            ..Default::default()
+        };
+        assert_close(sm2_relative_overdueness_key(&card, timing), 0.999 / 2.0);
+
+        // A learning card due two days in the future is not overdue: now is
+        // clamped to due, giving zero elapsed days rather than a negative one.
+        let card = Card {
+            due: (now.0 + 2 * 86_400) as i32,
+            interval: 2,
+            ..Default::default()
+        };
+        assert_close(sm2_relative_overdueness_key(&card, timing), -0.0005);
+    }
+
+    #[test]
     fn filtered_deck_retrievability_order_uses_exact_model() -> Result<()> {
         let mut col = Collection::new();
         col.set_config_bool(BoolKey::Fsrs, true, true)?;

@@ -31,6 +31,15 @@ impl Collection {
         backup_folder: impl AsRef<Path> + Send + 'static,
         force: bool,
     ) -> Result<Option<JoinHandle<Result<()>>>> {
+        self.maybe_backup_with_hook(backup_folder, force, || {})
+    }
+
+    fn maybe_backup_with_hook(
+        &mut self,
+        backup_folder: impl AsRef<Path> + Send + 'static,
+        force: bool,
+        before_export: impl FnOnce() + Send + 'static,
+    ) -> Result<Option<JoinHandle<Result<()>>>> {
         if !self.changed_since_last_backup()? {
             return Ok(None);
         }
@@ -44,7 +53,7 @@ impl Collection {
         copy_locked_db_file(&self.col_path, snapshot.path())?;
         self.update_last_backup_timestamp()?;
         Ok(Some(thread::spawn(move || {
-            backup_inner(snapshot, &backup_folder, limits, &tr)
+            backup_inner(snapshot, &backup_folder, limits, &tr, before_export)
         })))
     }
 }
@@ -75,7 +84,9 @@ fn backup_inner<P: AsRef<Path>>(
     backup_folder: P,
     limits: BackupLimits,
     tr: &I18n,
+    before_export: impl FnOnce(),
 ) -> Result<()> {
+    before_export();
     let out_path = backup_folder
         .as_ref()
         .join(Local::now().format(BACKUP_FORMAT_STRING).to_string());
@@ -295,6 +306,72 @@ mod test {
             .file_names()
             .filter_map(|name| name.ok())
             .any(|name| name == "collection.anki21b"));
+        Ok(())
+    }
+
+    #[test]
+    fn backup_snapshot_temp_file_is_beside_collection_not_in_backup_folder() -> Result<()> {
+        let dir = tempdir()?;
+        let col_path = dir.path().join("collection.anki2");
+        let backup_folder = dir.path().join("backups");
+        std::fs::create_dir_all(&backup_folder)?;
+        let mut col = CollectionBuilder::new(&col_path).build()?;
+
+        let mid = col.basic_notetype().id.0;
+        let mut big = vec![0u8; 32 * 1024 * 1024];
+        let mut state = 0x1234_5678u32;
+        for chunk in big.chunks_mut(4) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let bytes = state.to_le_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        }
+        col.storage.db.execute(
+            "insert into notes (guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) \
+             values ('g', ?1, 0, 0, '', ?2, '', 0, 0, '')",
+            rusqlite::params![mid, big],
+        )?;
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let thread_barrier = barrier.clone();
+        let task = col
+            .maybe_backup_with_hook(backup_folder.clone(), true, move || {
+                thread_barrier.wait();
+                thread_barrier.wait();
+            })?
+            .unwrap();
+        barrier.wait();
+        let mut saw_root_temp = false;
+        let mut saw_backup_temp = false;
+        for entry in read_dir(dir.path())? {
+            if entry?.file_name().to_string_lossy().starts_with(".tmp") {
+                saw_root_temp = true;
+            }
+        }
+        for entry in read_dir(&backup_folder)? {
+            if entry?.file_name().to_string_lossy().starts_with(".tmp") {
+                saw_backup_temp = true;
+            }
+        }
+        barrier.wait();
+        task.join().unwrap()?;
+
+        assert!(
+            saw_root_temp,
+            "snapshot temp file should be beside collection"
+        );
+        assert!(
+            !saw_backup_temp,
+            "snapshot temp file must never be created in backups folder"
+        );
+        assert!(read_dir(dir.path())?.all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tmp")
+        }));
         Ok(())
     }
 

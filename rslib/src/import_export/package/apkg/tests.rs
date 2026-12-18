@@ -248,6 +248,62 @@ fn fsrs_params_preserved_on_export_with_scheduling() {
     assert_eq!(conf.inner.fsrs_params_6.len(), 21);
 }
 
+#[test]
+fn import_repairs_malformed_ignore_reviews_before_date() {
+    let (mut src_col, src_tempdir) = open_fs_test_collection("src");
+    let (mut target_col, _target_tempdir) = open_fs_test_collection("target");
+    let apkg_path = src_tempdir.path().join("bad-date.apkg");
+
+    let deck = DeckAdder::new("date-deck")
+        .with_config(|c| c.name = "bad-date-config".into())
+        .add(&mut src_col);
+    NoteAdder::basic(&mut src_col)
+        .deck(deck.id)
+        .add(&mut src_col);
+    let config_id = src_col
+        .storage
+        .all_deck_config()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "bad-date-config")
+        .unwrap()
+        .id;
+    src_col.store_raw_ignore_before_date(config_id, "2024-13-45");
+
+    src_col
+        .export_apkg(
+            &apkg_path,
+            ExportAnkiPackageOptions {
+                with_scheduling: false,
+                with_deck_configs: true,
+                with_media: false,
+                legacy: false,
+            },
+            SearchNode::WholeCollection,
+            None,
+        )
+        .unwrap();
+    target_col
+        .import_apkg(
+            &apkg_path,
+            ImportAnkiPackageOptions {
+                with_scheduling: false,
+                with_deck_configs: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let imported = target_col
+        .storage
+        .all_deck_config()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "bad-date-config")
+        .expect("custom config should have been imported");
+    assert_eq!(imported.inner.ignore_revlogs_before_date, "1970-01-01");
+}
+
 /// Sets the data column of every card in a legacy .apkg (its collection is
 /// plain SQLite) the way official Anki's export writes it; Clanki's own
 /// export always adds `s_int`.

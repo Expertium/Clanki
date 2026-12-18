@@ -25,6 +25,7 @@ use crate::collection::CollectionBuilder;
 use crate::import_export::package::import_colpkg;
 use crate::import_export::package::ExportAnkiPackageOptions;
 use crate::import_export::package::ImportAnkiPackageOptions;
+use crate::import_export::ImportError;
 use crate::search::SearchNode;
 use crate::tests::open_fs_test_collection;
 
@@ -201,6 +202,139 @@ fn colpkg_import_accepts_media_with_unknown_size_within_budget() {
     assert_eq!(fs::read(target.media.join("b.jpg")).unwrap(), MEDIA_DATA);
 }
 
+#[test]
+fn apkg_import_existing_media_hash_respects_decode_budget() {
+    // A legacy package has no checksums in its media list, so an existing
+    // target file forces the importer to hash the archived member within the
+    // decode budget.
+    let src = SourcePackage::apkg(true);
+    let member = src.legacy_member_for("b.jpg");
+    let big_media = vec![0; 4 * MIB as usize];
+    let bomb = src.with_members(&[(&member, big_media.clone())]);
+    let mut target = ApkgTarget::new();
+    target
+        .col
+        .media()
+        .unwrap()
+        .add_file("b.jpg", &big_media)
+        .unwrap();
+
+    let result = with_test_limits(SMALL_LIMITS, || target.import(&bomb));
+
+    assert_eq!(result.unwrap_err(), too_large());
+    let notes: u32 = target
+        .col
+        .storage
+        .db_scalar("select count() from notes")
+        .unwrap();
+    assert_eq!(notes, 0);
+    assert_eq!(dir_listing(&target.col.media_folder), vec!["b.jpg"]);
+    assert_eq!(
+        fs::read(target.col.media_folder.join("b.jpg")).unwrap(),
+        big_media
+    );
+}
+
+#[test]
+fn colpkg_rejection_on_fresh_target_creates_no_media_folder_or_db() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let col_path = root.join("target.anki2");
+    let media = root.join("target.media");
+    let media_db = root.join("target.mdb");
+    CollectionBuilder::new(&col_path)
+        .with_desktop_media_paths()
+        .build()
+        .unwrap()
+        .close(None)
+        .unwrap();
+    if media.exists() {
+        fs::remove_dir_all(&media).unwrap();
+    }
+    if media_db.exists() {
+        fs::remove_file(&media_db).unwrap();
+    }
+    assert!(!media.exists());
+    assert!(!media_db.exists());
+    let original_col = fs::read(&col_path).unwrap();
+    let original_listing = dir_listing(root);
+
+    let src = SourcePackage::colpkg(false, MEDIA_DATA);
+    let bomb = src.with_members(&[("media", src.media_list_with_size("b.jpg", u32::MAX))]);
+    let result = with_test_limits(SMALL_LIMITS, || {
+        let progress = Collection::new().new_progress_handler();
+        import_colpkg(
+            bomb.to_str().unwrap(),
+            col_path.to_str().unwrap(),
+            &media,
+            &media_db,
+            progress,
+        )
+    });
+
+    assert_eq!(result.unwrap_err(), too_large());
+    assert!(!media.exists());
+    assert!(!media_db.exists());
+    assert_eq!(fs::read(&col_path).unwrap(), original_col);
+    assert_eq!(dir_listing(root), original_listing);
+}
+
+#[test]
+fn colpkg_unsafe_media_filename_on_fresh_target_creates_nothing() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let col_path = root.join("target.anki2");
+    let media = root.join("target.media");
+    let media_db = root.join("target.mdb");
+    CollectionBuilder::new(&col_path)
+        .with_desktop_media_paths()
+        .build()
+        .unwrap()
+        .close(None)
+        .unwrap();
+    if media.exists() {
+        fs::remove_dir_all(&media).unwrap();
+    }
+    if media_db.exists() {
+        fs::remove_file(&media_db).unwrap();
+    }
+    let original_col = fs::read(&col_path).unwrap();
+    let original_listing = dir_listing(root);
+
+    let src = SourcePackage::colpkg(false, MEDIA_DATA);
+    let mut entries = src.media_entries();
+    entries.entries[0].name = "../evil.jpg".into();
+    let package = src.with_members(&[("media", encode(&entries.encode_to_vec(), true))]);
+    let progress = Collection::new().new_progress_handler();
+    let result = import_colpkg(
+        package.to_str().unwrap(),
+        col_path.to_str().unwrap(),
+        &media,
+        &media_db,
+        progress,
+    );
+
+    assert!(matches!(
+        result,
+        Err(AnkiError::ImportError {
+            source: ImportError::Corrupt
+        })
+    ));
+    assert!(!media.exists());
+    assert!(!media_db.exists());
+    assert!(!root.join("evil.jpg").exists());
+    assert_eq!(fs::read(&col_path).unwrap(), original_col);
+    assert_eq!(dir_listing(root), original_listing);
+}
+
+#[test]
+fn too_large_import_error_has_its_own_message() {
+    let tr = I18n::template_only();
+    let too_large_message = ImportError::TooLarge.message(&tr);
+    assert_eq!(too_large_message, tr.importing_file_too_large());
+    assert_ne!(too_large_message, ImportError::Corrupt.message(&tr));
+}
+
 // helpers
 
 fn encode(data: &[u8], zstd: bool) -> Vec<u8> {
@@ -282,6 +416,22 @@ impl SourcePackage {
             .position(|entry| entry.name == name)
             .unwrap()
             .to_string()
+    }
+
+    /// Name of the archive member holding the media file `name` in a legacy
+    /// package, whose media list is a plain JSON map.
+    fn legacy_member_for(&self, name: &str) -> String {
+        let mut archive = self.archive();
+        let mut buf = String::new();
+        archive
+            .by_name("media")
+            .unwrap()
+            .read_to_string(&mut buf)
+            .unwrap();
+        let map: std::collections::HashMap<String, String> = serde_json::from_str(&buf).unwrap();
+        map.into_iter()
+            .find_map(|(member, filename)| (filename == name).then_some(member))
+            .unwrap()
     }
 
     /// The media list, with the declared size of `name` replaced.

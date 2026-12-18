@@ -2049,6 +2049,7 @@ mod tests {
     use crate::scheduler::fsrs::preset::FsrsPresetOverlay;
     use crate::scheduler::fsrs::preset::FsrsPresetRule;
     use crate::scheduler::fsrs::preset::FSRS_PRESET_OVERLAY_CONFIG_KEY;
+    use crate::scheduler::states::fuzz::StoredReviewFuzzConfig;
     use crate::search::SortMode;
     use crate::tests::update_deck_configs_request_from_update;
 
@@ -2701,6 +2702,69 @@ mod tests {
             col.storage.get_revlog_entries_for_card(cid)?.len(),
             rows_before,
             "rescheduling must not write review-log rows"
+        );
+        Ok(())
+    }
+
+    // Rescheduling after a desired-retention change must use the card's whole
+    // FSRS-7 state (internal and fast stability, difficulty), not its S90
+    // stability as a lone FSRS state.
+    #[test]
+    fn reschedule_on_change_uses_whole_fsrs7_state() -> Result<()> {
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::Fsrs, true, false)?;
+        let nt = col.get_notetype_by_name("Basic")?.unwrap();
+        let mut note = nt.new_note();
+        note.set_field(0, "q")?;
+        col.add_note(&mut note, DeckId(1))?;
+        let cid = make_review_card(&mut col, note.id, 30.0)?;
+        for (days_ago, button) in [(40, 4), (20, 1), (5, 3)] {
+            col.storage.add_revlog_entry(
+                &RevlogEntry {
+                    ease_factor: 2500,
+                    interval: 2,
+                    button_chosen: button,
+                    cid,
+                    ..revlog(RevlogReviewKind::Review, days_ago)
+                },
+                false,
+            )?;
+        }
+
+        col.set_config_bool(BoolKey::FsrsReschedule, true, false)?;
+        let output = col.get_deck_configs_for_update(DeckId(1))?;
+        let mut input = update_deck_configs_request_from_update(output, DeckId(1), true);
+        input.configs[0].inner.desired_retention = 0.7;
+        // Keep the new interval deterministic apart from the one-day fuzz
+        // range a zero factor still leaves open.
+        input.review_fuzz_config = StoredReviewFuzzConfig {
+            enabled: false,
+            base: 0.0,
+            factor_short: 0.0,
+            factor_mid: 0.0,
+            factor_long: 0.0,
+        };
+        col.update_deck_configs(input)?;
+
+        let card = col.storage.get_card(cid)?.unwrap();
+        assert_eq!(card.desired_retention, Some(0.7));
+        let state = card.memory_state.expect("memory state after reschedule");
+        let preset = col.fsrs_preset_for_card(&card)?;
+        let fsrs = FSRS::new(&preset.params)?;
+        let expected = fsrs.next_interval_for_state(state.into(), 0.7);
+        let legacy_s90 = fsrs.next_interval(Some(state.stability), 0.7, 0);
+        assert!(
+            (expected - legacy_s90).abs() > 2.0,
+            "fixture must distinguish whole-state from S90-only reschedule: \
+             whole state {expected}, S90-only {legacy_s90}"
+        );
+        let expected_rounded = expected.round() as u32;
+        assert!(
+            card.interval == expected_rounded || card.interval == expected_rounded + 1,
+            "whole-state reschedule should give {expected_rounded} (or +1 from \
+             fuzz bounds), got {}; S90-only would give {:.0}",
+            card.interval,
+            legacy_s90
         );
         Ok(())
     }

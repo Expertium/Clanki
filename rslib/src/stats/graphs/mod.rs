@@ -647,4 +647,64 @@ mod test {
         assert!(col.graph_data_for_search("", 365)?.advanced_ui);
         Ok(())
     }
+
+    // Stats under RWKV must not fail on a broken FSRS-7 preset: under RWKV
+    // the FSRS-7 presets are not resolved at all.
+    #[test]
+    fn graphs_under_rwkv_ignore_a_broken_fsrs7_preset() -> Result<()> {
+        use crate::config::ConfigEntry;
+        use crate::config::ConfigKey;
+        use crate::deckconfig::algorithm::SchedulingAlgorithm as Algorithm;
+        use crate::scheduler::fsrs::preset::FSRS_PRESET_OVERLAY_CONFIG_KEY;
+
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::Fsrs, true, false)?;
+        NoteAdder::basic(&mut col).add(&mut col);
+        let mut card = col.get_first_card();
+        card.ctype = CardType::Review;
+        card.queue = CardQueue::Review;
+        card.interval = 10;
+        card.memory_state = Some(FsrsMemoryState {
+            stability: 10.0,
+            stability_internal: 12.0,
+            stability_fast: Some(3.0),
+            difficulty: 5.0,
+        });
+        col.storage.update_card(&card)?;
+
+        // Store a preset overlay that fails FSRS-7 validation (the preset id
+        // is not an add-on id), bypassing the config setter's validation.
+        let broken = br#"{
+            "presets": [{
+                "id": "broken",
+                "name": "Broken",
+                "params": [],
+                "desired_retention": 0.9,
+                "historical_retention": 0.9
+            }],
+            "rules": [{"search": "", "preset_id": "broken"}]
+        }"#;
+        col.storage.set_config_entry(&ConfigEntry::boxed(
+            FSRS_PRESET_OVERLAY_CONFIG_KEY,
+            broken.to_vec(),
+            Usn(0),
+            TimestampSecs(0),
+        ))?;
+
+        let set_algorithm = |col: &mut Collection, algorithm: Algorithm| -> Result<()> {
+            col.set_config(ConfigKey::SchedulingAlgorithm, &algorithm)?;
+            col.update_default_deck_config(|config| algorithm.apply_to(config));
+            Ok(())
+        };
+
+        set_algorithm(&mut col, Algorithm::RwkvCurve)?;
+        let graphs = col.graph_data_for_search("", 365)?;
+        assert!(graphs.reviews.is_some());
+
+        // The broken preset really is unusable when FSRS-7 does resolve it.
+        set_algorithm(&mut col, Algorithm::Fsrs7)?;
+        col.state.fsrs_preset_overlay_cache = None;
+        assert!(col.graph_data_for_search("", 365).is_err());
+        Ok(())
+    }
 }
