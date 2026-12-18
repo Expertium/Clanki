@@ -858,6 +858,42 @@ def test_mod_time_batch_order_duplicates_and_missing(server: Server) -> None:
     assert server.invoke("notesModTime", notes=[]) == []
 
 
+def test_mod_time_zero_id_is_not_fabricated(server: Server) -> None:
+    nid = server.add_basic("a")
+    (cid,) = server.cards_of(nid)
+    card_mod = server.invoke("cardsModTime", cards=[cid])[0]["mod"]
+    note_mod = server.invoke("notesModTime", notes=[nid])[0]["mod"]
+
+    # 0 is not a valid card or note id: it must not get a fabricated entry.
+    assert server.invoke("cardsModTime", cards=[0]) == [{}]
+    assert server.invoke("notesModTime", notes=[0]) == [{}]
+    assert server.invoke("cardsModTime", cards=[0, cid]) == [
+        {},
+        {"cardId": cid, "mod": card_mod},
+    ]
+    assert server.invoke("notesModTime", notes=[0, nid]) == [
+        {},
+        {"noteId": nid, "mod": note_mod},
+    ]
+
+
+def test_mod_time_malformed_ids_do_not_crash(server: Server) -> None:
+    nid = server.add_basic("a")
+    (cid,) = server.cards_of(nid)
+    card_mod = server.invoke("cardsModTime", cards=[cid])[0]["mod"]
+    note_mod = server.invoke("notesModTime", notes=[nid])[0]["mod"]
+
+    malformed = [-1, "not-an-id", 1.5, None]
+    assert server.invoke("cardsModTime", cards=[*malformed, cid]) == [
+        *({} for _ in malformed),
+        {"cardId": cid, "mod": card_mod},
+    ]
+    assert server.invoke("notesModTime", notes=[*malformed, nid]) == [
+        *({} for _ in malformed),
+        {"noteId": nid, "mod": note_mod},
+    ]
+
+
 def test_add_note_field_names_ignore_case(server: Server) -> None:
     nid = server.invoke(
         "addNote",

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 import subprocess
@@ -428,3 +429,41 @@ def test_mpv_started_off_the_main_thread_sets_itself_up_there(
         assert manager._callbacks_initialized
     finally:
         manager.close()
+
+
+def test_anki_sound_compat_export_leaves_dunder_attributes_alone() -> None:
+    import anki.sound
+
+    # The compatibility export copies aqt.sound's names into anki.sound, but
+    # must not overwrite the module's own metadata (``__name__``, ``__file__``,
+    # ``__spec__``, ...), or reloading/introspecting anki.sound breaks.
+    assert anki.sound.__name__ == "anki.sound"
+    assert anki.sound.__package__ == "anki"
+    assert anki.sound.__spec__ is not None
+    assert anki.sound.__spec__.name == "anki.sound"
+    assert Path(anki.sound.__file__ or "").parts[-2:] == ("anki", "sound.py")
+
+    # Regular (including single-underscore) names are still exported.
+    assert anki.sound.play is aqt.sound.play
+    assert anki.sound._player is aqt.sound._player
+    assert anki.sound.SoundOrVideoTag is aqt.sound.SoundOrVideoTag
+
+
+def test_anki_sound_can_be_reloaded() -> None:
+    # Run in a fresh process so the reload cannot disturb tests sharing the
+    # already-imported module.
+    code = (
+        "import importlib, aqt.sound, anki.sound; "
+        "m = importlib.reload(anki.sound); "
+        "assert m.__name__ == 'anki.sound' and m.__spec__.name == 'anki.sound'"
+    )
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

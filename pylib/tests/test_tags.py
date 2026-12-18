@@ -145,3 +145,45 @@ def test_canonify(col):
     tags = ["a", "a", "A"]
     # No-op
     assert col.tags.canonify(tags) == tags
+
+
+def test_by_deck_returns_tags(col, basic_note):
+    parent = col.decks.id("Parent")
+    child = col.decks.id("Parent::Child")
+    basic_note.tags = ["parent_tag"]
+    col.add_note(basic_note, parent)
+    model = col.models.by_name("Basic")
+    child_note = col.new_note(model)
+    child_note["Front"] = "f"
+    child_note["Back"] = "b"
+    child_note.tags = ["child_tag"]
+    col.add_note(child_note, child)
+
+    assert col.tags.by_deck(parent) == ["parent_tag"]
+    assert sorted(col.tags.by_deck(parent, children=True)) == [
+        "child_tag",
+        "parent_tag",
+    ]
+
+
+def test_by_deck_parameterizes_deck_id(col, basic_note, monkeypatch):
+    basic_note.tags = ["secret"]
+    col.add_note(basic_note, DEFAULT_DECK_ID)
+
+    calls = []
+    original_list = col.db.list
+
+    def spy(sql, *args, **kwargs):
+        calls.append((sql, args))
+        return original_list(sql, *args, **kwargs)
+
+    monkeypatch.setattr(col.db, "list", spy)
+    malicious = "1) OR 1=1 --"
+    assert col.tags.by_deck(malicious) == []  # type: ignore[arg-type]
+
+    assert len(calls) == 1
+    sql, args = calls[0]
+    assert malicious not in sql
+    assert args == (malicious,)
+    assert sql.count("?") == 1
+    assert col.tags.all() == ["secret"]
