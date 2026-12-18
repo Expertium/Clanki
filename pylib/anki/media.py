@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from anki import media_pb2
 from anki._legacy import DeprecatedNamesMixin, deprecated_keywords
 from anki.consts import *
-from anki.latex import render_latex, render_latex_returning_errors
+from anki.latex import ExtractedLatex, render_extracted_latex, render_latex
 from anki.models import NotetypeId
 from anki.sound import SoundOrVideoTag
 from anki.template import av_tags_to_native
@@ -195,22 +195,31 @@ class MediaManager(DeprecatedNamesMixin):
         """
         last_progress = time.time()
         checked = 0
-        for nid, mid, flds in self.col.db.execute(
-            "select id, mid, flds from notes where flds like '%[%'"
-        ):
-            model = self.col.models.get(mid)
-            _html, errors = render_latex_returning_errors(
-                flds, model, self.col, expand_clozes=True
+        after_id = -1
+        while True:
+            batch = self.col._backend.extract_latex_from_notes(
+                after_id=after_id, limit=256
             )
-            if errors:
-                return (nid, "\n".join(errors))
+            for note in batch.notes:
+                model = self.col.models.get(NotetypeId(note.notetype_id))
+                latex = [
+                    ExtractedLatex(filename=item.filename, latex_body=item.latex_body)
+                    for item in note.latex
+                ]
+                errors = render_extracted_latex(latex, model, self.col)
+                if errors:
+                    return (note.note_id, "\n".join(errors))
 
-            checked += 1
-            elap = time.time() - last_progress
-            if elap >= 0.3 and progress_cb is not None:
-                last_progress = int_time()
-                if not progress_cb(checked):
-                    return None
+                checked += 1
+                elap = time.time() - last_progress
+                if elap >= 0.3 and progress_cb is not None:
+                    last_progress = int_time()
+                    if not progress_cb(checked):
+                        return None
+
+            if not batch.has_more:
+                break
+            after_id = batch.notes[-1].note_id
 
         return None
 

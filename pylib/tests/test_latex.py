@@ -6,6 +6,7 @@
 import os
 import shutil
 
+import anki.latex
 from anki.config import Config
 from anki.lang import without_unicode_isolation
 from tests.shared import getEmptyCol
@@ -59,3 +60,42 @@ def test_latex():
     col.addNote(note)
     assert len(os.listdir(col.media.dir())) == 2
     assert ".png" in oldcard.question()
+
+
+def test_render_all_latex_processes_all_matching_notes(monkeypatch):
+    col = getEmptyCol()
+    col.set_config_bool(Config.Bool.RENDER_LATEX, True)
+    rendered = []
+    monkeypatch.setattr(
+        anki.latex,
+        "_save_latex_image",
+        lambda _col, latex, _header, _footer, _svg: rendered.append(latex.filename),
+    )
+    for i in range(300):
+        note = col.newNote()
+        note["Front"] = f"[latex]x{i}[/latex]"
+        col.addNote(note)
+    note = col.newNote()
+    note["Front"] = "[sound:missing.mp3]"
+    col.addNote(note)
+
+    assert col.media.render_all_latex() is None
+    assert len(rendered) == 300
+    assert len(set(rendered)) == 300
+
+
+def test_render_all_latex_returns_first_error_note():
+    col = getEmptyCol()
+    col.set_config_bool(Config.Bool.RENDER_LATEX, False)
+    first = col.newNote()
+    first["Front"] = "[latex]first[/latex]"
+    col.addNote(first)
+    second = col.newNote()
+    second["Front"] = "[latex]second[/latex]"
+    col.addNote(second)
+
+    error = col.media.render_all_latex()
+    assert error == (
+        first.id,
+        col.tr.preferences_latex_generation_disabled(),
+    )
