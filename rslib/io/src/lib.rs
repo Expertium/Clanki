@@ -543,6 +543,7 @@ mod test {
                 4,
                 || {
                     thread_barrier.wait();
+                    thread_barrier.wait();
                 },
             )
         });
@@ -550,6 +551,7 @@ mod test {
         let mut file = OpenOptions::new().append(true).open(&src).unwrap();
         file.write_all(&vec![b'y'; 4 * 1024 * 1024]).unwrap();
         drop(file);
+        barrier.wait();
 
         handle.join().unwrap().unwrap();
         let copied = std::fs::read(&dst).unwrap();
@@ -584,6 +586,7 @@ mod test {
                 4,
                 || {
                     thread_barrier.wait();
+                    thread_barrier.wait();
                 },
             )
         });
@@ -591,6 +594,7 @@ mod test {
         let file = OpenOptions::new().write(true).open(&src).unwrap();
         file.set_len(0).unwrap();
         drop(file);
+        barrier.wait();
 
         let err = handle.join().unwrap().unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
