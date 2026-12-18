@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
+import anki.collection  # noqa: F401  # load before anki.config; it imports collection
 import anki.lang
 from anki.config import Config
 
@@ -443,3 +444,43 @@ def test_deck_options_mode_switch_sets_the_main_window_mode(
         assert mediasrv.set_advanced_ui() == b""
     assert calls == [True, False]
     assert mediasrv.set_advanced_ui in mediasrv.post_handler_list
+
+
+def test_loading_a_collection_redraws_the_toolbar_with_the_mode_switch(
+    monkeypatch: Any,
+) -> None:
+    """The toolbar is first drawn before the collection is open, when the
+    mode switch has nowhere to write; loading a collection must draw it
+    again so the switch appears (spec ui.mode-switch)."""
+    import aqt.main
+    import aqt.sidecar_recovery
+    from aqt.toolbar import Toolbar
+
+    web = MagicMock()
+    mw = cast(
+        Any,
+        SimpleNamespace(
+            col=None,
+            advanced_ui=lambda: False,
+            set_advanced_ui=lambda _advanced: None,
+            _sync_advanced_ui_action=lambda: None,
+            _sync_tools_menu_for_ui_mode=lambda: None,
+            update_undo_actions=lambda: None,
+            apply_collection_options=lambda: None,
+            moveToState=lambda _state: None,
+            _show_review_heatmap_addon_notice=lambda: None,
+            _show_ankiconnect_addon_notice=lambda: None,
+            _show_fsrs_helper_addon_notice=lambda: None,
+        ),
+    )
+    mw.toolbar = Toolbar(mw, web)
+    mw.toolbar.draw()
+    assert 'id="ui-mode"' not in web.stdHtml.call_args.args[0]
+
+    mw._loadCollection = lambda: setattr(mw, "col", object())
+    monkeypatch.setattr(aqt.main.gui_hooks, "collection_did_load", lambda _col: None)
+    monkeypatch.setattr(
+        aqt.sidecar_recovery, "take_and_apply", lambda *_args, **_kwargs: None
+    )
+    assert AnkiQt.loadCollection(mw)
+    assert 'id="ui-mode"' in web.stdHtml.call_args.args[0]

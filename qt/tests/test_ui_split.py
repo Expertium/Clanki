@@ -9,6 +9,7 @@ split in both directions."""
 from __future__ import annotations
 
 import copy
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -23,6 +24,17 @@ from tests.browser_doubles import make_browser
 anki.lang.set_lang("en")
 
 from aqt import ui_split  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def qapp() -> Any:
+    """Keep this module's QApplication alive until the session ends; a later
+    module that creates its own would otherwise not advance animations."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from aqt.qt import QApplication
+
+    return QApplication.instance() or QApplication([])
+
 
 # The default split, restated from the current spec entries
 # (ui.simple-mode-tools-hidden, ui.get-decks-and-get-addons, ui.mode-switch,
@@ -946,3 +958,80 @@ def test_the_simple_bury_help_is_short_and_says_related_cards() -> None:
     # two short paragraphs, not the five-part Advanced text
     assert len(help_text) < 400
     assert help_text.count("\n\n") == 1
+
+
+def _load_collection_window(
+    win: Any, col: ConfigCol, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wire a main window just enough to run `AnkiQt.loadCollection`."""
+    import aqt.main
+    import aqt.sidecar_recovery
+    from aqt.main import AnkiQt
+
+    win.col = None
+    win.advanced_ui = lambda: AnkiQt.advanced_ui(win)
+    win._tools_menu_items = lambda: AnkiQt._tools_menu_items(win)
+    win._sync_advanced_ui_action = lambda: AnkiQt._sync_advanced_ui_action(win)
+    win._sync_tools_menu_for_ui_mode = lambda: AnkiQt._sync_tools_menu_for_ui_mode(win)
+    win._loadCollection = lambda: setattr(win, "col", col)
+    win.update_undo_actions = lambda: None
+    win.apply_collection_options = lambda: None
+    win.toolbar = SimpleNamespace(draw=lambda: None)
+    win.moveToState = lambda _state: None
+    win._show_review_heatmap_addon_notice = lambda: None
+    win._show_ankiconnect_addon_notice = lambda: None
+    win._show_fsrs_helper_addon_notice = lambda: None
+    monkeypatch.setattr(aqt.main.gui_hooks, "collection_did_load", lambda _col: None)
+    monkeypatch.setattr(
+        aqt.sidecar_recovery, "take_and_apply", lambda *_args, **_kwargs: None
+    )
+    # the menus are first built before the collection is open: Simple defaults
+    AnkiQt._sync_advanced_ui_action(win)
+    AnkiQt._sync_tools_menu_for_ui_mode(win)
+    assert AnkiQt.loadCollection(win)
+
+
+def test_loading_an_advanced_collection_syncs_the_advanced_ui_action(
+    qapp: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A collection saved in Advanced mode turns the View action on when it
+    loads, without the user switching modes (spec ui.mode-switch)."""
+    import aqt.forms
+    from aqt.qt import QMainWindow
+
+    win: Any = QMainWindow()
+    win.form = aqt.forms.main.Ui_MainWindow()
+    win.form.setupUi(win)
+    assert not win.form.actionAdvancedUi.isChecked()
+
+    _load_collection_window(win, ConfigCol(advanced=True), monkeypatch)
+
+    assert win.form.actionAdvancedUi.isChecked()
+    assert win.form.actionCreateFiltered in win.form.menuTools.actions()
+
+
+def test_loading_a_collection_with_custom_tools_applies_them_when_menus_sync(
+    qapp: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tools menu is rebuilt from the loaded collection's saved split,
+    not left at the pre-collection Simple defaults (spec
+    ui.split-configurable)."""
+    import aqt.forms
+    from aqt.qt import QMainWindow
+
+    win: Any = QMainWindow()
+    win.form = aqt.forms.main.Ui_MainWindow()
+    win.form.setupUi(win)
+
+    _load_collection_window(
+        win,
+        ConfigCol(
+            False, {"main.tools.check_database": True, "main.tools.study_deck": False}
+        ),
+        monkeypatch,
+    )
+
+    actions = win.form.menuTools.actions()
+    assert win.form.actionFullDatabaseCheck in actions
+    assert win.form.actionStudyDeck not in actions
+    assert not win.form.actionAdvancedUi.isChecked()

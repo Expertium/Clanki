@@ -1277,3 +1277,47 @@ def test_the_sync_after_an_algorithm_change_does_not_ask_for_a_full_sync(
 
     assert seen[0]["ask_for_full_sync"] is False
     assert "ask_for_full_sync" not in seen[1]
+
+
+# Pins spec/ui.md#ui.close-off-main-thread
+def test_closing_the_profile_waits_for_a_running_collection_task(monkeypatch) -> None:
+    """A background task already using the collection must finish before
+    the close starts, rather than the close racing it and failing with
+    CollectionNotOpen (spec ui.close-off-main-thread)."""
+    from aqt.taskman import TaskManager
+
+    monkeypatch.setattr(aqt.main, "dev_mode", False)
+    col = _ClosingCollection()
+    mw, _progress, _taskman, _done = _closing_mw(col)
+    mw.weakref = lambda: mw  # type: ignore[method-assign]
+    taskman = TaskManager(mw)
+    mw.taskman = taskman  # type: ignore[assignment]
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def collection_task() -> None:
+        started.set()
+        assert release.wait(timeout=10)
+        # the task reaches the end while the collection is still usable
+        col.calls.append("task finished")
+
+    taskman.run_in_background(collection_task)
+    assert started.wait(timeout=10)
+
+    mw._unloadCollection(lambda: None)
+
+    # the running task still owns the collection: close has not begun
+    assert col.calls == []
+    release.set()
+    deadline = time.monotonic() + 10
+    while "await backup" not in col.calls and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert col.calls == [
+        "task finished",
+        "pragma main.quick_check",
+        "backup",
+        "close",
+        "await backup",
+    ]

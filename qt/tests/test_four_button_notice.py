@@ -561,3 +561,42 @@ def test_the_fleeing_button_cannot_be_reached_with_the_keyboard(
     assert area.button.focusPolicy() == Qt.FocusPolicy.NoFocus
     assert area.button.isDefault() is False
     assert area.button.autoDefault() is False
+
+
+def test_a_notice_that_fails_after_showing_is_not_marked_as_shown(
+    mw: FakeMainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shown flag goes on only once the dialog is on screen: one that
+    failed to build or lay out must not count as shown (spec
+    review.four-button-notice)."""
+
+    def fail_start_above(self: object, _widget: object) -> None:
+        raise RuntimeError("layout failed")
+
+    monkeypatch.setattr(notice._FleeArea, "start_above", fail_start_above)
+    with pytest.raises(RuntimeError, match="layout failed"):
+        notice.show(mw.as_anki_qt())
+    for dialog in mw.deleted_later:
+        dialog.hide()
+
+    assert notice.SHOWN_KEY not in mw.pm.meta
+    assert mw.pm.saves == 0
+    assert notice.should_show(mw.as_anki_qt())
+
+
+def test_a_notice_that_fails_to_build_is_not_marked_as_shown(
+    mw: FakeMainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure before the dialog exists leaves the notice unshown, so it
+    appears again next time (spec review.four-button-notice)."""
+
+    def fail_html() -> str:
+        raise RuntimeError("build failed")
+
+    monkeypatch.setattr(notice, "_notice_html", fail_html)
+    with pytest.raises(RuntimeError, match="build failed"):
+        notice.show(mw.as_anki_qt())
+
+    assert notice.SHOWN_KEY not in mw.pm.meta
+    assert mw.pm.saves == 0
+    assert notice.should_show(mw.as_anki_qt())
