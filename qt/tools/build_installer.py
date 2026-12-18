@@ -81,10 +81,11 @@ def prune_webengine_locales(out_dir: Path) -> None:
             pak.unlink()
 
 
-def remove_visualstudio_debug_info(out_dir: Path) -> None:
-    src_dir = get_briefcase_sources_path(out_dir)
-    (src_dir / "Anki.pdb").unlink(missing_ok=True)
-    (src_dir / "Anki.exe.metagen").unlink(missing_ok=True)
+def remove_visualstudio_debug_info(out_dir: Path, portable: bool = False) -> None:
+    src_dir = get_briefcase_sources_path(out_dir, portable=portable)
+    executable_name = PORTABLE_FORMAL_NAME if portable else "Anki"
+    for name in (f"{executable_name}.pdb", f"{executable_name}.exe.metagen"):
+        (src_dir / name).unlink(missing_ok=True)
 
 
 def get_briefcase_template_path() -> Path:
@@ -373,7 +374,7 @@ def build(args: argparse.Namespace) -> None:
         env=get_briefcase_environ(),
     )
     prune_webengine_locales(output_dir)
-    remove_visualstudio_debug_info(output_dir)
+    remove_visualstudio_debug_info(output_dir, portable=args.portable)
     repair_macos_anki_audio_layout(output_dir, portable=args.portable)
     if mpv_dir := getattr(args, "mpv_dir", None):
         install_mingw_mpv_into_bundle(output_dir, Path(mpv_dir), portable=args.portable)

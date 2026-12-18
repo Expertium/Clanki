@@ -37,6 +37,7 @@ from tools.build_installer import (
     normalize_wheel_path,
     package,
     package_portable_archive,
+    remove_visualstudio_debug_info,
     repair_macos_anki_audio_layout,
 )
 
@@ -173,6 +174,30 @@ def test_portable_sources_path(monkeypatch, tmp_path: Path) -> None:
         / "Contents"
         / "Resources"
     )
+
+
+@pytest.mark.parametrize(
+    "portable, executable",
+    [(False, "Anki"), (True, PORTABLE_FORMAL_NAME)],
+)
+def test_remove_visualstudio_debug_info_uses_actual_executable_name(
+    monkeypatch, tmp_path: Path, portable: bool, executable: str
+) -> None:
+    monkeypatch.setattr("sys.platform", "win32")
+    src_dir = get_briefcase_sources_path(tmp_path, portable=portable)
+    src_dir.mkdir(parents=True)
+    for name in (
+        f"{executable}.pdb",
+        f"{executable}.exe.metagen",
+        f"{executable}.exe",
+    ):
+        (src_dir / name).touch()
+
+    remove_visualstudio_debug_info(tmp_path, portable=portable)
+
+    assert (src_dir / f"{executable}.exe").exists()
+    assert not (src_dir / f"{executable}.pdb").exists()
+    assert not (src_dir / f"{executable}.exe.metagen").exists()
 
 
 @pytest.mark.parametrize(
