@@ -83,7 +83,7 @@ def prune_webengine_locales(out_dir: Path) -> None:
 
 def remove_visualstudio_debug_info(out_dir: Path, portable: bool = False) -> None:
     src_dir = get_briefcase_sources_path(out_dir, portable=portable)
-    executable_name = PORTABLE_FORMAL_NAME if portable else "Anki"
+    executable_name = PORTABLE_FORMAL_NAME if portable else app_formal_name()
     for name in (f"{executable_name}.pdb", f"{executable_name}.exe.metagen"):
         (src_dir / name).unlink(missing_ok=True)
 

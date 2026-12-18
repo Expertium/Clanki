@@ -17,6 +17,7 @@ from tools.build_installer import (
     PORTABLE_FORMAL_NAME,
     PORTABLE_MARKER,
     _find_fcitx_file,
+    app_formal_name,
     build,
     bundle_fcitx,
     export_constraints,
@@ -178,7 +179,7 @@ def test_portable_sources_path(monkeypatch, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "portable, executable",
-    [(False, "Anki"), (True, PORTABLE_FORMAL_NAME)],
+    [(False, app_formal_name()), (True, PORTABLE_FORMAL_NAME)],
 )
 def test_remove_visualstudio_debug_info_uses_actual_executable_name(
     monkeypatch, tmp_path: Path, portable: bool, executable: str

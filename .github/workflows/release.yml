@@ -375,7 +375,7 @@ jobs:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: anki-signing
           certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE_NAME }}
-          files: ${{ github.workspace }}\out\installer\build\anki\windows\visualstudio\x64\Release\Anki.exe
+          files: ${{ github.workspace }}\out\installer\build\anki\windows\visualstudio\x64\Release\Clanki.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -384,16 +384,16 @@ jobs:
         if: inputs.sign == true
         shell: pwsh
         run: |
-          $sig = Get-AuthenticodeSignature "out\installer\build\anki\windows\visualstudio\x64\Release\Anki.exe"
+          $sig = Get-AuthenticodeSignature "out\installer\build\anki\windows\visualstudio\x64\Release\Clanki.exe"
           if ($sig.Status -ne "Valid") {
-            Write-Error "Anki.exe signature status: $($sig.Status)"
+            Write-Error "Clanki.exe signature status: $($sig.Status)"
             exit 1
           }
-          Write-Host "Anki.exe signed successfully: $($sig.SignerCertificate.Subject)"
+          Write-Host "Clanki.exe signed successfully: $($sig.SignerCertificate.Subject)"
 
       - name: Package installer
         # NOTE: we bypass the build system here to ensure installer:build is not run again (e.g. due to submodule clones),
-        # which will remove the Anki.exe signature
+        # which will remove the Clanki.exe signature
         run: out\pyenv\scripts\python.exe qt\tools\build_installer.py --version ${{ needs.prepare.outputs.pep440_version }} package
 
       - name: Sign MSI
@@ -551,7 +551,7 @@ jobs:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: anki-signing
           certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE_NAME }}
-          files: ${{ github.workspace }}\out\installer\build\anki\windows\visualstudio\ARM64\Release\Anki.exe
+          files: ${{ github.workspace }}\out\installer\build\anki\windows\visualstudio\ARM64\Release\Clanki.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -560,12 +560,12 @@ jobs:
         if: inputs.sign == true
         shell: pwsh
         run: |
-          $sig = Get-AuthenticodeSignature "out\installer\build\anki\windows\visualstudio\ARM64\Release\Anki.exe"
+          $sig = Get-AuthenticodeSignature "out\installer\build\anki\windows\visualstudio\ARM64\Release\Clanki.exe"
           if ($sig.Status -ne "Valid") {
-            Write-Error "Anki.exe signature status: $($sig.Status)"
+            Write-Error "Clanki.exe signature status: $($sig.Status)"
             exit 1
           }
-          Write-Host "Anki.exe signed successfully: $($sig.SignerCertificate.Subject)"
+          Write-Host "Clanki.exe signed successfully: $($sig.SignerCertificate.Subject)"
 
       - name: Sign portable app binary
         if: inputs.sign == true
