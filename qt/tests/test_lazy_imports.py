@@ -103,6 +103,29 @@ def test_aqt_keeps_its_lazy_dialog_module_attributes() -> None:
     assert out.stdout.strip() == "aqt.addcards aqt.browser aqt.stats"
 
 
+def test_aqt_lazily_imports_any_submodule_on_attribute_access() -> None:
+    code = (
+        "import sys\n"
+        "import aqt\n"
+        "assert 'aqt.editor' not in sys.modules\n"
+        "assert aqt.editor.__name__ == 'aqt.editor'\n"
+        "assert aqt.editor_legacy.__name__ == 'aqt.editor_legacy'\n"
+        "assert aqt.forms.__name__ == 'aqt.forms'\n"
+        "try:\n"
+        "    aqt.no_such_module\n"
+        "except AttributeError:\n"
+        "    print('ok')\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    assert out.stdout.strip() == "ok"
+
+
 def test_reviewer_does_not_import_the_browser_package() -> None:
     code = (
         "import sys\n"

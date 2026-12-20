@@ -364,10 +364,15 @@ _LAZY_DIALOG_MODULES = {
 
 
 def __getattr__(name: str) -> Any:
-    module_name = _LAZY_DIALOG_MODULES.get(name)
-    if module_name is None:
+    if name.startswith("_"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module = importlib.import_module(module_name)
+    module_name = _LAZY_DIALOG_MODULES.get(name, f"{__name__}.{name}")
+    try:
+        module = importlib.import_module(module_name)
+    except ModuleNotFoundError as err:
+        if err.name not in (module_name, f"{__name__}.{name}"):
+            raise
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
     globals()[name] = module
     return module
 
