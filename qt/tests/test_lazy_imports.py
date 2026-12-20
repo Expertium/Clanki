@@ -130,6 +130,33 @@ def test_aqt_lazily_imports_any_submodule_on_attribute_access() -> None:
     assert out.stdout.strip() == "ok"
 
 
+def test_aqt_submodule_import_errors_are_not_masked() -> None:
+    code = (
+        "import os, tempfile\n"
+        "import aqt\n"
+        "with tempfile.TemporaryDirectory() as tmp:\n"
+        "    probe = os.path.join(tmp, 'missing_dependency_probe.py')\n"
+        "    with open(probe, 'w', encoding='utf-8') as f:\n"
+        "        f.write('import definitely_missing_dependency\\n')\n"
+        "    aqt.__path__.insert(0, tmp)\n"
+        "    try:\n"
+        "        getattr(aqt, 'missing_dependency_probe')\n"
+        "    except ModuleNotFoundError as err:\n"
+        "        assert err.name == 'definitely_missing_dependency', err.name\n"
+        "        print('ok')\n"
+        "    else:\n"
+        "        raise AssertionError('expected ModuleNotFoundError')\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    assert out.stdout.strip() == "ok"
+
+
 def test_reviewer_does_not_import_the_browser_package() -> None:
     code = (
         "import sys\n"
