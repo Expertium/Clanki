@@ -7,8 +7,9 @@ on:
     types: [completed]
 
 # Delete all coverage-baseline caches except the newest one. The regression
-# check fails if no baseline is available, so cache eviction cannot silently
-# disable it.
+# check fails on a missing baseline unless --allow-missing-baseline is passed;
+# PR CI passes it only for PRs explicitly labeled
+# `coverage-baseline-bootstrap` as a one-off bootstrap exception.
 permissions:
   actions: write
 

@@ -437,6 +437,14 @@ intervals and queue) plus property tests are a genuinely strong behavior lock.
 
 # Local overrides for this machine
 
+- **Do not run shell commands on Windows when avoidable** (Andrew, 2026-12-20):
+  prefer the file edit/read/grep tools, batch commands, and use the shell only
+  when a command is genuinely required. A script that launches a console
+  program (`gh`, `git`, `taskkill`, ...) from a hidden parent must pass
+  `CREATE_NO_WINDOW` (`creationflags=subprocess.CREATE_NO_WINDOW` in Python);
+  otherwise every child opens a visible CMD window that flashes and interrupts
+  typing. That was the cause of the repeated `gh.exe` flashes on 2026-12-20
+  (the PR review workers spawned `gh` without it).
 - The "Testing with the user's collection" section below is inherited from the
   JSchoreels fork and names a **macOS** path
   (`/Users/jschoreels/Library/Application Support/Anki2/...`). That path does not

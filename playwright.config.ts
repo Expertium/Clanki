@@ -7,6 +7,8 @@ const MEDIASRV_PORT = process.env.ANKI_API_PORT ?? "40000";
 const ANKI_E2E_SEED_REVIEW_CARDS = process.env.ANKI_E2E_SEED_REVIEW_CARDS ?? "";
 const ANKI_E2E_FAKE_RWKV_BACKEND = process.env.ANKI_E2E_FAKE_RWKV_BACKEND ?? "";
 const ANKI_E2E_SEED_REVIEWS_PER_CARD = process.env.ANKI_E2E_SEED_REVIEWS_PER_CARD ?? "";
+const OUTPUT_DIR = process.env.ANKI_E2E_OUTPUT_DIR ?? "./out/e2e-report/";
+const HTML_REPORT_DIR = process.env.ANKI_E2E_HTML_DIR ?? "out/e2e-report";
 
 const PYENV_PYTHON = process.platform === "win32"
     ? "out\\pyenv\\Scripts\\python.exe"
@@ -14,13 +16,14 @@ const PYENV_PYTHON = process.platform === "win32"
 
 export default defineConfig({
     testDir: "./ts/tests/e2e",
-    outputDir: "./out/e2e-report/",
+    testIgnore: /[\\/]state[\\/]/,
+    outputDir: OUTPUT_DIR,
     fullyParallel: false,
     workers: 1,
     forbidOnly: !!process.env.CI,
     retries: 0,
     reporter: process.env.CI
-        ? [["github"], ["html", { open: "never", outputFolder: "out/e2e-report" }]]
+        ? [["github"], ["html", { open: "never", outputFolder: HTML_REPORT_DIR }]]
         : "list",
     use: {
         baseURL: `http://127.0.0.1:${MEDIASRV_PORT}`,
