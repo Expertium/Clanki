@@ -95,6 +95,12 @@ test-e2e ui='': _install-playwright-browsers
     {{ ninja }} pyenv ts:generated pylib qt
     {{ playwright_env }} {{ yarn }} test:e2e {{ ui }}
 
+# Run the ultrafast mocked-state end-to-end tests. No Anki process is started.
+[arg("ui", long="ui", value="--ui")]
+test-e2e-state ui='': _install-playwright-browsers
+    {{ ninja }} sveltekit
+    {{ playwright_env }} {{ yarn }} test:e2e:state {{ ui }}
+
 [private]
 _test:
     {{ ninja }} check:rust_test check:pytest check:vitest

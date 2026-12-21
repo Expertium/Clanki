@@ -5,15 +5,18 @@
 Compare line coverage percentages between a baseline and the current run.
 
 Usage:
-    check-coverage-regression <baseline-dir> <current-dir>
+    check-coverage-regression [--allow-missing-baseline] <baseline-dir> <current-dir>
 
     baseline-dir  Directory containing coverage-summary.json files from main
                   (e.g. out/coverage-baseline)
     current-dir   Directory containing coverage-summary.json files from the
                   current PR run (e.g. out/coverage)
 
-Exits with code 1 if any stack's line coverage is below the baseline, or code 2
-if a required coverage summary is missing.
+    Exits with code 1 if any stack's line coverage is below the baseline, or code 2
+    if a required coverage summary is missing. A missing baseline is also code 2
+    unless --allow-missing-baseline is passed; PR CI passes that flag only for
+    PRs explicitly labeled `coverage-baseline-bootstrap` as a one-off bootstrap
+    exception.
 
 Tolerance: 0.20% — small decreases within this margin are ignored to absorb
 instrumentation noise across runs. Anything beyond this is treated as a
@@ -69,12 +72,18 @@ def load_pct(directory: Path, stack: Stack) -> float | None:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <baseline-dir> <current-dir>", file=sys.stderr)
+    args = sys.argv[1:]
+    allow_missing_baseline = "--allow-missing-baseline" in args
+    positional = [arg for arg in args if arg != "--allow-missing-baseline"]
+    if len(positional) != 2:
+        print(
+            f"Usage: {sys.argv[0]} [--allow-missing-baseline] <baseline-dir> <current-dir>",
+            file=sys.stderr,
+        )
         return 2
 
-    baseline_dir = Path(sys.argv[1])
-    current_dir = Path(sys.argv[2])
+    baseline_dir = Path(positional[0])
+    current_dir = Path(positional[1])
 
     regressions: list[str] = []
 
@@ -83,13 +92,21 @@ def main() -> int:
         baseline_pct = load_pct(baseline_dir, stack)
         current_pct = load_pct(current_dir, stack)
 
-        if baseline_pct is None or current_pct is None:
-            missing = baseline_dir if baseline_pct is None else current_dir
+        if current_pct is None:
             print(
-                f"[{name}] coverage-summary.json not found in {missing}",
+                f"[{name}] coverage-summary.json not found in {current_dir}",
                 file=sys.stderr,
             )
             return 2
+        if baseline_pct is None:
+            if not allow_missing_baseline:
+                print(
+                    f"[{name}] coverage-summary.json not found in {baseline_dir}",
+                    file=sys.stderr,
+                )
+                return 2
+            print(f"[{name}] no baseline available; skipping regression check")
+            continue
 
         delta = current_pct - baseline_pct
         if delta < -TOLERANCE:
