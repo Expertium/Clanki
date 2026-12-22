@@ -121,3 +121,19 @@ fn io_notetype_if_valid(nt: Arc<Notetype>) -> Result<Arc<Notetype>> {
     }
     Ok(nt)
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn image_occlusion_notetype_creation_and_lookup_errors() {
+        let mut col = Collection::new();
+        col.add_image_occlusion_notetype().unwrap();
+        col.add_image_occlusion_notetype().unwrap();
+        let nt = col.get_first_io_notetype().unwrap().unwrap();
+        assert!(col.get_io_notetype_by_id(nt.id).is_ok());
+        assert!(col.get_io_notetype_by_id(NotetypeId(99999)).is_err());
+        assert!(col.get_io_notetype_by_id(NotetypeId(1)).is_err());
+    }
+}

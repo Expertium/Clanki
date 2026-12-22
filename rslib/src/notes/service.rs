@@ -364,6 +364,13 @@ mod test {
         let nid = response.note_id;
         let note2 = NotesService::get_note(&mut col, anki_proto::notes::NoteId { nid })?;
         assert_eq!(nid, note2.id);
+        let notes = NotesService::get_notes(
+            &mut col,
+            anki_proto::notes::NoteIds {
+                note_ids: vec![nid, nid],
+            },
+        )?;
+        assert_eq!(notes.notes.len(), 1);
 
         assert_matches!(
             NotesService::get_note(&mut col, anki_proto::notes::NoteId { nid: 0 }),

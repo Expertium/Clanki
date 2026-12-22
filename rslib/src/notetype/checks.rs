@@ -133,14 +133,26 @@ mod test {
         };
         nt.add_field("baz");
         nt.add_template(card_type, "<img src=baz>", "<img src={{baz}}>");
+        nt.add_template("bar2", "<img src={{baz}}>", "<img src=baz>");
 
         let templates = media_field_referencing_templates(once(&nt));
 
-        let expected = Template {
-            notetype,
-            card_type,
-            front: false,
-        };
-        assert_eq!(templates, &[expected]);
+        let expected = [
+            Template {
+                notetype,
+                card_type,
+                front: false,
+            },
+            Template {
+                notetype,
+                card_type: "bar2",
+                front: true,
+            },
+        ];
+        assert_eq!(templates, &expected);
+
+        let mut buf = String::new();
+        write_template_report(&mut buf, &templates, &Collection::new().tr);
+        assert!(!buf.is_empty());
     }
 }

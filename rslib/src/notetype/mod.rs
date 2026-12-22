@@ -889,4 +889,72 @@ mod test {
             "{{^NewText}}{{cloze:NewText}}{{/NewText}}"
         );
     }
+
+    #[test]
+    fn prepare_for_update_validation_covers_error_paths() {
+        let mut empty = Notetype::default();
+        assert!(empty.prepare_for_update(None, false).is_err());
+
+        let mut no_template = Notetype {
+            name: "NoTemplate".into(),
+            ..Default::default()
+        };
+        no_template.add_field("Front");
+        assert!(no_template.prepare_for_update(None, false).is_err());
+
+        let mut unnamed = Notetype::default();
+        unnamed.add_field("Front");
+        unnamed.add_template("Card 1", "{{Front}}", "{{Front}}");
+        assert!(unnamed.prepare_for_update(None, false).is_err());
+
+        let mut duplicate = Notetype {
+            name: "Duplicate".into(),
+            ..Default::default()
+        };
+        duplicate.add_field("Front");
+        duplicate.add_template("Card 1", "{{Front}}", "{{Front}}");
+        duplicate.add_template("Card 2", "{{Front}}", "{{Back}}");
+        assert!(duplicate.prepare_for_update(None, false).is_err());
+
+        let mut parse_error = Notetype {
+            name: "ParseError".into(),
+            ..Default::default()
+        };
+        parse_error.add_field("Front");
+        parse_error.add_template("Card 1", "{{#Front}}{{/Missing}}", "{{Front}}");
+        assert!(parse_error.prepare_for_update(None, false).is_err());
+
+        let mut no_front_field = Notetype {
+            name: "NoFrontField".into(),
+            ..Default::default()
+        };
+        no_front_field.add_field("Front");
+        no_front_field.add_template("Card 1", "plain text", "{{Front}}");
+        assert!(no_front_field.prepare_for_update(None, false).is_err());
+
+        let mut unknown_field = Notetype {
+            name: "UnknownField".into(),
+            ..Default::default()
+        };
+        unknown_field.add_field("Front");
+        unknown_field.add_template("Card 1", "{{Missing}}", "{{Front}}");
+        assert!(unknown_field.prepare_for_update(None, false).is_err());
+
+        let mut cloze_missing = cloze_notetype();
+        cloze_missing.name = "ClozeMissing".into();
+        cloze_missing.add_field("Text");
+        cloze_missing.add_template("Cloze", "{{Text}}", "{{Text}}");
+        assert!(cloze_missing.prepare_for_update(None, false).is_err());
+
+        let mut with_card_tag = Notetype {
+            name: "CardTag".into(),
+            ..Default::default()
+        };
+        with_card_tag.add_field("Front");
+        with_card_tag.fields[0].ord = Some(9);
+        with_card_tag.add_template("Card 1", "{{Card}} {{Front}}", "{{Front}}");
+        with_card_tag.add_template("Card 2", "{{Card}} {{Front}}", "{{Front}}");
+        with_card_tag.prepare_for_update(None, false).unwrap();
+        assert_eq!(with_card_tag.config.sort_field_idx, 0);
+    }
 }

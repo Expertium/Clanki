@@ -240,6 +240,81 @@ impl crate::services::NotetypesService for Collection {
     }
 }
 
+#[cfg(test)]
+mod test {
+    use anki_proto::notetypes::GetChangeNotetypeInfoRequest;
+    use anki_proto::notetypes::GetNotetypesLegacyRequest;
+    use anki_proto::notetypes::RestoreNotetypeToStockRequest;
+
+    use super::*;
+    use crate::prelude::*;
+    use crate::services::NotetypesService;
+
+    #[test]
+    #[allow(unused_must_use)]
+    fn notetype_service_wrappers_cover_legacy_and_stock_paths() -> Result<()> {
+        let mut col = Collection::new();
+        let basic = col.get_notetype_by_name("Basic")?.unwrap();
+        let cloze = col.get_notetype_by_name("Cloze")?.unwrap();
+        let legacy = NotetypesService::get_notetype_legacy(
+            &mut col,
+            anki_proto::notetypes::NotetypeId { ntid: basic.id.0 },
+        )?;
+        assert!(!legacy.json.is_empty());
+        assert!(NotetypesService::get_notetype_legacy(
+            &mut col,
+            anki_proto::notetypes::NotetypeId { ntid: 999_999 },
+        )
+        .is_err());
+        let list = NotetypesService::get_notetypes_legacy(
+            &mut col,
+            GetNotetypesLegacyRequest {
+                ntids: vec![basic.id.0, 999_999],
+            },
+        )?;
+        let parsed: Vec<serde_json::Value> = serde_json::from_slice(&list.json)?;
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed[1].is_null());
+
+        let field_names = NotetypesService::get_field_names(
+            &mut col,
+            anki_proto::notetypes::NotetypeId { ntid: basic.id.0 },
+        )?;
+        assert!(!field_names.vals.is_empty());
+        let cloze_ords = NotetypesService::get_cloze_field_ords(
+            &mut col,
+            anki_proto::notetypes::NotetypeId { ntid: cloze.id.0 },
+        )?;
+        assert_eq!(cloze_ords.ords, vec![0]);
+        let info = NotetypesService::get_change_notetype_info(
+            &mut col,
+            GetChangeNotetypeInfoRequest {
+                old_notetype_id: basic.id.0,
+                new_notetype_id: cloze.id.0,
+            },
+        )?;
+        assert_eq!(info.old_notetype_name, "Basic");
+        NotetypesService::restore_notetype_to_stock(
+            &mut col,
+            RestoreNotetypeToStockRequest {
+                notetype_id: Some(anki_proto::notetypes::NotetypeId { ntid: basic.id.0 }),
+                force_kind: None,
+            },
+        )?;
+        assert!(NotetypesService::restore_notetype_to_stock(
+            &mut col,
+            RestoreNotetypeToStockRequest {
+                notetype_id: None,
+                force_kind: Some(999),
+            },
+        )
+        .is_err());
+        let proto: anki_proto::notetypes::Notetype = (*basic).clone().into();
+        assert_eq!(proto.name, "Basic");
+        Ok(())
+    }
+}
+
 impl From<anki_proto::notetypes::Notetype> for Notetype {
     fn from(n: anki_proto::notetypes::Notetype) -> Self {
         Notetype {

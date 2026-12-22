@@ -50,3 +50,47 @@ impl crate::services::LinksService for Collection {
         Ok(help_page_to_link(HelpPage::try_from(input.page).unwrap_or(HelpPage::Index)).into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_page_links_cover_all_variants() {
+        let pages = [
+            HelpPage::NoteType,
+            HelpPage::Browsing,
+            HelpPage::BrowsingFindAndReplace,
+            HelpPage::BrowsingNotesMenu,
+            HelpPage::KeyboardShortcuts,
+            HelpPage::Editing,
+            HelpPage::AddingCardAndNote,
+            HelpPage::AddingANoteType,
+            HelpPage::Latex,
+            HelpPage::Preferences,
+            HelpPage::Index,
+            HelpPage::Templates,
+            HelpPage::FilteredDeck,
+            HelpPage::Importing,
+            HelpPage::CustomizingFields,
+            HelpPage::DeckOptions,
+            HelpPage::EditingFeatures,
+            HelpPage::FullScreenIssue,
+            HelpPage::CardTypeTemplateError,
+            HelpPage::CardTypeDuplicate,
+            HelpPage::CardTypeNoFrontField,
+            HelpPage::CardTypeMissingCloze,
+            HelpPage::Troubleshooting,
+        ];
+        for page in pages {
+            assert!(help_page_to_link(page).starts_with(HELP_SITE));
+        }
+        let mut col = Collection::new();
+        let link = crate::services::LinksService::help_page_link(
+            &mut col,
+            anki_proto::links::HelpPageLinkRequest { page: 999 },
+        )
+        .unwrap();
+        assert!(link.val.starts_with(HELP_SITE));
+    }
+}

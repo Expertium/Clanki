@@ -737,7 +737,8 @@ pub(in crate::import_export) mod test {
         );
         // pick up from first line
         assert_eq!(metadata!(col, "foo\tbar\n").delimiter(), Delimiter::Tab);
-        // no header and no recognizable delimiter in content → last-resort Space
+        // no header and no recognizable delimiter in content → last-resort
+        // Space
         assert_eq!(metadata!(col, "foobar\n").delimiter(), Delimiter::Space);
         // override with provided
         assert_eq!(
@@ -919,5 +920,80 @@ pub(in crate::import_export) mod test {
             metadata!(col, "#separator:\t|,:\n").delimiter(),
             Delimiter::Tab
         );
+    }
+
+    #[test]
+    fn should_parse_all_column_scope_and_resolution_directives() {
+        let mut col = Collection::new();
+        let meta = metadata!(
+            col,
+            "#notetype column:1\n#deck column:2\n#tags column:3\n#guid column:4\n\
+             #match scope:notetype\n#if matches:update current\nfoo,bar,baz,qux,extra\n"
+        );
+        assert!(matches!(
+            meta.notetype,
+            Some(CsvNotetype::NotetypeColumn(1))
+        ));
+        assert!(matches!(meta.deck, Some(CsvDeck::DeckColumn(2))));
+        assert_eq!(meta.tags_column, 3);
+        assert_eq!(meta.guid_column, 4);
+        assert_eq!(meta.match_scope, MatchScope::Notetype as i32);
+        assert_eq!(meta.dupe_resolution, DupeResolution::Update as i32);
+
+        let meta = metadata!(
+            col,
+            "#match scope:notetype + deck\n#if matches:keep both\nfoo,bar\n"
+        );
+        assert_eq!(meta.match_scope, MatchScope::NotetypeAndDeck as i32);
+        assert_eq!(meta.dupe_resolution, DupeResolution::Duplicate as i32);
+
+        let meta = metadata!(
+            col,
+            "#match scope:unknown\n#if matches:unknown\n#tags column:bad\nfoo,bar\n"
+        );
+        assert!(matches!(
+            DupeResolution::from_text("keep current"),
+            Some(DupeResolution::Preserve)
+        ));
+        assert!(DupeResolution::from_text("other").is_none());
+        assert!(MatchScope::from_text("notetype").is_some());
+        assert!(MatchScope::from_text("notetype + deck").is_some());
+        assert!(MatchScope::from_text("other").is_none());
+        let _ = meta;
+
+        let dir = tempfile::tempdir().unwrap();
+        let empty_path = dir.path().join("empty.csv");
+        std::fs::write(&empty_path, "").unwrap();
+        let err = col
+            .get_csv_metadata(empty_path.to_str().unwrap(), None, None, None, None)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            AnkiError::ImportError {
+                source: ImportError::EmptyFile,
+                ..
+            }
+        ));
+
+        let _ = col
+            .get_reader_metadata(
+                Cursor::new(b"#deck column:1\nfoo".as_slice()),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+        let meta = col
+            .get_reader_metadata(
+                Cursor::new(b"#html:true\n<b>x</b>".as_slice()),
+                None,
+                None,
+                None,
+                Some(false),
+            )
+            .unwrap();
+        assert!(!meta.is_html);
     }
 }

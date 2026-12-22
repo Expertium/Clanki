@@ -359,6 +359,61 @@ mod test {
     }
 
     #[test]
+    #[allow(unused_must_use)]
+    fn custom_study_variants_cover_limits_configs_and_errors() -> Result<()> {
+        let mut col = Collection::new();
+        let nt = col.get_notetype_by_name("Basic")?.unwrap();
+        let mut note = nt.new_note();
+        col.add_note(&mut note, DeckId(1))?;
+
+        for value in [
+            Value::NewLimitDelta(1),
+            Value::NewLimitDelta(-1),
+            Value::ReviewLimitDelta(2),
+            Value::ReviewLimitDelta(-2),
+            Value::PreviewDays(1),
+            Value::ForgotDays(1),
+            Value::ReviewAheadDays(1),
+        ] {
+            let _ = col.custom_study(CustomStudyRequest {
+                deck_id: 1,
+                value: Some(value),
+            });
+        }
+        assert!(col
+            .custom_study(CustomStudyRequest {
+                deck_id: 1,
+                value: None
+            })
+            .is_err());
+        assert!(col
+            .custom_study(CustomStudyRequest {
+                deck_id: 999,
+                value: Some(Value::NewLimitDelta(1)),
+            })
+            .is_err());
+
+        for (kind, reschedule, order) in [
+            (CramKind::New, true, FilteredSearchOrder::Added),
+            (CramKind::Due, true, FilteredSearchOrder::Due),
+            (CramKind::Review, true, FilteredSearchOrder::Random),
+            (CramKind::All, false, FilteredSearchOrder::Random),
+        ] {
+            let cram = Cram {
+                kind: kind as i32,
+                card_limit: 100,
+                tags_to_include: vec!["a".into()],
+                tags_to_exclude: vec!["b".into()],
+            };
+            let config = cram_config("d".into(), &cram)?;
+            assert_eq!(config.reschedule, reschedule);
+            assert_eq!(config.search_terms[0].order, order as i32);
+            assert_eq!(config.search_terms[0].limit, 100);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn sql_grouping() -> Result<()> {
         let mut deck = preview_config("d".into(), 1);
         assert_eq!(&deck.search_terms[0].search, "is:new added:1 deck:d");

@@ -826,4 +826,129 @@ mod test {
         // other deck, should be unchanged
         assert_eq!(notes[1].fields()[1], "old");
     }
+
+    #[test]
+    fn should_cover_foreign_notetypes_cards_guids_and_errors() {
+        let mut col = Collection::new();
+        let existing = NoteAdder::basic(&mut col)
+            .fields(&["Existing", "Back"])
+            .add(&mut col);
+        let mut data = ForeignData {
+            default_deck: NameOrId::Name("Imported Deck".to_string()),
+            default_notetype: NameOrId::Name("Basic".to_string()),
+            dupe_resolution: DupeResolution::Update,
+            ..Default::default()
+        };
+        data.notetypes.push(ForeignNotetype {
+            name: "Custom".to_string(),
+            fields: vec!["Question".to_string(), "Answer".to_string()],
+            templates: vec![ForeignTemplate {
+                name: "Card 1".to_string(),
+                qfmt: "{{Question}}".to_string(),
+                afmt: "{{FrontSide}}<hr id=answer>{{Answer}}".to_string(),
+            }],
+            is_cloze: false,
+        });
+        // missing deck
+        data.notes.push(ForeignNote {
+            fields: vec![Some("missing deck".to_string())],
+            notetype: NameOrId::Name("Basic".to_string()),
+            deck: NameOrId::Id(99999),
+            ..Default::default()
+        });
+        // missing notetype
+        data.notes.push(ForeignNote {
+            fields: vec![Some("missing notetype".to_string())],
+            notetype: NameOrId::Name("NoSuch".to_string()),
+            deck: NameOrId::Id(1),
+            ..Default::default()
+        });
+        // empty first field
+        data.notes.push(ForeignNote {
+            fields: vec![Some(String::new())],
+            notetype: NameOrId::Name("Basic".to_string()),
+            deck: NameOrId::Id(1),
+            ..Default::default()
+        });
+        // new custom notetype, new named deck, tags and foreign cards
+        data.notes.push(ForeignNote {
+            guid: "guid-custom".to_string(),
+            fields: vec![Some("Question 1".to_string()), Some("Answer 1".to_string())],
+            tags: Some(vec!["imported".to_string()]),
+            notetype: NameOrId::Name("Custom".to_string()),
+            deck: NameOrId::Name("Another Deck".to_string()),
+            cards: vec![ForeignCard {
+                due: 0,
+                interval: 5,
+                ease_factor: 2.5,
+                reps: 2,
+                lapses: 1,
+            }],
+        });
+        // conflicting notetype for existing guid
+        data.notes.push(ForeignNote {
+            guid: existing.guid.clone(),
+            fields: vec![Some("Conflicting".to_string()), Some("x".to_string())],
+            notetype: NameOrId::Name("Custom".to_string()),
+            deck: NameOrId::Id(1),
+            ..Default::default()
+        });
+        // identical guid duplicate
+        data.notes.push(ForeignNote {
+            guid: existing.guid.clone(),
+            fields: vec![Some("Existing".to_string()), Some("Back".to_string())],
+            notetype: NameOrId::Name("Basic".to_string()),
+            deck: NameOrId::Id(1),
+            ..Default::default()
+        });
+        // updated guid duplicate
+        data.notes.push(ForeignNote {
+            guid: existing.guid.clone(),
+            fields: vec![Some("Existing".to_string()), Some("Changed".to_string())],
+            notetype: NameOrId::Name("Basic".to_string()),
+            deck: NameOrId::Id(1),
+            ..Default::default()
+        });
+        let progress = col.new_progress_handler();
+        let log = data.import(&mut col, progress).unwrap().output;
+        assert_eq!(log.missing_deck.len(), 1);
+        assert_eq!(log.missing_notetype.len(), 1);
+        assert_eq!(log.empty_first_field.len(), 1);
+        assert_eq!(log.conflicting.len(), 1);
+        assert_eq!(log.duplicate.len(), 1);
+        assert_eq!(log.updated.len(), 1);
+        assert_eq!(log.new.len(), 1);
+
+        // preserve mode with guid duplicate logs a first field match
+        let mut preserve = ForeignData {
+            default_deck: NameOrId::Id(1),
+            default_notetype: NameOrId::Name("Basic".to_string()),
+            dupe_resolution: DupeResolution::Preserve,
+            ..Default::default()
+        };
+        preserve.notes.push(ForeignNote {
+            guid: existing.guid.clone(),
+            fields: vec![Some("Existing".to_string()), Some("Other".to_string())],
+            ..Default::default()
+        });
+        let progress = col.new_progress_handler();
+        let log = preserve.import(&mut col, progress).unwrap().output;
+        assert_eq!(log.first_field_match.len(), 1);
+
+        // duplicate mode with guid duplicate logs a duplicate
+        let mut duplicate = ForeignData {
+            default_deck: NameOrId::Id(1),
+            default_notetype: NameOrId::Name("Basic".to_string()),
+            dupe_resolution: DupeResolution::Duplicate,
+            ..Default::default()
+        };
+        duplicate.notes.push(ForeignNote {
+            guid: existing.guid.clone(),
+            fields: vec![Some("Existing".to_string()), Some("Again".to_string())],
+            ..Default::default()
+        });
+        let progress = col.new_progress_handler();
+        let log = duplicate.import(&mut col, progress).unwrap().output;
+        assert_eq!(log.duplicate.len(), 1);
+    }
 }

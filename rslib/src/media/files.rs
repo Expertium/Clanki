@@ -180,7 +180,8 @@ where
                 .and_then(filename_if_normalized)
                 .map(Cow::into_owned)
         }) {
-            // existing file has same checksum and normalised name, nothing to do
+            // existing file has same checksum and normalised name, nothing to
+            // do
             return Ok(normalised_existing_name.into());
         }
     }
@@ -211,7 +212,8 @@ where
 
 /// Convert foo.jpg into foo-abcde12345679.jpg
 pub(crate) fn add_hash_suffix_to_file_stem(fname: &str, hash: &Sha1Hash) -> String {
-    // when appending a hash to make unique, it will be 40 bytes plus the hyphen.
+    // when appending a hash to make unique, it will be 40 bytes plus the
+    // hyphen.
     let max_len = MAX_MEDIA_FILENAME_LENGTH - 40 - 1;
 
     let (stem, ext) = split_and_truncate_filename(fname, max_len);
@@ -348,8 +350,9 @@ where
         let secs = time::SystemTime::now();
         let times = FileTimes::new().set_accessed(secs).set_modified(secs);
         if let Err(err) = set_file_times(&dst_path, times) {
-            // The libc utimes() call fails on (some? all?) Android devices. Since we don't
-            // do automatic expiry yet, we can safely ignore the error.
+            // The libc utimes() call fails on (some? all?) Android devices.
+            // Since we don't do automatic expiry yet, we can safely
+            // ignore the error.
             if !cfg!(target_os = "android") {
                 return Err(err.into());
             }
@@ -449,6 +452,7 @@ mod test {
             "con_.jpg"
         );
 
+        assert_eq!(normalize_filename("a\u{a0}b.jpg").as_ref(), "a b.jpg");
         assert_eq!(normalize_filename("test.").as_ref(), "test._");
         assert_eq!(normalize_filename("test ").as_ref(), "test _");
 

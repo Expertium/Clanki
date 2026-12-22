@@ -77,3 +77,30 @@ fn maybe_rotate_log(path: &str) -> io::Result<()> {
     // and rotate the primary log
     fs::rename(path, path2)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maybe_rotate_log_rotates_large_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.txt");
+        fs::write(&path, b"small").unwrap();
+        maybe_rotate_log(path.to_str().unwrap()).unwrap();
+        assert!(path.exists());
+
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(LOG_ROTATE_BYTES).unwrap();
+        drop(file);
+        fs::write(dir.path().join("log.txt.1"), b"older").unwrap();
+        maybe_rotate_log(path.to_str().unwrap()).unwrap();
+        assert!(!path.exists());
+        assert_eq!(
+            fs::metadata(dir.path().join("log.txt.1")).unwrap().len(),
+            LOG_ROTATE_BYTES
+        );
+        assert_eq!(fs::read(dir.path().join("log.txt.2")).unwrap(), b"older");
+        maybe_rotate_log(path.to_str().unwrap()).unwrap();
+    }
+}

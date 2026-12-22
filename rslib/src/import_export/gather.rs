@@ -167,8 +167,9 @@ impl ExchangeData {
     fn reset_cards(&mut self, col: &Collection) {
         let mut position = col.get_next_card_position();
         for card in self.cards.iter_mut() {
-            // schedule_as_new() removes cards from filtered decks, but we want to
-            // leave cards in their current deck, which gets converted to a regular one
+            // schedule_as_new() removes cards from filtered decks, but we want
+            // to leave cards in their current deck, which gets
+            // converted to a regular one
             let deck_id = card.deck_id;
             if card.schedule_as_new(position, true, true) {
                 position += 1;
@@ -181,7 +182,8 @@ impl ExchangeData {
     fn restore_cards_from_filtered_decks(&mut self) {
         for card in self.cards.iter_mut() {
             if card.is_filtered() {
-                // instead of moving between decks, the deck is converted to a regular one
+                // instead of moving between decks, the deck is converted to a
+                // regular one
                 card.original_deck_id = card.deck_id;
                 card.remove_from_filtered_deck_restoring_queue();
             }
@@ -400,5 +402,77 @@ mod test {
         assert!(conf.inner.fsrs_params_4.is_empty());
         assert!(conf.inner.fsrs_params_5.is_empty());
         assert!(conf.inner.fsrs_params_6.is_empty());
+    }
+
+    #[test]
+    fn should_gather_filtered_decks_parents_and_latex_media() {
+        let mut col = Collection::new();
+        let _parent = DeckAdder::new("Parent").add(&mut col);
+        let child = DeckAdder::new("Parent::Child").add(&mut col);
+        let filtered = DeckAdder::new("Filtered").filtered(true).add(&mut col);
+        let mut note = NoteAdder::basic(&mut col)
+            .deck(child.id)
+            .fields(&["[$]x[/$] <img src=\"a.png\">", "back"])
+            .add(&mut col);
+        note.tags = vec!["marked".into(), "leech".into(), "keep".into()];
+        col.update_note(&mut note).unwrap();
+
+        let card = col
+            .storage
+            .all_cards_of_note(note.id)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let mut card = card;
+        card.original_deck_id = DeckId(999);
+        col.storage.update_card(&card).unwrap();
+
+        let mut data = ExchangeData::default();
+        data.gather_data(&mut col, SearchNode::WholeCollection, true, true)
+            .unwrap();
+        assert_eq!(data.notes[0].tags, ["keep", "leech", "marked"]);
+        assert_eq!(data.cards[0].original_deck_id, DeckId(0));
+        assert_eq!(data.cards[0].deck_id, child.id);
+        assert!(data.decks.iter().any(|d| d.id == _parent.id));
+
+        let mut single_media = Vec::new();
+        gather_media_names_from_note(&note, &mut |name| single_media.push(name), &|_| true);
+        assert!(single_media.iter().any(|name| name == "a.png"));
+        assert!(single_media.iter().any(|name| name.ends_with(".svg")));
+
+        let mut restored = col.storage.get_card(card.id).unwrap().unwrap();
+        restored.original_deck_id = DeckId(0);
+        col.storage.update_card(&restored).unwrap();
+        let fnote = NoteAdder::basic(&mut col).deck(filtered.id).add(&mut col);
+        let mut fcard = col
+            .storage
+            .all_cards_of_note(fnote.id)
+            .unwrap()
+            .pop()
+            .unwrap();
+        fcard.deck_id = filtered.id;
+        fcard.original_deck_id = DeckId(1);
+        col.storage.update_card(&fcard).unwrap();
+        let mut data = ExchangeData::default();
+        data.gather_data(&mut col, SearchNode::WholeCollection, true, true)
+            .unwrap();
+        assert!(
+            data.decks
+                .iter()
+                .any(|d| d.id == filtered.id && d.is_filtered()),
+            "filtered={:?} id={:?} decks={:?}",
+            filtered.name,
+            filtered.id,
+            data.decks
+                .iter()
+                .map(|d| (d.id, d.name.clone(), d.is_filtered()))
+                .collect::<Vec<_>>()
+        );
+
+        let mut data = ExchangeData::default();
+        data.gather_data(&mut col, SearchNode::WholeCollection, false, false)
+            .unwrap();
+        assert!(data.notes[0].tags == ["keep"]);
+        assert!(!data.decks.iter().any(|d| d.is_filtered()));
     }
 }

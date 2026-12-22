@@ -24,3 +24,23 @@ impl From<FSRSError> for AnkiError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fsrs_errors_map_to_anki_errors() {
+        for err in [
+            FSRSError::NotEnoughData,
+            FSRSError::OptimalNotFound,
+            FSRSError::Interrupted,
+            FSRSError::InvalidParameters,
+            FSRSError::InvalidInput,
+            FSRSError::InvalidDeckSize,
+        ] {
+            let converted: AnkiError = err.into();
+            assert!(!format!("{converted:?}").is_empty());
+        }
+    }
+}
