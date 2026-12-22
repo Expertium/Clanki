@@ -700,7 +700,8 @@ pub(crate) mod test {
     #[test]
     fn due_counts_match_the_one_pass_query() {
         let mut col = Collection::new();
-        let mut decks = vec![DeckId(1), DeckId(424_242)]; // default + missing deck
+        let mut decks = vec![DeckId(1), DeckId(424_242)]; // default + missing
+                                                          // deck
         for name in ["A", "A::B", "A::B::C", "D"] {
             decks.push(col.get_or_create_normal_deck(name).unwrap().id);
         }
@@ -722,5 +723,36 @@ pub(crate) mod test {
                 .len(),
             decks.len()
         );
+    }
+
+    #[test]
+    fn schema15_deck_upgrade_and_downgrade_cover_duplicates_and_bad_json() {
+        let col = Collection::new();
+        let mut d1 = Deck::new_normal();
+        d1.id.0 = 2;
+        d1.name = NativeDeckName::from_native_str("Dup");
+        let mut d2 = Deck::new_normal();
+        d2.id.0 = 3;
+        d2.name = NativeDeckName::from_native_str("Dup");
+        let mut map = HashMap::new();
+        map.insert(d1.id, DeckSchema11::from(d1.clone()));
+        map.insert(d2.id, DeckSchema11::from(d2.clone()));
+        col.storage.set_schema11_decks(map).unwrap();
+        col.storage.upgrade_decks_to_schema15(false).unwrap();
+        let names: Vec<String> = col
+            .storage
+            .get_all_decks()
+            .unwrap()
+            .into_iter()
+            .map(|d| d.human_name())
+            .collect();
+        assert!(names.contains(&"Dup".to_string()));
+        assert!(names.contains(&"Dup_".to_string()));
+        col.storage.downgrade_decks_from_schema15().unwrap();
+        col.storage
+            .db
+            .execute("update col set decks = 'not json'", [])
+            .unwrap();
+        assert!(col.storage.upgrade_decks_to_schema15(false).is_err());
     }
 }

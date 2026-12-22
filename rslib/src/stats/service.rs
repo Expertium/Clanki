@@ -114,3 +114,107 @@ impl From<RevlogReviewKind> for i32 {
         }) as i32
     }
 }
+
+#[allow(unused_must_use)]
+#[cfg(test)]
+mod tests {
+    use anki_proto::stats::GraphPreferences;
+    use anki_proto::stats::GraphsRequest;
+
+    use super::*;
+    use crate::services::StatsService;
+    use crate::tests::NoteAdder;
+
+    #[test]
+    fn service_stats_wrappers() -> error::Result<()> {
+        let mut col = Collection::new();
+        NoteAdder::basic(&mut col).fields(&["a", "b"]).add(&mut col);
+        let card = col.get_first_card();
+
+        let card_id = anki_proto::cards::CardId { cid: card.id.0 };
+        StatsService::card_stats(&mut col, card_id)?;
+        StatsService::get_review_logs(&mut col, card_id)?;
+        StatsService::graphs(
+            &mut col,
+            GraphsRequest {
+                search: "".into(),
+                days: 30,
+                graphs: vec![],
+                rwkv_retrievability_later: false,
+            },
+        )?;
+        let preferences = StatsService::get_graph_preferences(&mut col)?;
+        StatsService::set_graph_preferences(&mut col, preferences)?;
+        StatsService::set_graph_preferences(&mut col, GraphPreferences::default())?;
+
+        for kind in [
+            RevlogReviewKind::Learning,
+            RevlogReviewKind::Review,
+            RevlogReviewKind::Relearning,
+            RevlogReviewKind::Filtered,
+            RevlogReviewKind::Manual,
+            RevlogReviewKind::Rescheduled,
+        ] {
+            let _: i32 = kind.into();
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn backend_stats_wrappers_cover() -> error::Result<()> {
+        use anki_proto::stats as proto_stats;
+
+        use crate::backend::Backend;
+        use crate::services::BackendCollectionService;
+        use crate::services::BackendStatsService;
+
+        let dir = tempfile::tempdir()?;
+        let col_path = dir.path().join("stats.anki2");
+        let media_folder = dir.path().join("media");
+        let media_db = media_folder.join("media.db2");
+        let backend = Backend::new(anki_i18n::I18n::template_only(), false);
+        BackendCollectionService::open_collection(
+            &backend,
+            anki_proto::collection::OpenCollectionRequest {
+                collection_path: col_path.to_string_lossy().into_owned(),
+                media_folder_path: media_folder.to_string_lossy().into_owned(),
+                media_db_path: media_db.to_string_lossy().into_owned(),
+            },
+        )?;
+
+        BackendStatsService::fsrs_curve_recall(
+            &backend,
+            proto_stats::FsrsCurveRecallRequest {
+                params: fsrs::DEFAULT_PARAMETERS.to_vec(),
+                curves: vec![proto_stats::fsrs_curve_recall_request::Curve {
+                    memory_state: Some(anki_proto::cards::FsrsMemoryState {
+                        stability: 5.0,
+                        difficulty: 5.0,
+                        ..Default::default()
+                    }),
+                    elapsed_days: vec![1.0, 5.5],
+                }],
+            },
+        )?;
+        BackendStatsService::total_knowledge(
+            &backend,
+            proto_stats::TotalKnowledgeRequest {
+                search: "deck:*".into(),
+            },
+        )?;
+        BackendStatsService::review_predictions(
+            &backend,
+            proto_stats::ReviewPredictionsRequest {
+                search: "deck:*".into(),
+                days: 30,
+            },
+        )?;
+        BackendCollectionService::close_collection(
+            &backend,
+            anki_proto::collection::CloseCollectionRequest {
+                downgrade_to_schema11: false,
+            },
+        )?;
+        Ok(())
+    }
+}

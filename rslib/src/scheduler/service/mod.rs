@@ -1489,6 +1489,10 @@ mod tests {
     use crate::scheduler::fsrs::preset::FsrsPreset;
     use crate::scheduler::fsrs::preset::FsrsPresetId;
 
+    fn assert_fsrs_insufficient_data<T>(result: Result<T>) {
+        assert!(matches!(result, Err(AnkiError::FsrsInsufficientData)));
+    }
+
     /// Pins spec sched.filtered-deck-one-algorithm: the RWKV retrievability
     /// the backend reports for a card is the collection's algorithm's only.
     #[test]
@@ -1561,6 +1565,282 @@ mod tests {
     }
 
     #[test]
+    #[allow(unused_must_use)]
+    fn scheduler_service_wrappers_cover_collection_and_fsrs_paths() -> Result<()> {
+        use anki_proto::scheduler;
+
+        use crate::services::SchedulerService;
+        use crate::tests::NoteAdder;
+
+        let mut col = Collection::new();
+        let note = NoteAdder::basic(&mut col)
+            .fields(&["front", "back"])
+            .add(&mut col);
+        let cid = col.storage.card_ids_of_notes(&[note.id])?[0].0;
+
+        SchedulerService::sched_timing_today(&mut col)?;
+        SchedulerService::studied_today(&mut col)?;
+        SchedulerService::studied_today_message(
+            &mut col,
+            scheduler::StudiedTodayMessageRequest {
+                cards: 2,
+                seconds: 90.0,
+            },
+        )?;
+        SchedulerService::extend_limits(
+            &mut col,
+            scheduler::ExtendLimitsRequest {
+                deck_id: 1,
+                new_delta: 1,
+                review_delta: 1,
+            },
+        )?;
+        SchedulerService::counts_for_deck_today(&mut col, anki_proto::decks::DeckId { did: 1 })?;
+        SchedulerService::congrats_info(&mut col)?;
+        SchedulerService::bury_or_suspend_cards(
+            &mut col,
+            scheduler::BuryOrSuspendCardsRequest {
+                card_ids: vec![cid],
+                note_ids: vec![],
+                mode: scheduler::bury_or_suspend_cards_request::Mode::BuryUser as i32,
+            },
+        )?;
+        SchedulerService::restore_buried_and_suspended_cards(
+            &mut col,
+            anki_proto::cards::CardIds { cids: vec![cid] },
+        )?;
+        SchedulerService::unbury_deck(
+            &mut col,
+            scheduler::UnburyDeckRequest {
+                deck_id: 1,
+                mode: scheduler::unbury_deck_request::Mode::All as i32,
+            },
+        )?;
+        SchedulerService::schedule_cards_as_new_defaults(
+            &mut col,
+            scheduler::ScheduleCardsAsNewDefaultsRequest { context: 0 },
+        )?;
+        SchedulerService::set_due_date(
+            &mut col,
+            scheduler::SetDueDateRequest {
+                card_ids: vec![cid],
+                days: "3".into(),
+                config_key: None,
+            },
+        )?;
+        SchedulerService::sort_cards(
+            &mut col,
+            scheduler::SortCardsRequest {
+                card_ids: vec![cid],
+                starting_from: 1,
+                step_size: 1,
+                randomize: true,
+                shift_existing: true,
+            },
+        )?;
+        SchedulerService::reposition_defaults(&mut col)?;
+        let states =
+            SchedulerService::get_scheduling_states(&mut col, anki_proto::cards::CardId { cid })?;
+        SchedulerService::get_scheduling_states_with_opts(
+            &mut col,
+            scheduler::GetSchedulingStatesRequest {
+                card_id: cid,
+                desired_retention_override: Some(0.85),
+            },
+        )?;
+        SchedulerService::describe_next_states(&mut col, states.clone())?;
+        SchedulerService::state_is_leech(&mut col, scheduler::SchedulingState::default())?;
+        SchedulerService::get_queued_cards(
+            &mut col,
+            scheduler::GetQueuedCardsRequest {
+                fetch_limit: 1,
+                intraday_learning_only: false,
+                skip_scheduling_states: false,
+            },
+        )?;
+        SchedulerService::rebuild_queued_cards_preserving_current_card(
+            &mut col,
+            anki_proto::cards::CardId { cid },
+        )?;
+        SchedulerService::custom_study_defaults(
+            &mut col,
+            scheduler::CustomStudyDefaultsRequest { deck_id: 1 },
+        )?;
+        SchedulerService::fuzz_delta(
+            &mut col,
+            scheduler::FuzzDeltaRequest {
+                card_id: cid,
+                interval: 10,
+            },
+        )?;
+        SchedulerService::fsrs_current_retrievability(
+            &mut col,
+            scheduler::FsrsCurrentRetrievabilityRequest {
+                card_id: cid,
+                stability: 2.0,
+                elapsed_days: 1.0,
+            },
+        )?;
+        SchedulerService::fsrs_next_interval(
+            &mut col,
+            scheduler::FsrsNextIntervalRequest {
+                card_id: cid,
+                stability: 2.0,
+                desired_retention: 0.9,
+            },
+        )?;
+        SchedulerService::fsrs_interval_at_retrievability(
+            &mut col,
+            scheduler::FsrsIntervalAtRetrievabilityRequest {
+                card_id: cid,
+                stability: 2.0,
+                target_retrievability: 0.9,
+            },
+        )?;
+        SchedulerService::fsrs_interval_at_retrievability_batch(
+            &mut col,
+            scheduler::FsrsIntervalAtRetrievabilityBatchRequest {
+                items: vec![
+                    scheduler::fsrs_interval_at_retrievability_batch_request::Item {
+                        card_id: cid,
+                        stability: 2.0,
+                    },
+                ],
+                target_retrievability: 0.9,
+            },
+        )?;
+        SchedulerService::fsrs_interval_at_retrievability_variable_batch(
+            &mut col,
+            scheduler::FsrsIntervalAtRetrievabilityVariableBatchRequest {
+                items: vec![
+                    scheduler::fsrs_interval_at_retrievability_variable_batch_request::Item {
+                        request_index: 0,
+                        card_id: cid,
+                        stability: 2.0,
+                        target_retrievability: 0.9,
+                    },
+                ],
+            },
+        )?;
+        SchedulerService::fsrs_desired_retention_for_intervals_batch(
+            &mut col,
+            scheduler::FsrsDesiredRetentionForIntervalsBatchRequest {
+                items: vec![
+                    scheduler::fsrs_desired_retention_for_intervals_batch_request::Item {
+                        request_index: 0,
+                        card_id: cid,
+                        desired_retention: 0.9,
+                    },
+                ],
+            },
+        )?;
+        SchedulerService::fsrs_interval_at_retrievability_by_config_batch(
+            &mut col,
+            scheduler::FsrsIntervalAtRetrievabilityByConfigBatchRequest {
+                items: vec![
+                    scheduler::fsrs_interval_at_retrievability_by_config_batch_request::Item {
+                        request_index: 0,
+                        config_id: 1,
+                        stability: 2.0,
+                    },
+                ],
+                target_retrievability: 0.9,
+            },
+        )?;
+        SchedulerService::rwkv_review_queue_curve_cards(
+            &mut col,
+            scheduler::RwkvReviewQueueCurveCardsRequest {
+                deck_id: 1,
+                state: 0,
+            },
+        )?;
+        SchedulerService::set_rwkv_review_queue_scores(
+            &mut col,
+            scheduler::RwkvReviewQueueScoresRequest {
+                deck_id: 1,
+                scores: vec![],
+            },
+        )?;
+        let _ = SchedulerService::patch_answered_card_rwkv_review_queue_score(
+            &mut col,
+            scheduler::RwkvAnsweredCardQueueScorePatchRequest {
+                deck_id: 1,
+                card_id: cid,
+                score: None,
+            },
+        );
+        SchedulerService::set_rwkv_deck_count_scores(
+            &mut col,
+            scheduler::RwkvReviewQueueScoresRequest {
+                deck_id: 1,
+                scores: vec![],
+            },
+        )?;
+        SchedulerService::clear_rwkv_deck_count_scores(&mut col)?;
+        SchedulerService::update_rwkv_review_queue_intervening_reviews(
+            &mut col,
+            scheduler::RwkvReviewQueueInterveningReviewsRequest {
+                deck_id: 1,
+                items: vec![
+                    scheduler::rwkv_review_queue_intervening_reviews_request::Item {
+                        card_id: cid,
+                        intervening_reviews: 1,
+                    },
+                ],
+            },
+        )?;
+        SchedulerService::set_rwkv_stats_graph_scores(
+            &mut col,
+            scheduler::RwkvStatsGraphScoresRequest {
+                search: "deck:*".into(),
+                scores: vec![scheduler::rwkv_stats_graph_scores_request::Score {
+                    card_id: cid,
+                    retrievability: Some(0.5),
+                    curve_retrievability: Some(0.6),
+                    curve_due: Some(true),
+                    ..Default::default()
+                }],
+            },
+        )?;
+        SchedulerService::set_rwkv_card_info_score(
+            &mut col,
+            scheduler::RwkvCardInfoScoreRequest {
+                card_id: cid,
+                retrievability: Some(0.5),
+                curve_retrievability: Some(0.6),
+            },
+        )?;
+        SchedulerService::set_rwkv_curve_s90s(
+            &mut col,
+            scheduler::RwkvCurveS90sRequest::default(),
+        )?;
+        SchedulerService::get_rwkv_retrievability_score(
+            &mut col,
+            anki_proto::cards::CardId { cid },
+        )?;
+        SchedulerService::get_fsrs_preset_ids_for_cards(
+            &mut col,
+            anki_proto::cards::CardIds { cids: vec![cid] },
+        )?;
+        assert!(SchedulerService::set_review_predictions(
+            &mut col,
+            scheduler::ReviewPredictionRowsRequest::default(),
+        )
+        .is_err());
+        assert!(SchedulerService::set_rwkv_curve_sources(
+            &mut col,
+            scheduler::RwkvCurveSources::default(),
+        )
+        .is_err());
+        assert!(SchedulerService::get_rwkv_curve_sources(
+            &mut col,
+            scheduler::GetRwkvCurveSourcesRequest::default(),
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
     fn fsrs_preset_response_exposes_preset_fields() {
         let response = fsrs_preset_to_proto(FsrsPreset {
             id: FsrsPresetId::Addon("addon:test".into()),
@@ -1579,6 +1859,306 @@ mod tests {
         assert_eq!(response.desired_retention, 0.86);
         assert_eq!(response.historical_retention, 0.9);
         assert_eq!(response.ignore_revlogs_before_date, "2024-01-01");
+    }
+
+    #[test]
+    fn scheduler_service_fsrs_wrappers_cover() -> Result<()> {
+        use anki_proto::scheduler;
+
+        use crate::services::SchedulerService;
+        use crate::tests::NoteAdder;
+
+        let mut col = Collection::new();
+        let note = NoteAdder::basic(&mut col)
+            .fields(&["front", "back"])
+            .add(&mut col);
+        let cid = col.storage.card_ids_of_notes(&[note.id])?[0].0;
+        let _ = SchedulerService::fsrs_presets_due_for_auto_optimize(&mut col)?;
+        let params = fsrs::DEFAULT_PARAMETERS.to_vec();
+        let _ = SchedulerService::compute_fsrs_review_retrievability_calibration(
+            &mut col,
+            scheduler::ComputeFsrsReviewRetrievabilityCalibrationRequest {
+                search: "deck:*".into(),
+                params: params.clone(),
+                include_validation_folds: true,
+                ..Default::default()
+            },
+        )?;
+        let sim = scheduler::SimulateFsrsReviewRequest {
+            search: "deck:*".into(),
+            params: params.clone(),
+            desired_retention: 0.9,
+            new_limit: 1,
+            review_limit: 1,
+            days_to_simulate: 2,
+            max_interval: 3650,
+            learning_step_count: 1,
+            relearning_step_count: 1,
+            ..Default::default()
+        };
+        let _ = SchedulerService::simulate_fsrs_review(&mut col, sim.clone())?;
+        let _ = SchedulerService::simulate_fsrs_workload(&mut col, sim.clone())?;
+        let _ = SchedulerService::compute_optimal_retention(&mut col, sim)?;
+        let intervals = SchedulerService::get_fsrs_new_card_intervals(
+            &mut col,
+            scheduler::GetFsrsNewCardIntervalsRequest {
+                config: None,
+                fsrs_short_term_with_steps_enabled: Some(false),
+            },
+        )?;
+        assert_eq!(intervals.vals.len(), 8);
+        assert_fsrs_insufficient_data(SchedulerService::evaluate_params(
+            &mut col,
+            scheduler::EvaluateParamsRequest {
+                search: "deck:*".into(),
+                ..Default::default()
+            },
+        ));
+        assert_fsrs_insufficient_data(SchedulerService::evaluate_params_legacy(
+            &mut col,
+            scheduler::EvaluateParamsLegacyRequest {
+                params,
+                search: "deck:*".into(),
+                ..Default::default()
+            },
+        ));
+        let _ = SchedulerService::get_optimal_retention_parameters(
+            &mut col,
+            scheduler::GetOptimalRetentionParametersRequest {
+                search: "deck:*".into(),
+            },
+        )?;
+        let state =
+            SchedulerService::compute_memory_state(&mut col, anki_proto::cards::CardId { cid })?;
+        assert!(state.desired_retention > 0.0);
+        let _ = SchedulerService::get_fsrs_preset_for_card(
+            &mut col,
+            anki_proto::cards::CardId { cid },
+        )?;
+        let _ = SchedulerService::scheduling_states_with_intervals(
+            &mut col,
+            scheduler::SchedulingStatesWithIntervalsRequest {
+                card_id: cid,
+                again: Some(1.0),
+                hard: Some(2.0),
+                good: Some(3.0),
+                easy: Some(4.0),
+                ..Default::default()
+            },
+        )?;
+        SchedulerService::update_stats(&mut col, scheduler::UpdateStatsRequest::default())?;
+        let deck = anki_proto::decks::DeckId { did: 1 };
+        assert!(matches!(
+            SchedulerService::empty_filtered_deck(&mut col, deck),
+            Err(AnkiError::FilteredDeckError { .. })
+        ));
+        assert!(matches!(
+            SchedulerService::rebuild_filtered_deck(&mut col, deck),
+            Err(AnkiError::FilteredDeckError { .. })
+        ));
+        let _ = SchedulerService::sort_deck(
+            &mut col,
+            scheduler::SortDeckRequest {
+                deck_id: 1,
+                randomize: false,
+            },
+        )?;
+        let advance = scheduler::AdvancePostponeRequest::default();
+        let _ = SchedulerService::advance_postpone_candidates(&mut col, advance.clone())?;
+        let _ = SchedulerService::preview_advance_postpone(&mut col, advance.clone())?;
+        let _ = SchedulerService::advance_postpone(&mut col, advance)?;
+        Ok(())
+    }
+
+    #[test]
+    fn scheduler_service_fsrs_params_batch_and_reschedule_cover() -> Result<()> {
+        use anki_proto::scheduler;
+
+        use crate::revlog::RevlogEntry;
+        use crate::revlog::RevlogId;
+        use crate::revlog::RevlogReviewKind;
+        use crate::services::SchedulerService;
+        use crate::tests::NoteAdder;
+        let mut col = Collection::new();
+        let note = NoteAdder::basic(&mut col)
+            .fields(&["front", "back"])
+            .add(&mut col);
+        use crate::card::CardQueue;
+        use crate::card::CardType;
+
+        let cid = col.storage.card_ids_of_notes(&[note.id])?[0];
+        let now_ms = TimestampMillis::now().0;
+        let mut card = col.storage.get_card(cid)?.unwrap();
+        card.ctype = CardType::Review;
+        card.queue = CardQueue::Review;
+        card.interval = 20;
+        card.due = col.timing_today()?.days_elapsed as i32 + 5;
+        card.last_review_time = Some(TimestampSecs((now_ms / 1000) - 15 * 86_400));
+        col.storage.update_card(&card)?;
+        for (index, days) in [30i64, 15, 3].into_iter().enumerate() {
+            col.storage.add_revlog_entry(
+                &RevlogEntry {
+                    id: RevlogId(now_ms - days * 86_400_000 - index as i64),
+                    cid,
+                    button_chosen: 3,
+                    ease_factor: 2500,
+                    interval: if index == 0 {
+                        0
+                    } else {
+                        5 * (index + 1) as i32
+                    },
+                    last_interval: if index == 0 { 0 } else { 5 * index as i32 },
+                    taken_millis: 5000 + index as u32 * 500,
+                    review_kind: if index == 0 {
+                        RevlogReviewKind::Learning
+                    } else {
+                        RevlogReviewKind::Review
+                    },
+                    ..Default::default()
+                },
+                false,
+            )?;
+        }
+        let params = fsrs::DEFAULT_PARAMETERS.to_vec();
+        let computed = SchedulerService::compute_fsrs_params(
+            &mut col,
+            scheduler::ComputeFsrsParamsRequest {
+                search: "deck:*".into(),
+                current_params: params.clone(),
+                ..Default::default()
+            },
+        )?;
+        assert!(!computed.params.is_empty());
+        let batch = SchedulerService::compute_fsrs_params_batch(
+            &mut col,
+            scheduler::ComputeFsrsParamsBatchRequest {
+                items: vec![
+                    scheduler::compute_fsrs_params_batch_request::Item {
+                        id: "1".into(),
+                        name: "valid".into(),
+                        search: "deck:*".into(),
+                        current_params: params.clone(),
+                        ..Default::default()
+                    },
+                    scheduler::compute_fsrs_params_batch_request::Item {
+                        id: "2".into(),
+                        name: "invalid".into(),
+                        search: "not a valid search:".into(),
+                        current_params: params.clone(),
+                        ..Default::default()
+                    },
+                ],
+            },
+        )?;
+        assert_eq!(batch.items.len(), 2);
+        let changed = SchedulerService::reschedule_all_cards_with_fsrs7(&mut col)?;
+        assert_ne!(changed, Default::default());
+        assert_fsrs_insufficient_data(SchedulerService::evaluate_params(
+            &mut col,
+            scheduler::EvaluateParamsRequest {
+                search: "deck:*".into(),
+                ..Default::default()
+            },
+        ));
+        let legacy = SchedulerService::evaluate_params_legacy(
+            &mut col,
+            scheduler::EvaluateParamsLegacyRequest {
+                params,
+                search: "deck:*".into(),
+                ..Default::default()
+            },
+        )?;
+        assert!(legacy.log_loss.is_finite());
+        Ok(())
+    }
+
+    #[test]
+    #[allow(unused_must_use)]
+    fn backend_fsrs_scheduler_service_wrappers() -> Result<()> {
+        use anki_i18n::I18n;
+        use anki_proto::scheduler;
+
+        use crate::backend::Backend;
+        use crate::services::BackendCollectionService;
+        use crate::services::BackendSchedulerService;
+
+        let item = scheduler::FsrsItem {
+            reviews: vec![
+                scheduler::FsrsReview {
+                    rating: 3,
+                    delta_t: 1,
+                },
+                scheduler::FsrsReview {
+                    rating: 3,
+                    delta_t: 5,
+                },
+            ],
+        };
+        let backend = Backend::new(I18n::template_only(), false);
+        let params = BackendSchedulerService::compute_fsrs_params_from_items(
+            &backend,
+            scheduler::ComputeFsrsParamsFromItemsRequest {
+                items: vec![item.clone()],
+            },
+        )?;
+        assert!(!params.params.is_empty());
+        let benchmark = BackendSchedulerService::fsrs_benchmark(
+            &backend,
+            scheduler::FsrsBenchmarkRequest {
+                train_set: vec![item],
+            },
+        )?;
+        assert!(!benchmark.params.is_empty());
+
+        let dir = tempfile::tempdir()?;
+        let col_path = dir.path().join("collection.anki2");
+        let media_folder = dir.path().join("media");
+        let media_db = dir.path().join("media.db2");
+        std::fs::create_dir_all(&media_folder)?;
+        BackendCollectionService::open_collection(
+            &backend,
+            anki_proto::collection::OpenCollectionRequest {
+                collection_path: col_path.to_string_lossy().into_owned(),
+                media_folder_path: media_folder.to_string_lossy().into_owned(),
+                media_db_path: media_db.to_string_lossy().into_owned(),
+            },
+        )?;
+        assert!(
+            BackendSchedulerService::stale_fsrs_prediction_presets(&backend)?
+                .deck_config_ids
+                .is_empty()
+        );
+        assert_eq!(
+            BackendSchedulerService::refresh_fsrs_review_predictions(
+                &backend,
+                scheduler::RefreshFsrsReviewPredictionsRequest { deck_config_id: 1 }
+            )?
+            .val,
+            0
+        );
+        assert!(
+            !BackendSchedulerService::auto_optimize_fsrs_preset(
+                &backend,
+                scheduler::RefreshFsrsReviewPredictionsRequest { deck_config_id: 1 }
+            )?
+            .val
+        );
+        let dataset = dir.path().join("dataset.json");
+        assert!(BackendSchedulerService::export_dataset(
+            &backend,
+            scheduler::ExportDatasetRequest {
+                min_entries: 1,
+                target_path: dataset.to_string_lossy().into_owned(),
+            }
+        )
+        .is_err());
+        BackendCollectionService::close_collection(
+            &backend,
+            anki_proto::collection::CloseCollectionRequest {
+                downgrade_to_schema11: false,
+            },
+        )?;
+        Ok(())
     }
 }
 

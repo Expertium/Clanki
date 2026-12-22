@@ -34,3 +34,37 @@ pub(crate) fn order_and_limit_for_search(
 
     format!("{}, fnvhash(c.id, c.mod) limit {}", order, term.limit)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    #[test]
+    fn filtered_search_orders_build_expected_sql() {
+        let timing = SchedTimingToday {
+            days_elapsed: 5,
+            now: TimestampSecs(1000),
+            next_day_at: TimestampSecs(86_400),
+        };
+        let orders = [
+            FilteredSearchOrder::OldestReviewedFirst,
+            FilteredSearchOrder::Random,
+            FilteredSearchOrder::IntervalsAscending,
+            FilteredSearchOrder::IntervalsDescending,
+            FilteredSearchOrder::Lapses,
+            FilteredSearchOrder::Added,
+            FilteredSearchOrder::ReverseAdded,
+            FilteredSearchOrder::Due,
+        ];
+        for order in orders {
+            let term = FilteredSearchTerm {
+                search: String::new(),
+                limit: 10,
+                order: order as i32,
+            };
+            let sql = order_and_limit_for_search(&term, timing);
+            assert!(sql.contains("fnvhash(c.id, c.mod) limit 10"));
+        }
+    }
+}
