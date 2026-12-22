@@ -422,3 +422,32 @@ fn row_to_note_meta(row: &Row) -> Result<(String, NoteMeta)> {
         NoteMeta::new(row.get(1)?, row.get(2)?, row.get(3)?),
     ))
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::collection::Collection;
+    use crate::tests::NoteAdder;
+
+    #[test]
+    fn note_storage_repairs_invalid_utf8_and_collects_nested_tags() -> Result<()> {
+        let mut col = Collection::new();
+        assert!(col.storage.get_notes_by_id(&[])?.is_empty());
+        let note = NoteAdder::basic(&mut col).fields(&["a", "b"]).add(&mut col);
+        let mut stored = col.storage.get_note(note.id)?.unwrap();
+        stored.tags.push("parent::child".into());
+        let notetype = col.get_notetype(note.notetype_id)?.unwrap();
+        stored.prepare_for_update(&notetype, false)?;
+        col.storage.update_note(&stored)?;
+        let tags = col.storage.all_tags_in_notes()?;
+        assert!(tags.contains(&UniCase::new("parent::child".to_string())));
+        assert!(tags.contains(&UniCase::new("parent".to_string())));
+        col.storage.db.execute(
+            "update notes set flds=?, tags=? where id=?",
+            params![vec![0xffu8], vec![0xffu8], note.id],
+        )?;
+        col.storage.fix_invalid_utf8_in_note(note.id)?;
+        assert!(col.storage.get_note(note.id)?.is_some());
+        Ok(())
+    }
+}

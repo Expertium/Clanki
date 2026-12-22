@@ -830,6 +830,38 @@ mod test {
         assert_eq!(file_damage(&file), None);
     }
 
+    #[test]
+    fn file_damage_and_move_aside_cover_edge_cases() {
+        let dir = tempdir().unwrap();
+        let bad_page = dir.path().join("bad-page.sqlite");
+        let mut header = [0u8; 100];
+        header[..16].copy_from_slice(b"SQLite format 3\0");
+        header[16..18].copy_from_slice(&3u16.to_be_bytes());
+        fs::write(&bad_page, header).unwrap();
+        assert!(file_damage(&bad_page).unwrap().contains("page size"));
+
+        let short_pages = dir.path().join("short-pages.sqlite");
+        header[16..18].copy_from_slice(&4096u16.to_be_bytes());
+        header[28..32].copy_from_slice(&2u32.to_be_bytes());
+        header[24..28].copy_from_slice(&[1, 2, 3, 4]);
+        header[92..96].copy_from_slice(&[1, 2, 3, 4]);
+        fs::write(&short_pages, header).unwrap();
+        assert!(file_damage(&short_pages).unwrap().contains("header counts"));
+
+        let missing = dir.path().join("missing.sqlite");
+        assert!(!missing.exists());
+        assert!(!move_aside(&missing).unwrap().exists());
+
+        let damaged = dir.path().join("collection.cache.sqlite");
+        garbage(&damaged);
+        let first = move_aside(&damaged).unwrap();
+        assert!(first.exists());
+        garbage(&damaged);
+        let second = move_aside(&damaged).unwrap();
+        assert_ne!(first, second);
+        assert!(second.exists());
+    }
+
     /// What the open pays for the checks and the copy, on a copy of a real
     /// profile: `SIDECAR_BENCH_COLLECTION=<path to collection.anki2> cargo
     /// test -p anki --release --lib bench_sidecar_attach -- --ignored

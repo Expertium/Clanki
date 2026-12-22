@@ -208,8 +208,8 @@ impl Collection {
             for entry in revlog {
                 let mut stats_entry = stats_revlog_entry(&entry);
                 let memory_state: Option<FsrsMemoryState> = if revlog_index >= memory_states.len() {
-                    // The removed revlog is in the end of the revlog, so we use the last memory
-                    // state
+                    // The removed revlog is in the end of the revlog, so we use
+                    // the last memory state
                     Some(fsrs_memory_state_for_params(
                         params,
                         memory_states[memory_states.len() - 1],
@@ -221,12 +221,13 @@ impl Collection {
                         memory_states[revlog_index - 1],
                     )?)
                 } else if revlog_index == 0 {
-                    // The removed revlog is in the start of the revlog, so we don't have a memory
-                    // state for it
+                    // The removed revlog is in the start of the revlog, so we
+                    // don't have a memory state for it
                     None
                 } else {
-                    // The removed revlog is in the middle of the revlog, so we use the memory
-                    // state for the previous revlog entry
+                    // The removed revlog is in the middle of the revlog, so we
+                    // use the memory state for the previous
+                    // revlog entry
                     Some(fsrs_memory_state_for_params(
                         params,
                         memory_states[revlog_index],
@@ -668,6 +669,66 @@ mod test {
         let report = col.card_stats(cid)?;
         assert_eq!(report.preset, "Card Info Dynamic");
         assert_eq!(report.fsrs_params, params);
+        Ok(())
+    }
+
+    #[test]
+    fn card_stats_covers_original_deck_taken_time_and_rwkv_instant() -> Result<()> {
+        use crate::card::CardQueue;
+        use crate::revlog::RevlogId;
+        use crate::tests::DeckAdder;
+
+        let mut col = Collection::new();
+        let nt = col.basic_notetype();
+        let mut note = nt.new_note();
+        col.add_note(&mut note, DeckId(1))?;
+        let cid = col.search_cards("", SortMode::NoOrder)?[0];
+        let other = DeckAdder::new("Other").add(&mut col);
+        let timing = col.timing_today()?;
+        let mut card = col.storage.get_card(cid)?.unwrap();
+        card.ctype = CardType::Review;
+        card.queue = CardQueue::Review;
+        card.due = timing.days_elapsed as i32;
+        card.original_due = 100;
+        card.original_deck_id = other.id;
+        card.original_position = Some(5);
+        card.memory_state = Some(FsrsMemoryState {
+            stability: 1.0,
+            stability_internal: 1.0,
+            stability_fast: Some(2.0),
+            difficulty: 5.0,
+        });
+        card.last_review_time = Some(timing.now);
+        col.storage.update_card(&card)?;
+        col.storage.add_revlog_entry(
+            &RevlogEntry {
+                id: RevlogId(timing.now.0 * 1000),
+                cid,
+                usn: Usn(0),
+                button_chosen: 3,
+                review_kind: RevlogReviewKind::Review,
+                taken_millis: 1500,
+                ..Default::default()
+            },
+            false,
+        )?;
+        col.set_config_bool(BoolKey::AdvancedUi, true, false)?;
+        let stats = col.card_stats(cid)?;
+        assert_eq!(stats.total_secs, 1.5);
+        assert!(stats.original_deck.is_some());
+
+        col.update_default_deck_config(|config| config.rwkv_review_instant_order_enabled = true);
+        let stats = col.card_stats(cid)?;
+        assert!(stats.fsrs7_curves.is_none());
+
+        card.original_position = None;
+        card.original_due = 0;
+        col.storage.update_card(&card)?;
+        let stats = col.card_stats(cid)?;
+        assert_eq!(stats.due_position, None);
+
+        let no_states = vec![anki_proto::stats::card_stats_response::StatsRevlogEntry::default()];
+        assert!(fsrs7_curves(&fsrs7_params_for_retrievability_test(), &no_states)?.is_none());
         Ok(())
     }
 

@@ -1135,8 +1135,8 @@ where data like '%"s":%' and data not like '%"s_int":%'"#,
     }
 
     pub(crate) fn congrats_info(&self, current: &Deck, today: u32) -> Result<CongratsInfo> {
-        // NOTE: this line is obsolete in v3 as it's run on queue build, but kept to
-        // prevent errors for v1/v2 users before they upgrade
+        // NOTE: this line is obsolete in v3 as it's run on queue build, but
+        // kept to prevent errors for v1/v2 users before they upgrade
         self.update_active_decks(current)?;
         self.db
             .prepare_cached(include_str!("congrats.sql"))?
@@ -1741,5 +1741,77 @@ mod test {
             let flags: HashSet<bool> = seen.iter().map(|c| [c.0, c.1, c.2, c.3][flag]).collect();
             assert_eq!(flags.len(), 2, "flag {flag}");
         }
+    }
+
+    #[test]
+    fn review_and_new_order_sql_covers_all_variants() {
+        use crate::deckconfig::ReviewCardOrder as O;
+        for fsrs in [true, false] {
+            for order in [
+                O::Day,
+                O::DayThenDeck,
+                O::DeckThenDay,
+                O::IntervalsAscending,
+                O::IntervalsDescending,
+                O::EaseAscending,
+                O::EaseDescending,
+                O::Added,
+                O::ReverseAdded,
+                O::Random,
+            ] {
+                let sql = super::review_order_sql(order, fsrs);
+                assert!(!sql.is_empty());
+            }
+        }
+        assert_eq!(super::review_order_sql(O::Random, true), "random()");
+        assert!(super::review_order_sql(O::EaseAscending, true)
+            .contains("extract_fsrs_variable(data, 'd') desc"));
+        assert!(super::review_order_sql(O::EaseDescending, false).contains("factor desc"));
+        for sorting in [
+            super::NewCardSorting::LowestPosition,
+            super::NewCardSorting::HighestPosition,
+            super::NewCardSorting::RandomNotes(1),
+            super::NewCardSorting::RandomCards(2),
+        ] {
+            assert!(!sorting.write().is_empty());
+        }
+        let col = Collection::new();
+        col.storage.setup_fsrs_preset_search_cards_table().unwrap();
+        col.storage
+            .set_fsrs_preset_search_table_to_card_ids(&[
+                crate::card::CardId(1),
+                crate::card::CardId(2),
+            ])
+            .unwrap();
+        col.storage
+            .remove_fsrs_preset_search_table_card_ids(&[crate::card::CardId(2)])
+            .unwrap();
+        col.storage
+            .add_revlog_entry(
+                &crate::revlog::RevlogEntry {
+                    id: crate::revlog::RevlogId(1),
+                    cid: crate::card::CardId(1),
+                    button_chosen: 3,
+                    ease_factor: 2500,
+                    review_kind: crate::revlog::RevlogReviewKind::Review,
+                    ..Default::default()
+                },
+                false,
+            )
+            .unwrap();
+        col.storage.setup_fsrs_preset_first_grades_table().unwrap();
+        let row: (i64, i64) = col
+            .storage
+            .db
+            .query_row("select cid, ease from fsrs_preset_first_grades", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(row, (1, 3));
+        col.storage.clear_fsrs_preset_first_grades_table().unwrap();
+        col.storage.clear_fsrs_preset_search_cards_table().unwrap();
+        col.storage
+            .fix_low_card_eases_for_configs(&[crate::deckconfig::DeckConfigId(1)], false)
+            .unwrap();
     }
 }
