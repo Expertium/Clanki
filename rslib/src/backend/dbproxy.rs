@@ -356,4 +356,56 @@ mod test {
         assert_eq!(col.undo_status().undo, Some(Op::AddNote));
         Ok(())
     }
+
+    #[test]
+    fn dbproxy_proto_rows_and_transactions() -> Result<()> {
+        let mut col = collection_with_undo_step_and_queue()?;
+        let query = serde_json::json!({
+            "kind": "query",
+            "sql": "select null as a, 'text' as b, 42 as c, 3.5 as d, x'0102' as e",
+            "args": [],
+            "first_row_only": false,
+        });
+        let response = db_command_proto(&mut col, query.to_string().as_bytes())?;
+        let rows = response.result.unwrap().rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].fields.len(), 5);
+        assert!(rows[0].fields[0].data.is_none());
+        assert!(rows[0].fields[1].data.is_some());
+        let first_row = serde_json::json!({
+            "kind": "query",
+            "sql": "select id from cards",
+            "args": [],
+            "first_row_only": true,
+        });
+        let response = db_command_proto(&mut col, first_row.to_string().as_bytes())?;
+        assert_eq!(response.result.unwrap().rows.len(), 1);
+        let begin = serde_json::json!({"kind": "begin"});
+        db_command_bytes(&mut col, begin.to_string().as_bytes())?;
+        let insert = serde_json::json!({
+            "kind": "executemany",
+            "sql": "insert into graves (oid, type, usn) values (?, ?, ?)",
+            "args": [[101, 0, 0], [102, 1, 0]],
+        });
+        db_command_bytes(&mut col, insert.to_string().as_bytes())?;
+        let commit = serde_json::json!({"kind": "commit"});
+        db_command_bytes(&mut col, commit.to_string().as_bytes())?;
+        assert!(!col.state.modified_by_dbproxy);
+        let begin = serde_json::json!({"kind": "begin"});
+        db_command_bytes(&mut col, begin.to_string().as_bytes())?;
+        let update = serde_json::json!({
+            "kind": "query",
+            "sql": "update cards set mod = mod",
+            "args": [],
+            "first_row_only": false,
+        });
+        db_command_bytes(&mut col, update.to_string().as_bytes())?;
+        let rollback = serde_json::json!({"kind": "rollback"});
+        db_command_bytes(&mut col, rollback.to_string().as_bytes())?;
+        assert!(
+            col.state.modified_by_dbproxy,
+            "rollback leaves the dirty marker set by the write"
+        );
+        Ok(())
+    }
 }

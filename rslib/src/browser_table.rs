@@ -981,4 +981,97 @@ mod tests {
             Some(5_662_310_400.0)
         );
     }
+
+    #[test]
+    fn column_metadata_covers_all_columns() {
+        let i18n = anki_i18n::I18n::template_only();
+        for column in Column::iter() {
+            let _ = column.cards_mode_label(&i18n);
+            let _ = column.notes_mode_label(&i18n);
+            let _ = column.cards_mode_tooltip(&i18n);
+            let _ = column.notes_mode_tooltip(&i18n);
+            let _ = column.default_cards_order();
+            let _ = column.default_notes_order();
+            let _ = column.uses_cell_font();
+            let _ = column.alignment();
+        }
+        let col = Collection::new();
+        let _ = col.all_browser_columns();
+    }
+
+    #[test]
+    fn browser_rows_cover_every_column_in_card_and_note_modes() -> Result<()> {
+        let mut col = Collection::new();
+        crate::tests::NoteAdder::basic(&mut col).add(&mut col);
+        let card = col.get_first_card();
+        let note_id = card.note_id.0;
+        let columns: Vec<Column> = Column::iter().collect();
+        col.state.active_browser_columns = Some(Arc::new(columns));
+        let card_row = col.browser_row_for_id(card.id.0)?;
+        assert!(!card_row.cells.is_empty());
+        let timing = col.timing_today()?;
+        let other = crate::tests::DeckAdder::new("Other").add(&mut col);
+        let filtered = crate::tests::DeckAdder::new("Filtered")
+            .filtered(true)
+            .add(&mut col);
+        let mut review = col.storage.get_card(card.id)?.unwrap();
+        review.ctype = CardType::Review;
+        review.queue = CardQueue::Review;
+        review.due = timing.days_elapsed as i32 + 2;
+        review.interval = 10;
+        review.ease_factor = 2500;
+        review.reps = 3;
+        review.lapses = 1;
+        review.original_deck_id = other.id;
+        for flag in 1..=7u8 {
+            review.flags = flag;
+            col.storage.update_card(&review)?;
+            let _ = col.browser_row_for_id(card.id.0)?;
+        }
+        review.deck_id = filtered.id;
+        col.storage.update_card(&review)?;
+        let _ = col.browser_row_for_id(card.id.0)?;
+        review.deck_id = DeckId(1);
+        review.flags = 0;
+        for queue in [
+            CardQueue::Suspended,
+            CardQueue::UserBuried,
+            CardQueue::SchedBuried,
+        ] {
+            review.queue = queue;
+            col.storage.update_card(&review)?;
+            let _ = col.browser_row_for_id(card.id.0)?;
+        }
+        review.ctype = CardType::Learn;
+        review.queue = CardQueue::Learn;
+        review.due = 100;
+        col.storage.update_card(&review)?;
+        let _ = col.browser_row_for_id(card.id.0)?;
+        review.ctype = CardType::Review;
+        review.queue = CardQueue::Review;
+        review.due = -1;
+        col.storage.update_card(&review)?;
+        let _ = col.browser_row_for_id(card.id.0)?;
+        let mut marked = col.storage.get_note(NoteId(note_id))?.unwrap();
+        marked.tags.push("marked".into());
+        col.update_note(&mut marked)?;
+        review.due = timing.days_elapsed as i32 + 2;
+        review.queue = CardQueue::Suspended;
+        col.storage.update_card(&review)?;
+        let _ = col.browser_row_for_id(card.id.0)?;
+        col.set_config_bool(BoolKey::BrowserTableShowNotesMode, true, false)?;
+        let note_row = col.browser_row_for_id(note_id)?;
+        assert!(!note_row.cells.is_empty());
+        col.set_config_bool(BoolKey::BrowserTableShowNotesMode, false, false)?;
+        crate::tests::NoteAdder::cloze(&mut col)
+            .fields(&["{{c1::Q}}", ""])
+            .add(&mut col);
+        let cloze_card = col.search_cards("note:Cloze", SortMode::NoOrder)?[0];
+        let _ = col.browser_row_for_id(cloze_card.0)?;
+        col.set_config_bool(BoolKey::BrowserTableShowNotesMode, false, false)?;
+        assert!(col.browser_row_for_id(999_999).is_err());
+        col.set_config_bool(BoolKey::BrowserTableShowNotesMode, true, false)?;
+        assert!(col.browser_row_for_id(999_999).is_err());
+        Ok(())
+    }
 }

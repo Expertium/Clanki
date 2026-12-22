@@ -232,8 +232,28 @@ pub(crate) fn set_max_page_size(size: usize) {
     *state = size;
 }
 
-fn get_max_page_size() -> usize {
+pub(crate) fn get_max_page_size() -> usize {
     *DB_COMMAND_PAGE_SIZE.lock().unwrap()
+}
+
+#[cfg(test)]
+pub(crate) static PAGE_SIZE_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+#[cfg(test)]
+pub(crate) struct PageSizeGuard(usize);
+
+#[cfg(test)]
+impl PageSizeGuard {
+    pub(crate) fn capture() -> Self {
+        Self(get_max_page_size())
+    }
+}
+
+#[cfg(test)]
+impl Drop for PageSizeGuard {
+    fn drop(&mut self) {
+        set_max_page_size(self.0);
+    }
 }
 
 fn execute_with_args(col: &Collection, json: &[u8]) -> Result<usize> {
@@ -357,6 +377,8 @@ mod tests {
 
     #[test]
     fn integration_test() {
+        let _lock = PAGE_SIZE_TEST_LOCK.lock().unwrap();
+        let _guard = PageSizeGuard::capture();
         let col = Collection::new();
 
         let row = Row { fields: gen_data() };

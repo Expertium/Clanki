@@ -72,3 +72,62 @@ impl From<SyncErrorKind> for Kind {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collection::Collection;
+
+    #[test]
+    fn backend_error_conversion_covers_kinds() {
+        let col = Collection::new();
+        let mut errors: Vec<AnkiError> = [
+            "TemplateError",
+            "DbErrorFileTooNew",
+            "DbErrorFileTooOld",
+            "DbErrorMissingEntity",
+            "DbErrorCorrupt",
+            "DbErrorLocked",
+            "DbErrorOther",
+            "NetworkError",
+            "SyncErrorConflict",
+            "SyncErrorServerError",
+            "SyncErrorClientTooOld",
+            "SyncErrorAuthFailed",
+            "SyncErrorServerMessage",
+            "SyncErrorClockIncorrect",
+            "SyncErrorOther",
+            "SyncErrorResyncRequired",
+            "SyncErrorDatabaseCheckRequired",
+            "JSONError",
+            "ProtoError",
+            "Interrupted",
+            "CollectionNotOpen",
+            "CollectionAlreadyOpen",
+            "NotFound",
+            "Existing",
+            "FilteredDeckError",
+            "SearchError",
+        ]
+        .into_iter()
+        .map(crate::ankidroid::error::debug_produce_error)
+        .collect();
+        errors.extend([
+            AnkiError::MultipleNotetypesSelected,
+            AnkiError::UndoEmpty,
+            AnkiError::DatabaseCheckRequired,
+            AnkiError::MediaCheckRequired,
+            AnkiError::InvalidId,
+            AnkiError::InvalidMethodIndex,
+            AnkiError::FsrsParamsInvalid,
+            AnkiError::FsrsUnableToDetermineDesiredRetention,
+            AnkiError::FsrsInsufficientData,
+            AnkiError::SchedulerUpgradeRequired,
+            AnkiError::InvalidCertificateFormat,
+        ]);
+        for err in errors {
+            let proto = err.into_protobuf(&col.tr);
+            assert!(!proto.message.is_empty());
+        }
+    }
+}

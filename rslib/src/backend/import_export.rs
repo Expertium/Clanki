@@ -36,3 +36,55 @@ impl BackendImportExportService for Backend {
         )
     }
 }
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use anki_i18n::I18n;
+
+    use super::*;
+    use crate::services::BackendCollectionService;
+
+    #[test]
+    fn backend_colpkg_export_and_import_wrappers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let col_path = dir.path().join("collection.anki2");
+        let media_folder = dir.path().join("media");
+        let media_db = dir.path().join("media.db2");
+        std::fs::create_dir_all(&media_folder)?;
+        let backend = Backend::new(I18n::template_only(), false);
+        BackendCollectionService::open_collection(
+            &backend,
+            anki_proto::collection::OpenCollectionRequest {
+                collection_path: col_path.to_string_lossy().into_owned(),
+                media_folder_path: media_folder.to_string_lossy().into_owned(),
+                media_db_path: media_db.to_string_lossy().into_owned(),
+            },
+        )?;
+        let package_path = dir.path().join("export.colpkg");
+        BackendImportExportService::export_collection_package(
+            &backend,
+            anki_proto::import_export::ExportCollectionPackageRequest {
+                out_path: package_path.to_string_lossy().into_owned(),
+                include_media: true,
+                legacy: false,
+            },
+        )?;
+        assert!(package_path.exists());
+        let imported_col = dir.path().join("imported.anki2");
+        let imported_media = dir.path().join("imported-media");
+        let imported_media_db = dir.path().join("imported-media.db2");
+        std::fs::create_dir_all(&imported_media)?;
+        BackendImportExportService::import_collection_package(
+            &backend,
+            anki_proto::import_export::ImportCollectionPackageRequest {
+                backup_path: package_path.to_string_lossy().into_owned(),
+                col_path: imported_col.to_string_lossy().into_owned(),
+                media_folder: imported_media.to_string_lossy().into_owned(),
+                media_db: imported_media_db.to_string_lossy().into_owned(),
+            },
+        )?;
+        assert!(imported_col.exists());
+        Ok(())
+    }
+}

@@ -66,3 +66,44 @@ pub(crate) fn debug_produce_error(s: &str) -> AnkiError {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_produce_error_covers_all_variants() {
+        for name in [
+            "TemplateError",
+            "DbErrorFileTooNew",
+            "DbErrorFileTooOld",
+            "DbErrorMissingEntity",
+            "DbErrorCorrupt",
+            "DbErrorLocked",
+            "DbErrorOther",
+            "NetworkError",
+            "SyncErrorConflict",
+            "SyncErrorServerError",
+            "SyncErrorClientTooOld",
+            "SyncErrorAuthFailed",
+            "SyncErrorServerMessage",
+            "SyncErrorClockIncorrect",
+            "SyncErrorOther",
+            "SyncErrorResyncRequired",
+            "SyncErrorDatabaseCheckRequired",
+            "JSONError",
+            "ProtoError",
+            "Interrupted",
+            "CollectionNotOpen",
+            "CollectionAlreadyOpen",
+            "NotFound",
+            "Existing",
+            "FilteredDeckError",
+            "SearchError",
+        ] {
+            let err = debug_produce_error(name);
+            assert!(!format!("{:?}", err).is_empty());
+        }
+        assert!(!format!("{:?}", debug_produce_error("unknown")).is_empty());
+    }
+}

@@ -25,3 +25,36 @@ impl crate::services::BackendI18nService for Backend {
         service::i18n_resources(&self.tr, input)
     }
 }
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use anki_i18n::I18n;
+
+    use super::*;
+    use crate::services::BackendI18nService;
+
+    #[test]
+    fn backend_i18n_wrappers_are_callable() {
+        let backend = Backend::new(I18n::template_only(), false);
+        BackendI18nService::translate_string(
+            &backend,
+            TranslateStringRequest {
+                module_index: 0,
+                message_index: 0,
+                args: Default::default(),
+            },
+        )
+        .unwrap();
+        BackendI18nService::format_timespan(
+            &backend,
+            FormatTimespanRequest {
+                seconds: 90.0,
+                context: anki_proto::i18n::format_timespan_request::Context::Precise as i32,
+            },
+        )
+        .unwrap();
+        BackendI18nService::i18n_resources(&backend, I18nResourcesRequest { modules: vec![] })
+            .unwrap();
+    }
+}
