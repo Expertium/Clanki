@@ -468,7 +468,8 @@ pub fn extract_cloze_for_typing(text: &str, cloze_ord: u16) -> Cow<'_, str> {
     if output.is_empty() {
         "".into()
     } else if output.iter().min() == output.iter().max() {
-        // If all matches are identical text, they get collapsed into a single entry
+        // If all matches are identical text, they get collapsed into a single
+        // entry
         output.pop().unwrap().into()
     } else {
         output.join(", ").into()
@@ -1031,5 +1032,37 @@ mod test {
             name: "width".into(),
             value: "30".into()
         }));
+    }
+
+    #[test]
+    fn malformed_nested_and_image_occlusion_clozes_cover_edge_paths() {
+        let _ = reveal_cloze_text("{{cX::a}}", 1, true);
+        let nested = "{{c1::a {{c2::b}} c}}";
+        let _ = reveal_cloze_text_only(nested, 1, false);
+        let _ = reveal_cloze_text_only(nested, 1, true);
+        let _ = reveal_cloze_text_only("{{c1::a}} }}", 1, true);
+        let deep = format!("{}x{}", "{{c1::".repeat(11), "}}".repeat(11));
+        let _ = parse_text_with_clozes(&deep);
+        let _ = parse_image_occlusions("{{c1::{{c2::image-occlusion:abc}}}}");
+        let occl = "{{c1::image-occlusion:abc}}";
+        let _ = reveal_cloze_text(occl, 2, true);
+        let _ = reveal_cloze_text(occl, 1, true);
+        let _ = reveal_cloze_text(occl, 1, false);
+        let empty_fields = std::collections::HashMap::new();
+        let empty_set = HashSet::new();
+        let ctx = RenderContext {
+            fields: &empty_fields,
+            nonempty_fields: &empty_set,
+            card_ord: 0,
+            frontside: None,
+            partial_for_python: false,
+        };
+        let _ = cloze_filter("{{c1::a}}", &ctx);
+        let _ = cloze_only_filter("{{c1::a::b}}", &ctx);
+        let ctx2 = RenderContext {
+            frontside: Some("front"),
+            ..ctx
+        };
+        let _ = cloze_only_filter("{{c1::a::b}}", &ctx2);
     }
 }

@@ -258,4 +258,103 @@ mod tests {
 
         assert_eq!(converted.review_fuzz_config, expected);
     }
+
+    #[test]
+    fn retention_workload_wrapper_returns_costs() -> Result<()> {
+        use crate::revlog::RevlogEntry;
+        use crate::revlog::RevlogId;
+        use crate::revlog::RevlogReviewKind;
+        use crate::services::DeckConfigService;
+        use crate::timestamp::TimestampMillis;
+
+        let mut col = Collection::new();
+        let note = crate::tests::NoteAdder::basic(&mut col).add(&mut col);
+        let cid = col.storage.card_ids_of_notes(&[note.id])?[0];
+        let now = TimestampMillis::now().0;
+        for (index, days) in [30i64, 15, 3].into_iter().enumerate() {
+            col.storage.add_revlog_entry(
+                &RevlogEntry {
+                    id: RevlogId(now - days * 86_400_000 - index as i64),
+                    cid,
+                    button_chosen: 3,
+                    ease_factor: 2500,
+                    interval: if index == 0 {
+                        0
+                    } else {
+                        5 * (index as i32 + 1)
+                    },
+                    last_interval: if index == 0 { 0 } else { 5 * index as i32 },
+                    taken_millis: 5000,
+                    review_kind: if index == 0 {
+                        RevlogReviewKind::Learning
+                    } else {
+                        RevlogReviewKind::Review
+                    },
+                    ..Default::default()
+                },
+                false,
+            )?;
+        }
+        let response = DeckConfigService::get_retention_workload(
+            &mut col,
+            anki_proto::deck_config::GetRetentionWorkloadRequest {
+                w: fsrs::DEFAULT_PARAMETERS.to_vec(),
+                search: "deck:*".into(),
+            },
+        )?;
+        assert!(!response.costs.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn deckconfig_service_wrappers_and_conversions() -> Result<()> {
+        use crate::services::DeckConfigService;
+
+        let mut col = Collection::new();
+        let new_json = DeckConfigService::new_deck_config_legacy(&mut col)?;
+        let all_json = DeckConfigService::all_deck_config_legacy(&mut col)?;
+        assert!(!all_json.json.is_empty());
+        let config = DeckConfigService::get_deck_config(
+            &mut col,
+            anki_proto::deck_config::DeckConfigId { dcid: 1 },
+        )?;
+        assert_eq!(config.id, 1);
+        let legacy = DeckConfigService::get_deck_config_legacy(
+            &mut col,
+            anki_proto::deck_config::DeckConfigId { dcid: 1 },
+        )?;
+        assert!(!legacy.json.is_empty());
+        let for_update = DeckConfigService::get_deck_configs_for_update(
+            &mut col,
+            anki_proto::decks::DeckId { did: 1 },
+        )?;
+        assert!(!for_update.all_config.is_empty());
+        let mut schema: serde_json::Value = serde_json::from_slice(&new_json.json)?;
+        schema["id"] = serde_json::Value::from(1234);
+        let added = DeckConfigService::add_or_update_deck_config_legacy(
+            &mut col,
+            generic::Json {
+                json: serde_json::to_vec(&schema)?,
+            },
+        )?;
+        assert_eq!(added.dcid, 1234);
+        DeckConfigService::remove_deck_config(
+            &mut col,
+            anki_proto::deck_config::DeckConfigId { dcid: 1234 },
+        )?;
+        let ignored = DeckConfigService::get_ignored_before_count(
+            &mut col,
+            anki_proto::deck_config::GetIgnoredBeforeCountRequest {
+                search: String::new(),
+                ignore_revlogs_before_date: "2020-01-01".into(),
+            },
+        )?;
+        assert_eq!(ignored.total, 0);
+
+        let internal: DeckConfig = anki_proto::deck_config::DeckConfig::default().into();
+        let _: anki_proto::deck_config::DeckConfig = internal.into();
+        let id: DeckConfigId = anki_proto::deck_config::DeckConfigId { dcid: 7 }.into();
+        assert_eq!(id.0, 7);
+        Ok(())
+    }
 }

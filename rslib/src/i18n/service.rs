@@ -85,3 +85,68 @@ fn translate_arg_to_fluent_val(arg: &anki_proto::i18n::TranslateArgValue) -> Flu
         None => FluentValue::String("".into()),
     }
 }
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use anki_proto::i18n::translate_arg_value::Value;
+
+    use super::*;
+
+    #[test]
+    fn service_i18n_wrappers() {
+        let mut col = Collection::new();
+        let _ = crate::services::I18nService::translate_string(
+            &mut col,
+            TranslateStringRequest {
+                module_index: 0,
+                message_index: 0,
+                args: HashMap::new(),
+            },
+        )
+        .unwrap();
+        let mut args = HashMap::new();
+        args.insert(
+            "str".into(),
+            anki_proto::i18n::TranslateArgValue {
+                value: Some(Value::Str("value".into())),
+            },
+        );
+        args.insert(
+            "num".into(),
+            anki_proto::i18n::TranslateArgValue {
+                value: Some(Value::Number(1.5)),
+            },
+        );
+        args.insert(
+            "none".into(),
+            anki_proto::i18n::TranslateArgValue { value: None },
+        );
+        let _ = crate::services::I18nService::translate_string(
+            &mut col,
+            TranslateStringRequest {
+                module_index: 0,
+                message_index: 0,
+                args,
+            },
+        )
+        .unwrap();
+        for context in [Context::Precise, Context::Intervals, Context::AnswerButtons] {
+            let formatted = crate::services::I18nService::format_timespan(
+                &mut col,
+                FormatTimespanRequest {
+                    seconds: 90.0,
+                    context: context as i32,
+                },
+            )
+            .unwrap();
+            assert!(!formatted.val.is_empty());
+        }
+        let resources = crate::services::I18nService::i18n_resources(
+            &mut col,
+            I18nResourcesRequest { modules: vec![] },
+        )
+        .unwrap();
+        assert!(!resources.json.is_empty());
+    }
+}

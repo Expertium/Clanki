@@ -99,3 +99,38 @@ macro_rules! require {
         }
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::AnkiError;
+
+    #[test]
+    fn invalid_input_helpers_cover() -> Result<()> {
+        let err = InvalidInputError {
+            message: "m".into(),
+            source: Some(Box::new(std::io::Error::other("inner"))),
+            backtrace: None,
+        };
+        assert_eq!(err.message(), "m");
+        assert!(err.context().contains("inner"));
+        let err2 = InvalidInputError {
+            message: "m".into(),
+            source: None,
+            backtrace: None,
+        };
+        assert_eq!(err2.context(), "");
+        assert_eq!(err, err2);
+        assert_eq!(Some(5).or_invalid("x")?, 5);
+        let r: Result<i32, std::io::Error> = Ok(7);
+        assert_eq!(r.or_invalid("x")?, 7);
+        let n: Option<i32> = None;
+        assert!(n.or_invalid("missing").is_err());
+        let e: Result<i32, std::io::Error> = Err(std::io::Error::other("bad"));
+        assert!(matches!(
+            e.or_invalid("wrap").unwrap_err(),
+            AnkiError::InvalidInput { .. }
+        ));
+        Ok(())
+    }
+}

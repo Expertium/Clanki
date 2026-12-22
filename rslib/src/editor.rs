@@ -115,3 +115,52 @@ fn add_extension_based_on_mime(filename: &str, content_type: &str) -> String {
 
     filename.to_string() + extension
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retrieve_url_reads_local_file_and_decodes_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my file.txt");
+        std::fs::write(&path, b"hello").unwrap();
+        let url = Url::from_file_path(&path).unwrap().to_string();
+        let (filename, contents) = retrieve_url(&url).await.unwrap();
+        assert_eq!(contents, b"hello");
+        assert_eq!(filename, "my file.txt");
+
+        let missing_url = Url::from_file_path(dir.path().join("missing.txt"))
+            .unwrap()
+            .to_string();
+        assert!(retrieve_url(&missing_url).await.is_err());
+    }
+
+    #[test]
+    fn mime_extension_covers_all_mappings() {
+        let mappings = [
+            ("audio/mpeg", ".mp3"),
+            ("audio/ogg", ".oga"),
+            ("audio/opus", ".opus"),
+            ("audio/wav", ".wav"),
+            ("audio/webm", ".weba"),
+            ("audio/aac", ".aac"),
+            ("image/jpeg", ".jpg"),
+            ("image/png", ".png"),
+            ("image/svg+xml", ".svg"),
+            ("image/webp", ".webp"),
+            ("image/avif", ".avif"),
+            ("application/octet-stream", ""),
+        ];
+        for (mime, extension) in mappings {
+            assert_eq!(
+                add_extension_based_on_mime("file", mime),
+                format!("file{extension}")
+            );
+        }
+        assert_eq!(
+            add_extension_based_on_mime("file.txt", "image/png"),
+            "file.txt"
+        );
+    }
+}

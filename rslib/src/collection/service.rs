@@ -88,3 +88,38 @@ impl crate::services::CollectionService for Collection {
         })
     }
 }
+
+#[allow(unused_must_use)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::CollectionService;
+    use crate::tests::NoteAdder;
+
+    #[test]
+    fn service_collection_wrappers() -> error::Result<()> {
+        let mut col = Collection::new();
+        CollectionService::check_database(&mut col)?;
+        CollectionService::get_undo_status(&mut col)?;
+        NoteAdder::basic(&mut col).fields(&["a", "b"]).add(&mut col);
+        CollectionService::get_undo_status(&mut col)?;
+        CollectionService::undo(&mut col)?;
+        CollectionService::redo(&mut col)?;
+        let entry = CollectionService::add_custom_undo_entry(
+            &mut col,
+            generic::String {
+                val: "custom".into(),
+            },
+        )?;
+        CollectionService::merge_undo_entries(&mut col, entry)?;
+        CollectionService::latest_progress(&mut col)?;
+        CollectionService::set_wants_abort(&mut col)?;
+        CollectionService::set_load_balancer_enabled(&mut col, generic::Bool { val: true })?;
+        CollectionService::set_load_balancer_enabled(&mut col, generic::Bool { val: false })?;
+        CollectionService::get_custom_colours(&mut col)?;
+        col.storage.sidecar_recovery.moved_aside.push("x".into());
+        let recovery = CollectionService::take_sidecar_recovery(&mut col)?;
+        assert_eq!(recovery.moved_aside, vec!["x"]);
+        Ok(())
+    }
+}
