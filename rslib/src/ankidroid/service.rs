@@ -67,3 +67,48 @@ impl crate::services::AnkidroidService for Collection {
         })
     }
 }
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_ankidroid_wrappers() -> error::Result<()> {
+        let mut col = Collection::new();
+        crate::services::AnkidroidService::flush_all_queries(&mut col)?;
+        crate::services::AnkidroidService::flush_query(&mut col, generic::Int32 { val: 0 })?;
+        let names = crate::services::AnkidroidService::get_column_names_from_query(
+            &mut col,
+            generic::String {
+                val: "select 1 as foo, 2 as bar".into(),
+            },
+        )?;
+        assert_eq!(names.vals.len(), 2);
+        crate::services::AnkidroidService::get_active_sequence_numbers(&mut col)?;
+        let _ = crate::services::AnkidroidService::get_next_result_page(
+            &mut col,
+            GetNextResultPageRequest {
+                sequence: 0,
+                index: 0,
+            },
+        );
+        let _ = crate::services::AnkidroidService::insert_for_id(
+            &mut col,
+            generic::Json { json: "{}".into() },
+        );
+        let _ = crate::services::AnkidroidService::run_db_command(
+            &mut col,
+            generic::Json { json: "{}".into() },
+        );
+        let _ = crate::services::AnkidroidService::run_db_command_proto(
+            &mut col,
+            generic::Json { json: "{}".into() },
+        );
+        let _ = crate::services::AnkidroidService::run_db_command_for_row_count(
+            &mut col,
+            generic::Json { json: "{}".into() },
+        );
+        Ok(())
+    }
+}

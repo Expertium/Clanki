@@ -17,6 +17,8 @@ use crate::deckconfig::UpdateDeckConfigsRequest;
 use crate::media::MediaManager;
 use crate::prelude::*;
 
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn open_fs_test_collection(name: &str) -> (Collection, TempDir) {
     let tempdir = tempdir().unwrap();
     let dir = tempdir.path();

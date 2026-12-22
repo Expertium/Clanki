@@ -57,3 +57,43 @@ impl From<crate::scheduler::timing::SchedTimingToday>
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use anki_i18n::I18n;
+
+    use super::*;
+
+    #[test]
+    fn backend_ankidroid_wrappers() -> Result<()> {
+        let backend = Backend::new(I18n::template_only(), false);
+        let timing = BackendAnkidroidService::sched_timing_today_legacy(
+            &backend,
+            anki_proto::ankidroid::SchedTimingTodayLegacyRequest {
+                created_secs: 0,
+                now_secs: 1_700_000_000,
+                created_mins_west: Some(0),
+                now_mins_west: 0,
+                rollover_hour: 4,
+            },
+        )?;
+        assert!(timing.next_day_at > 0);
+        let local = BackendAnkidroidService::local_minutes_west_legacy(
+            &backend,
+            generic::Int64 { val: 1_700_000_000 },
+        )?;
+        assert!(local.val.abs() < 24 * 60);
+        {
+            let _lock = db::PAGE_SIZE_TEST_LOCK.lock().unwrap();
+            let _restore = db::PageSizeGuard::capture();
+            BackendAnkidroidService::set_page_size(&backend, generic::Int64 { val: 500 })?;
+            assert_eq!(db::get_max_page_size(), 500);
+        }
+        let err = BackendAnkidroidService::debug_produce_error(
+            &backend,
+            generic::String { val: "db".into() },
+        );
+        assert!(err.is_err());
+        Ok(())
+    }
+}

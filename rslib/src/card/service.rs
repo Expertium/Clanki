@@ -397,4 +397,52 @@ mod tests {
         assert_eq!(rwkv.stability_fast, written.stability_fast);
         Ok(())
     }
+
+    #[test]
+    #[allow(unused_must_use)]
+    fn card_service_get_update_flag_remove_and_memory_state_conversions() -> Result<()> {
+        let mut col = Collection::new();
+        let note = NoteAdder::basic(&mut col).add(&mut col);
+        let cid = col.storage.card_ids_of_notes(&[note.id])?[0];
+
+        let got = CardsService::get_card(&mut col, anki_proto::cards::CardId { cid: cid.0 })?;
+        assert_eq!(got.id, cid.0);
+        let cards =
+            CardsService::get_cards(&mut col, anki_proto::cards::CardIds { cids: vec![cid.0] })?;
+        assert_eq!(cards.cards.len(), 1);
+
+        let mut updated = got;
+        updated.memory_state = Some(anki_proto::cards::FsrsMemoryState {
+            stability: 5.0,
+            difficulty: 3.0,
+            stability_internal: None,
+            stability_fast: None,
+        });
+        CardsService::update_cards(
+            &mut col,
+            anki_proto::cards::UpdateCardsRequest {
+                cards: vec![updated],
+                skip_undo_entry: true,
+            },
+        )?;
+        let stored = col.storage.get_card(cid)?.unwrap();
+        assert!(stored.memory_state.as_ref().unwrap().stability_internal > 0.0);
+
+        let flagged = CardsService::set_flag(
+            &mut col,
+            anki_proto::cards::SetFlagRequest {
+                card_ids: vec![cid.0],
+                flag: 2,
+            },
+        )?;
+        assert_eq!(flagged.count, 1);
+        let removed = CardsService::remove_cards(
+            &mut col,
+            anki_proto::cards::RemoveCardsRequest {
+                card_ids: vec![cid.0],
+            },
+        )?;
+        assert_eq!(removed.count, 1);
+        Ok(())
+    }
 }

@@ -116,7 +116,10 @@ where
     let _ = set_global_logger(None);
     // start server
     let base_folder = tempdir()?;
-    std::env::set_var("SYNC_USER1", "user:pass");
+    {
+        let _env_lock = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("SYNC_USER1", "user:pass");
+    }
     let (addr, server_fut) = SimpleServer::make_server(SyncServerConfig {
         host: "127.0.0.1".parse().unwrap(),
         port: 0,
@@ -2129,10 +2132,12 @@ async fn chunk_should_fail_cleanly_when_pending_objects_were_deleted() -> Result
 #[tokio::test]
 async fn panic_in_one_account_does_not_affect_other_accounts() -> Result<()> {
     let dir = tempdir()?;
+    let _env_lock = crate::tests::ENV_LOCK.lock().unwrap();
     std::env::set_var("SYNC_USER1", "user:pass");
     std::env::set_var("SYNC_USER2", "user2:pass2");
     let server = SimpleServer::new(dir.path()).unwrap();
     std::env::remove_var("SYNC_USER2");
+    drop(_env_lock);
     let request_as = |username: &str, password: &str| -> Result<_> {
         let key = server
             .get_host_key(HostKeyRequest {

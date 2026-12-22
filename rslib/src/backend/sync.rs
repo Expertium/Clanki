@@ -341,10 +341,10 @@ impl Backend {
         let state = rt.block_on(online_sync_status_check(local, &mut client))?;
         {
             let mut guard = self.state.lock().unwrap();
-            // On startup, the sync status check will block on network access, and then
-            // automatic syncing begins, taking hold of the mutex. By the time
-            // we reach here, our network status may be out of date,
-            // so we discard it if stale.
+            // On startup, the sync status check will block on network access,
+            // and then automatic syncing begins, taking hold of the
+            // mutex. By the time we reach here, our network status
+            // may be out of date, so we discard it if stale.
             if guard.sync.remote_sync_status.last_check < time_at_check_begin {
                 guard.sync.remote_sync_status.last_check = time_at_check_begin;
                 guard.sync.remote_sync_status.last_response = state.required.into();
@@ -372,7 +372,8 @@ impl Backend {
             match rt.block_on(abortable_sync) {
                 Ok(sync_result) => sync_result,
                 Err(_) => {
-                    // if the user aborted, we'll need to clean up the transaction
+                    // if the user aborted, we'll need to clean up the
+                    // transaction
                     col.storage.rollback_trx()?;
                     // and tell AnkiWeb to clean up
                     let _handle = std::thread::spawn(move || {
@@ -479,5 +480,135 @@ impl From<SyncActionRequired> for Required {
             SyncActionRequired::FullSyncRequired { .. } => Required::FullSync,
             SyncActionRequired::NormalSyncRequired => Required::NormalSync,
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use anki_i18n::I18n;
+
+    use super::*;
+    use crate::services::BackendSyncService;
+    use crate::sync::collection::normal::AlgorithmChangedBySync;
+
+    fn sync_output(
+        required: SyncActionRequired,
+        algorithm_changed: Option<AlgorithmChangedBySync>,
+    ) -> SyncOutput {
+        SyncOutput {
+            required,
+            server_message: "message".into(),
+            host_number: 7,
+            new_endpoint: Some("https://example.com/sync/".into()),
+            server_media_usn: Usn(3),
+            remote_collection_changed: true,
+            remote_review_ids: vec![RevlogId(42)],
+            remote_non_review_collection_changed: true,
+            algorithm_changed,
+            collection_modified_before: TimestampMillis(10),
+            collection_modified_after: TimestampMillis(20),
+        }
+    }
+
+    #[test]
+    fn sync_conversions_and_local_wrappers() -> Result<()> {
+        let cases = [
+            (SyncActionRequired::NoChanges, ChangesRequired::NoChanges),
+            (
+                SyncActionRequired::FullSyncRequired {
+                    upload_ok: false,
+                    download_ok: true,
+                },
+                ChangesRequired::FullDownload,
+            ),
+            (
+                SyncActionRequired::FullSyncRequired {
+                    upload_ok: true,
+                    download_ok: false,
+                },
+                ChangesRequired::FullUpload,
+            ),
+            (
+                SyncActionRequired::FullSyncRequired {
+                    upload_ok: true,
+                    download_ok: true,
+                },
+                ChangesRequired::FullSync,
+            ),
+            (
+                SyncActionRequired::NormalSyncRequired,
+                ChangesRequired::NormalSync,
+            ),
+        ];
+        for (required, expected) in cases {
+            let payload: anki_proto::sync::SyncCollectionResponse =
+                sync_output(required, None).into();
+            assert_eq!(payload.required, expected as i32);
+            assert_eq!(payload.host_number, 7);
+            assert_eq!(payload.remote_review_ids, vec![42]);
+            assert_eq!(payload.collection_modified_after, 20);
+            let status = status_response_from_required(required.into());
+            assert_eq!(status.required, Required::from(required) as i32);
+        }
+        let fsrs_off: anki_proto::sync::SyncCollectionResponse = sync_output(
+            SyncActionRequired::NoChanges,
+            Some(AlgorithmChangedBySync {
+                algorithm: crate::deckconfig::algorithm::SchedulingAlgorithm::Fsrs7,
+                fsrs_turned_off: true,
+            }),
+        )
+        .into();
+        assert_eq!(fsrs_off.algorithm_changed_to, "fsrs7");
+        assert!(fsrs_off.algorithm_changed_by_fsrs_off);
+        let sync_auth = SyncAuth::try_from(anki_proto::sync::SyncAuth {
+            hkey: "key".into(),
+            endpoint: Some("https://example.com/sync/".into()),
+            io_timeout_secs: Some(5),
+        })?;
+        assert!(sync_auth.endpoint.is_some());
+        assert!(SyncAuth::try_from(anki_proto::sync::SyncAuth {
+            hkey: "key".into(),
+            endpoint: Some("not a url".into()),
+            io_timeout_secs: Some(5),
+        })
+        .is_err());
+        let no_endpoint = SyncAuth::try_from(anki_proto::sync::SyncAuth {
+            hkey: "key".into(),
+            endpoint: None,
+            io_timeout_secs: Some(5),
+        })?;
+        assert!(no_endpoint.endpoint.is_none());
+
+        let backend = Backend::new(I18n::template_only(), false);
+        BackendSyncService::abort_sync(&backend)?;
+        BackendSyncService::abort_media_sync(&backend)?;
+        let status = BackendSyncService::media_sync_status(&backend)?;
+        assert!(!status.active);
+        BackendSyncService::set_custom_certificate(
+            &backend,
+            anki_proto::generic::String { val: String::new() },
+        )?;
+        let _ = BackendSyncService::sync_status(&backend, anki_proto::sync::SyncAuth::default());
+        let missing_auth = BackendSyncService::sync_collection(
+            &backend,
+            anki_proto::sync::SyncCollectionRequest::default(),
+        );
+        assert!(missing_auth.is_err());
+        let missing_upload_auth = BackendSyncService::full_upload_or_download(
+            &backend,
+            anki_proto::sync::FullUploadOrDownloadRequest::default(),
+        );
+        assert!(missing_upload_auth.is_err());
+        let invalid_media_auth = BackendSyncService::sync_media(
+            &backend,
+            anki_proto::sync::SyncAuth {
+                hkey: "key".into(),
+                endpoint: Some("not a url".into()),
+                io_timeout_secs: Some(1),
+            },
+        );
+        assert!(invalid_media_auth.is_err());
+        Ok(())
     }
 }

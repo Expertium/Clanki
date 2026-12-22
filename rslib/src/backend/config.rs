@@ -144,3 +144,90 @@ impl crate::services::ConfigService for Collection {
         self.set_preferences(input).map(Into::into)
     }
 }
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use anki_proto::config::GetConfigBoolRequest;
+    use anki_proto::config::GetConfigStringRequest;
+    use anki_proto::config::SetConfigBoolRequest;
+    use anki_proto::config::SetConfigJsonRequest;
+    use anki_proto::config::SetConfigStringRequest;
+
+    use super::*;
+    use crate::services::ConfigService;
+
+    #[test]
+    fn config_service_and_key_conversions_cover_wrappers() {
+        let mut col = Collection::new();
+        for i in 0..=64 {
+            if let Ok(k) = BoolKeyProto::try_from(i) {
+                let _: BoolKey = k.into();
+            }
+            if let Ok(k) = StringKeyProto::try_from(i) {
+                let _: StringKey = k.into();
+            }
+        }
+
+        assert!(ConfigService::get_config_json(
+            &mut col,
+            generic::String {
+                val: "missing".into()
+            }
+        )
+        .is_err());
+        ConfigService::set_config_json(
+            &mut col,
+            SetConfigJsonRequest {
+                key: "k".into(),
+                value_json: b"42".to_vec(),
+                undoable: false,
+            },
+        )
+        .unwrap();
+        let got =
+            ConfigService::get_config_json(&mut col, generic::String { val: "k".into() }).unwrap();
+        assert_eq!(got.json, b"42");
+        ConfigService::set_config_json_no_undo(
+            &mut col,
+            SetConfigJsonRequest {
+                key: "k2".into(),
+                value_json: b"true".to_vec(),
+                undoable: false,
+            },
+        )
+        .unwrap();
+        ConfigService::get_all_config(&mut col).unwrap();
+        ConfigService::remove_config(&mut col, generic::String { val: "k".into() }).unwrap();
+
+        let bool_key = BoolKeyProto::AdvancedUi as i32;
+        let before =
+            ConfigService::get_config_bool(&mut col, GetConfigBoolRequest { key: bool_key })
+                .unwrap();
+        ConfigService::set_config_bool(
+            &mut col,
+            SetConfigBoolRequest {
+                key: bool_key,
+                value: !before.val,
+                undoable: false,
+            },
+        )
+        .unwrap();
+
+        let string_key = StringKeyProto::DefaultSearchText as i32;
+        ConfigService::get_config_string(&mut col, GetConfigStringRequest { key: string_key })
+            .unwrap();
+        ConfigService::set_config_string(
+            &mut col,
+            SetConfigStringRequest {
+                key: string_key,
+                value: "deck:current".into(),
+                undoable: false,
+            },
+        )
+        .unwrap();
+
+        let prefs = ConfigService::get_preferences(&mut col).unwrap();
+        ConfigService::set_preferences(&mut col, prefs).unwrap();
+    }
+}

@@ -111,3 +111,64 @@ impl Backend {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use anki_i18n::I18n;
+
+    use super::*;
+    use crate::services::BackendCollectionService;
+
+    #[test]
+    fn backend_collection_service_wrappers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let col_path = dir.path().join("collection.anki2");
+        let media_folder = dir.path().join("media");
+        let media_db = dir.path().join("media.db2");
+        let backup_folder = dir.path().join("backups");
+        std::fs::create_dir_all(&backup_folder)?;
+
+        let backend = Backend::new(I18n::template_only(), false);
+        BackendCollectionService::open_collection(
+            &backend,
+            anki_proto::collection::OpenCollectionRequest {
+                collection_path: col_path.to_string_lossy().into_owned(),
+                media_folder_path: media_folder.to_string_lossy().into_owned(),
+                media_db_path: media_db.to_string_lossy().into_owned(),
+            },
+        )?;
+        BackendCollectionService::latest_progress(&backend)?;
+        BackendCollectionService::set_wants_abort(&backend)?;
+        let first = BackendCollectionService::create_backup(
+            &backend,
+            anki_proto::collection::CreateBackupRequest {
+                backup_folder: backup_folder.to_string_lossy().into_owned(),
+                force: true,
+                wait_for_completion: true,
+            },
+        )?;
+        assert!(first.val);
+        {
+            let mut col_lock = backend.lock_open_collection()?;
+            col_lock.as_mut().unwrap().set_modified()?;
+        }
+        let second = BackendCollectionService::create_backup(
+            &backend,
+            anki_proto::collection::CreateBackupRequest {
+                backup_folder: backup_folder.to_string_lossy().into_owned(),
+                force: true,
+                wait_for_completion: false,
+            },
+        )?;
+        assert!(second.val);
+        BackendCollectionService::await_backup_completion(&backend)?;
+        BackendCollectionService::close_collection(
+            &backend,
+            anki_proto::collection::CloseCollectionRequest {
+                downgrade_to_schema11: false,
+            },
+        )?;
+        Ok(())
+    }
+}
