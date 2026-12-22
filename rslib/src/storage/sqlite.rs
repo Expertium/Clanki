@@ -947,3 +947,156 @@ mod card_and_review_changes_test {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod scalar_functions_test {
+    use rusqlite::params;
+
+    use crate::collection::Collection;
+    use crate::error::Result;
+    use crate::storage::ProcessTextFlags;
+
+    #[test]
+    fn custom_sql_scalar_functions_cover_branches() -> Result<()> {
+        let col = Collection::new();
+        let db = col.storage.db();
+        let one = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<String> {
+            Ok(db.query_row(sql, p, |r| {
+                let v: rusqlite::types::Value = r.get(0)?;
+                Ok(match v {
+                    rusqlite::types::Value::Null => "null".into(),
+                    rusqlite::types::Value::Integer(i) => i.to_string(),
+                    rusqlite::types::Value::Real(f) => f.to_string(),
+                    rusqlite::types::Value::Text(s) => s,
+                    rusqlite::types::Value::Blob(_) => "blob".into(),
+                })
+            })?)
+        };
+
+        // field_at_index
+        assert_eq!(one("select field_at_index(?1, ?2)", &[&"a\x1fb", &1])?, "b");
+        assert_eq!(one("select field_at_index(?1, ?2)", &[&"a\x1fb", &9])?, "");
+        // process_text
+        let strip = ProcessTextFlags::StripClozes.bits() as i64;
+        let nocomb = ProcessTextFlags::NoCombining.bits() as i64;
+        let both = (ProcessTextFlags::StripClozes | ProcessTextFlags::NoCombining).bits() as i64;
+        assert_eq!(
+            one(
+                "select process_text(?1, ?2)",
+                &[&"x {{c1::hello::hint}} y", &strip]
+            )?,
+            "x hello y"
+        );
+        assert_eq!(
+            one("select process_text(?1, ?2)", &[&"e\u{301}", &nocomb])?,
+            "e"
+        );
+        // unchanged input returns SQL NULL (borrowed Cow has no owned value)
+        assert_eq!(
+            one("select process_text(?1, ?2)", &[&"plain", &nocomb])?,
+            "null"
+        );
+        assert_eq!(
+            one(
+                "select process_text(?1, ?2)",
+                &[&"e\u{301} {{c2::hi}}", &both]
+            )?,
+            "e hi"
+        );
+        // regexp / regexp_fields / regexp_tags
+        assert_eq!(one("select regexp(?1, ?2)", &[&"^a", &"abc"])?, "1");
+        assert_eq!(one("select regexp(?1, ?2)", &[&"^z", &"abc"])?, "0");
+        assert_eq!(
+            one("select regexp_fields(?1, ?2)", &[&"b", &"a\x1fb\x1fc"])?,
+            "1"
+        );
+        assert_eq!(
+            one(
+                "select regexp_fields(?1, ?2, ?3)",
+                &[&"b", &"a\x1fb\x1fc", &1]
+            )?,
+            "1"
+        );
+        assert_eq!(
+            one(
+                "select regexp_fields(?1, ?2, ?3)",
+                &[&"b", &"a\x1fb\x1fc", &0]
+            )?,
+            "0"
+        );
+        assert_eq!(
+            one("select regexp_tags(?1, ?2)", &[&"^tag2$", &"tag1 tag2"])?,
+            "1"
+        );
+        assert_eq!(
+            one("select regexp_tags(?1, ?2)", &[&"^tag3$", &"tag1 tag2"])?,
+            "0"
+        );
+        // extract_custom_data
+        let data = r#"{"cd":"{\"k\":\"v\",\"n\":2}","pos":3,"s":1.5,"s_int":2.5,"s_fast":3.5,"d":4.5,"dr":0.5}"#;
+        assert_eq!(
+            one("select extract_custom_data(?1, ?2)", &[&data, &"k"])?,
+            "v"
+        );
+        assert_eq!(
+            one("select extract_custom_data(?1, ?2)", &[&data, &"n"])?,
+            "2"
+        );
+        assert_eq!(
+            one("select extract_custom_data(?1, ?2)", &[&data, &"missing"])?,
+            "null"
+        );
+        assert_eq!(
+            one("select extract_custom_data(?1, ?2)", &[&"", &"k"])?,
+            "null"
+        );
+        assert_eq!(
+            one(
+                "select extract_custom_data(?1, ?2)",
+                &[&r#"{"cd":"notjson"}"#, &"k"]
+            )?,
+            "null"
+        );
+        assert_eq!(
+            one("select extract_custom_data(?1, ?2)", &[&data, &""])?,
+            "null"
+        );
+        // extract_fsrs_variable and extract_original_position
+        for (key, expected) in [
+            ("s", "1.5"),
+            ("s_int", "2.5"),
+            ("s_fast", "3.5"),
+            ("d", "4.5"),
+            ("dr", "0.5"),
+        ] {
+            assert_eq!(
+                one("select extract_fsrs_variable(?1, ?2)", &[&data, &key])?,
+                expected,
+                "key {key}"
+            );
+        }
+        assert_eq!(
+            one("select extract_fsrs_variable(?1, ?2)", &[&"", &"s"])?,
+            "null"
+        );
+        assert_eq!(one("select extract_original_position(?1)", &[&data])?, "3");
+        let null_pos: Option<i64> = db.query_row(
+            "select extract_original_position(?1)",
+            params![Option::<String>::None],
+            |r| r.get(0),
+        )?;
+        assert_eq!(null_pos, None);
+        assert_eq!(one("select extract_custom_data(null, 'k')", &[])?, "null");
+        assert_eq!(
+            one("select extract_custom_data(?1, null)", &[&data])?,
+            "null"
+        );
+        assert_eq!(one("select extract_fsrs_variable(null, 's')", &[])?, "null");
+        assert_eq!(
+            one("select extract_fsrs_variable(?1, null)", &[&data])?,
+            "null"
+        );
+        let _ = col.storage.open_retrievability_cache_reader();
+        Ok(())
+    }
+}

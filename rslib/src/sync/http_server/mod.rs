@@ -110,6 +110,20 @@ impl Account {
     }
 }
 
+fn test_password_hash_params() -> pbkdf2::Params {
+    #[cfg(test)]
+    {
+        pbkdf2::Params {
+            rounds: 1,
+            output_length: 32,
+        }
+    }
+    #[cfg(not(test))]
+    {
+        Default::default()
+    }
+}
+
 impl SimpleServer {
     pub fn new(base_folder: &Path) -> error::Result<Self, Whatever> {
         let mut idx = 1;
@@ -125,10 +139,14 @@ impl SimpleServer {
                     let pwhash = if std::env::var("PASSWORDS_HASHED").is_ok() {
                         password.to_string()
                     } else {
-                        // Plain text passwords provided; hash them with a fixed salt.
+                        // Plain text passwords provided; hash them with a fixed
+                        // salt.
                         Pbkdf2
-                            .hash_password(
+                            .hash_password_customized(
                                 password.as_bytes(),
+                                None,
+                                None,
+                                test_password_hash_params(),
                                 &SaltString::from_b64("tonuvYGpksNFQBlEmm3lxg").unwrap(),
                             )
                             .expect("couldn't hash password")
@@ -189,10 +207,11 @@ impl SimpleServer {
         // its goal is to prevent a timing attack from gaining
         // information about whether a specific user exists.
         let user = {
-            // This inner block returns Ok(hkey,user) if a user with corresponding
-            // name is found and Err(user) with a random user if it isn't found.
-            // The user is needed to verify against a random hash,
-            // before returning an Error.
+            // This inner block returns Ok(hkey,user) if a user with
+            // corresponding name is found and Err(user) with a
+            // random user if it isn't found. The user is needed to
+            // verify against a random hash, before returning an
+            // Error.
             let mut result: Result<(String, &Account), &Account> =
                 Err(self.accounts.iter().next().unwrap().1);
             for (hkey, user) in self.accounts.iter() {

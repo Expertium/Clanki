@@ -34,8 +34,8 @@ impl RawSyncRequest {
         {
             match field.name() {
                 Some("c") => {
-                    // normal syncs should always be compressed, but media syncs may compress the
-                    // zip instead
+                    // normal syncs should always be compressed, but media syncs
+                    // may compress the zip instead
                     let c = field.text().await.or_bad_request("malformed c")?;
                     compressed = c != "0";
                 }
@@ -92,4 +92,47 @@ fn decode_gzipped_data_inner(data: Bytes, max_uncompressed_bytes: u64) -> HttpRe
     let mut data = Vec::new();
     gz.read_to_end(&mut data).or_bad_request("invalid gzip")?;
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+
+    use super::*;
+
+    fn compress(data: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[tokio::test]
+    async fn decode_gzip_paths_cover_small_large_invalid_and_limit() {
+        let small = compress(b"hello");
+        assert_eq!(
+            decode_gzipped_data(Bytes::from(small), 100).await.unwrap(),
+            b"hello"
+        );
+        let large = compress(&vec![b'a'; 3000]);
+        assert_eq!(
+            decode_gzipped_data(Bytes::from(large), 5000)
+                .await
+                .unwrap()
+                .len(),
+            3000
+        );
+        assert!(decode_gzipped_data(Bytes::from_static(b"not gzip"), 100)
+            .await
+            .is_err());
+        assert!(decode_gzipped_data(Bytes::from(vec![0u8; 3000]), 4000)
+            .await
+            .is_err());
+        let limited = compress(b"hello");
+        assert_eq!(
+            decode_gzipped_data(Bytes::from(limited), 2).await.unwrap(),
+            b"he"
+        );
+    }
 }
