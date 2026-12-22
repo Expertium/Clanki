@@ -41,4 +41,4 @@ Create these lazily, when a domain first gains an entry:
 `scheduling.md`, `sync.md`, `deck-options.md`, `import-export.md`,
 `addon-api.md`, `database.md`.
 
-The full rules live in the repo root `CLAUDE.md`.
+The full rules live in the repo root `AGENTS.md`.

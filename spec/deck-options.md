@@ -207,7 +207,7 @@ FSRS-7 preview parameters: "just optimize without asking the user".
 Andrew, 2026-09-19: "neither FSRS nor RWKV should make the user
 decide to optimize parameters/rebuild states. That should be done
 automatically. For FSRS-7 that means automatic optimization every N days as
-a new Deck Options setting." (CLAUDE.md, Planned direction 9.) Every 7
+a new Deck Options setting." (AGENTS.md, Planned direction 9.) Every 7
 days because the optimization is fast now. Under RWKV: Andrew would have
 optimized when Stats opens, but not at the cost of lag, so the idle
 background pass does it instead.

@@ -35,7 +35,7 @@ collection with no cache yet gets the index on an empty table, at no cost.
 **The one-time cost.** A cache that already holds rows pays for the build
 once. Measured on Andrew's cache (1,351,016 RWKV rows and 967,048 FSRS rows,
 2026-09-21): **4.47 s on the first open, and 0.1 ms on every open after**.
-This is the one-time first-start work that CLAUDE.md item 11 allows, and it
+This is the one-time first-start work that AGENTS.md item 11 allows, and it
 is inside that rule's 15-second limit.
 
 **Why:** the narrow index held only `(sample_role, revlog_id)`, so the read

@@ -282,7 +282,7 @@ put the user's choice back. The Rust sync returns the change as
 and `algorithm_changed_by_fsrs_off`; the wire protocol does not change.
 
 **Why:** Andrew, 2026-09-25: a sync that changes the algorithm must say
-so, without a modal window ("No waiting windows", CLAUDE.md item 11).
+so, without a modal window ("No waiting windows", AGENTS.md item 11).
 
 **Pinned by:**
 `a_sync_bringing_fsrs_off_newer_than_the_users_choice_moves_to_rwkv_curve`,

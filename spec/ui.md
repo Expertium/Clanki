@@ -172,7 +172,7 @@ tab of its own, defaults equal to the fixed split, choices in both
 directions, storage in the collection config as differences only, and the
 switch, Preferences and the tab always visible. A choice can therefore
 break the subset rule's usual shape only towards Advanced: Advanced still
-shows every item, so Simple stays a subset (`CLAUDE.md`, "Simple mode is a
+shows every item, so Simple stays a subset (`AGENTS.md`, "Simple mode is a
 subset of Advanced").
 
 **Pinned by:** `qt/tests/test_ui_split.py`
@@ -199,7 +199,7 @@ add-ons, which is unclear ("shared what?"). Splitting it in two, one action
 each, removes the ambiguity; the second button is Advanced-only because
 installing add-ons is a power-user action and Tools > Add-ons already
 reaches it in both modes, so Simple mode is not losing capability
-(`CLAUDE.md`, "Simple mode is a subset of Advanced" — this button set is a
+(`AGENTS.md`, "Simple mode is a subset of Advanced" — this button set is a
 strict superset in Advanced, a strict subset in Simple, of the same two
 actions).
 
@@ -217,7 +217,7 @@ mode shows all three, New, Learn and Due. This is a display change only:
 separate; only the HTML that shows them sums Learn into Due, and only in
 Simple mode. Simple mode's Due column and row are the same control as
 Advanced's, carrying a summed value, not a different control (so the
-subset rule, `CLAUDE.md` "Simple mode is a subset of Advanced", holds:
+subset rule, `AGENTS.md` "Simple mode is a subset of Advanced", holds:
 Simple loses a column, it does not gain one). Switching the mode redraws
 the deck list's tree and the overview's counts table in place, from state
 already on screen, the same way the deck list's bottom row already does
@@ -263,7 +263,7 @@ scope for this entry.
 does not need and should not be confused by; Custom Study is an
 Advanced-only feature of the overview screen for the same reason. Simple
 mode hides items rather than replacing them, keeping it a strict subset of
-Advanced (`CLAUDE.md`, "Simple mode is a subset of Advanced").
+Advanced (`AGENTS.md`, "Simple mode is a subset of Advanced").
 
 **Pinned by:** `test_tools_menu_hides_power_user_items_in_simple_mode`,
 `test_tools_menu_keeps_shared_items_in_both_modes`,
@@ -1838,7 +1838,7 @@ An algorithm that could predict these reviews but whose rows nothing has
 written yet is absent for THAT reason: the graph says Clanki has not
 recorded its predictions yet. It never says the algorithm cannot compute
 them, and it never tells the user to start the recording: the user never
-has to decide to rebuild RWKV's history (CLAUDE.md, Planned direction 9). When an algorithm's rows begin part way through the
+has to decide to rebuild RWKV's history (AGENTS.md, Planned direction 9). When an algorithm's rows begin part way through the
 history, the graph says "recorded from &lt;date&gt;; N earlier reviews are not
 recorded", so a series covering days cannot look like one covering years;
 after a full replay records the history, that line is gone. A row counts
