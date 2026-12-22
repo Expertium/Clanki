@@ -48,6 +48,8 @@ without them is not reviewable. -->
 pushing: every changed test, targeted test suites, and relevant build/check;
 e2e specs run against the built app, timing-sensitive ones repeated 3 times).
 A docs-only change that touches nothing executable needs only the docs build;
-a dependency bump needs only the CI run. -->
+a dependency bump needs only the CI run. Windows is the default CI check; add
+the `check:linux` or `check:macos` label only when this PR fixes a Linux- or
+macOS-specific bug. -->
 
 </details>
