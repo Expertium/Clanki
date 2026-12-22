@@ -491,6 +491,12 @@ intervals and queue) plus property tests are a genuinely strong behavior lock.
 
 # Local overrides for this machine
 
+- **CI defaults to Windows** (Andrew, 2026-12-22). `check (windows)` runs on
+  every PR and push, including coverage and e2e tests. Linux and macOS checks
+  run only when a PR has the `check:linux` or `check:macos` label, when pushing
+  to release branches, or when manually dispatched. Static format/minilint jobs
+  stay on Ubuntu. Label a PR `check:linux` or `check:macos` only when it fixes
+  a bug specific to that platform.
 - **Do not run shell commands on Windows when avoidable** (Andrew, 2026-12-20):
   prefer the file edit/read/grep tools, batch commands, and use the shell only
   when a command is genuinely required. A script that launches a console

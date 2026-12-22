@@ -37,8 +37,10 @@ HTML reports are written under `out/coverage/` (gitignored).
 | Python `qt/aqt`     | `pytest qt/tests`                    | `coverage.py`    |     20% |
 | TypeScript/Svelte   | `vitest run`                         | Vitest V8        |      5% |
 
-Linux pull requests run `just test --coverage` in CI. macOS and Windows
-jobs run `just test` (no coverage enforcement) for now.
+Windows pull requests run `just test --coverage` in CI, so it is the default
+coverage-enforcing check. Linux and macOS jobs are opt-in on PRs with the
+`check:linux` or `check:macos` label (plus release branches and manual
+dispatch) and run `just test` without coverage enforcement.
 
 ## Notes
 
@@ -50,7 +52,8 @@ jobs run `just test` (no coverage enforcement) for now.
   ([rust-lang/rust#150123](https://github.com/rust-lang/rust/issues/150123),
   [cargo-llvm-cov#436](https://github.com/taiki-e/cargo-llvm-cov/issues/436)).
   `just test-rust --coverage` exits with a clear message on ARM64 Windows;
-  use `just test-rust` (no coverage) or rely on CI (Linux) for enforcement.
+  use `just test-rust` (no coverage) or rely on the default Windows CI check
+  for enforcement.
 - **Python** — coverage is split across two suites (`pylib` and `qt`) because
   they have different `PYTHONPATH` setups and test folders.
 - **TypeScript** — coverage is measured only over code reachable through
