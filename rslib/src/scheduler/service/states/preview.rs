@@ -20,3 +20,20 @@ impl From<PreviewState> for anki_proto::scheduler::scheduling_state::Preview {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_state_proto_round_trips() {
+        let proto = anki_proto::scheduler::scheduling_state::Preview {
+            scheduled_secs: 12,
+            finished: true,
+        };
+        let internal: PreviewState = proto.into();
+        assert_eq!(internal.scheduled_secs, 12);
+        let back: anki_proto::scheduler::scheduling_state::Preview = internal.into();
+        assert!(back.finished);
+    }
+}

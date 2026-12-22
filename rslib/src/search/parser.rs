@@ -204,16 +204,16 @@ fn group_inner(input: &str) -> IResult<'_, Vec<Node>> {
                 remaining = rem;
 
                 if nodes.len() % 2 == 0 {
-                    // before adding the node, if the length is even then the node
-                    // must not be a boolean
+                    // before adding the node, if the length is even then the
+                    // node must not be a boolean
                     if node == Node::And {
                         return Err(parse_failure(input, FailKind::MisplacedAnd));
                     } else if node == Node::Or {
                         return Err(parse_failure(input, FailKind::MisplacedOr));
                     }
                 } else {
-                    // if the length is odd, the next item must be a boolean. if it's
-                    // not, add an implicit and
+                    // if the length is odd, the next item must be a boolean. if
+                    // it's not, add an implicit and
                     if !matches!(node, Node::And | Node::Or) {
                         nodes.push(Node::And);
                     }
@@ -1413,6 +1413,21 @@ mod test {
             failkind("dupe:foo"),
             SearchErrorKind::InvalidWholeNumber { .. }
         ));
+        assert!(matches!(failkind("dupe:1"), SearchErrorKind::Other { .. }));
+        for term in &["prop:rated=1", "prop:resched=1"] {
+            assert!(matches!(
+                failkind(term),
+                SearchErrorKind::InvalidNegativeWholeNumber { .. }
+            ));
+        }
+        assert!(matches!(
+            failkind("prop:rated=foo"),
+            SearchErrorKind::InvalidNegativeWholeNumber { .. }
+        ));
+        assert!(matches!(
+            failkind("prop:resched=foo"),
+            SearchErrorKind::InvalidNegativeWholeNumber { .. }
+        ));
 
         assert_err_kind(
             "prop:",
@@ -1522,5 +1537,20 @@ mod test {
             failkind("prop:ease<1,3"),
             SearchErrorKind::InvalidNumber { .. }
         ));
+    }
+
+    #[test]
+    fn parse_edge_forms_cover_modes_ranges_and_fallbacks() {
+        for query in [
+            "tag:nc:foo",
+            "front:nc:foo",
+            "front:[1,2]",
+            "front:[a,b]",
+            "front:[1]",
+            "front:>NaN",
+            "*:nc:foo",
+        ] {
+            assert!(parse(query).is_ok(), "query failed: {query}");
+        }
     }
 }

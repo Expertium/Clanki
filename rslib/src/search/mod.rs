@@ -2107,6 +2107,114 @@ mod test {
         Ok(())
     }
 
+    #[test]
+    fn builtin_note_and_reverse_card_sorts_cover_order_clauses() -> Result<()> {
+        let mut col = Collection::new();
+        crate::tests::NoteAdder::basic(&mut col)
+            .fields(&["front", "back"])
+            .add(&mut col);
+        for column in [
+            Column::Cards,
+            Column::CardMod,
+            Column::Deck,
+            Column::Due,
+            Column::Ease,
+            Column::Interval,
+            Column::Lapses,
+            Column::OriginalPosition,
+            Column::Reps,
+            Column::Notetype,
+            Column::NoteCreation,
+            Column::NoteMod,
+            Column::SortField,
+            Column::Tags,
+        ] {
+            for reverse in [false, true] {
+                let notes = col.search_notes("", SortMode::Builtin { column, reverse })?;
+                assert_eq!(notes.len(), 1);
+            }
+        }
+        for column in [
+            Column::CardMod,
+            Column::Cards,
+            Column::Deck,
+            Column::Due,
+            Column::Ease,
+            Column::Interval,
+            Column::Lapses,
+            Column::NoteCreation,
+            Column::NoteMod,
+            Column::Notetype,
+            Column::OriginalPosition,
+            Column::Reps,
+            Column::SortField,
+            Column::Tags,
+            Column::Stability,
+            Column::Difficulty,
+        ] {
+            let cards = col.search_cards(
+                "",
+                SortMode::Builtin {
+                    column,
+                    reverse: true,
+                },
+            )?;
+            assert_eq!(cards.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn search_sql_queries_cover_edge_writers() -> Result<()> {
+        let mut col = Collection::new();
+        crate::tests::NoteAdder::basic(&mut col)
+            .fields(&["front", "back"])
+            .add(&mut col);
+        for query in [
+            "edited:1",
+            "rated:1:1",
+            "prop:pos=1",
+            "prop:ivl>=1",
+            "prop:reps>0",
+            "prop:d>0",
+            "prop:rated=-1:1",
+            "card:1",
+            "card:Card*",
+            "card:Card 1",
+            "deck:Default",
+            "deck:Missing",
+            "did:99999",
+            "re:foo",
+            "front:re:foo",
+            "*:re:foo",
+            "front:nc:foo",
+            "nc:foo",
+            "w:foo",
+            "front:foo",
+            "back:foo",
+            "*:foo",
+            "nofield:foo",
+            "nofield:re:foo",
+            "nofield:>1",
+            "front:>1",
+            "note:Basic",
+            "note:Missing",
+            "notetype:Basic*",
+        ] {
+            col.search_cards(query, SortMode::NoOrder)?;
+            col.search_notes(query, SortMode::NoOrder)?;
+        }
+        col.storage.setup_fsrs_preset_search_cards_table()?;
+        col.storage
+            .set_fsrs_preset_search_table_to_card_ids(&[CardId(1)])?;
+        col.storage.setup_fsrs_preset_first_grades_table()?;
+        let _ = col.search_cards_in_fsrs_preset_search_table("firstgrade:1", true)?;
+        let _ = col.search_cards_in_fsrs_preset_search_table("deck:Default", false)?;
+        let _ = col.all_cards_for_search(SearchNode::DeckIdWithChildren(DeckId(999)))?;
+        let _ = col.all_cards_for_search_in_order("deck:Default", SortMode::NoOrder)?;
+        Ok(())
+    }
+
     fn add_revlog(col: &mut Collection, cid: CardId, id: i64, button: u8) -> Result<()> {
         col.storage.add_revlog_entry(
             &RevlogEntry {

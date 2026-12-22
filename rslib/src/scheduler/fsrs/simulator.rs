@@ -2056,8 +2056,8 @@ mod tests {
             model.success_review_rating_prob_for_retrievability(0.95, [0.2, 0.6, 0.2], Some(0.0));
         let p_t_only =
             model.success_review_rating_prob_for_retrievability(0.95, [0.2, 0.6, 0.2], Some(1.0));
-        // R-only should prefer Easy, transition-only prior should lean away from Hard
-        // in this setup.
+        // R-only should prefer Easy, transition-only prior should lean away
+        // from Hard in this setup.
         assert!(p_r_only[2] > p_r_only[0]);
         assert!(p_t_only[1] >= p_t_only[0]);
     }
@@ -2084,8 +2084,8 @@ mod tests {
             let hard_cur = probs[rb * 3];
             let easy_prev = probs[(rb - 1) * 3 + 2];
             let easy_cur = probs[rb * 3 + 2];
-            // As R decreases with rb index, hard should not go down and easy should not go
-            // up.
+            // As R decreases with rb index, hard should not go down and easy
+            // should not go up.
             assert!(hard_cur + 1e-6 >= hard_prev);
             assert!(easy_cur <= easy_prev + 1e-6);
         }
@@ -2372,5 +2372,118 @@ mod tests {
         assert!(cards
             .iter()
             .all(|c| (c.desired_retention - 0.7).abs() < 1e-6));
+    }
+
+    #[test]
+    fn collection_simulation_api_covers_review_and_workload() -> Result<()> {
+        let mut col = Collection::new();
+        crate::tests::NoteAdder::basic(&mut col).add(&mut col);
+        let card = col.get_first_card();
+        let now_ms = crate::timestamp::TimestampMillis::now().0;
+        for (index, days) in [20i64, 10, 1].into_iter().enumerate() {
+            col.storage.add_revlog_entry(
+                &crate::revlog::RevlogEntry {
+                    id: crate::revlog::RevlogId(now_ms - days * 86_400_000 - index as i64),
+                    cid: card.id,
+                    button_chosen: 3,
+                    ease_factor: 2500,
+                    interval: if index == 0 {
+                        0
+                    } else {
+                        (5 * (index + 1)) as i32
+                    },
+                    last_interval: if index == 0 { 0 } else { (5 * index) as i32 },
+                    taken_millis: 5000 + index as u32 * 500,
+                    review_kind: if index == 0 {
+                        crate::revlog::RevlogReviewKind::Learning
+                    } else {
+                        crate::revlog::RevlogReviewKind::Review
+                    },
+                    ..Default::default()
+                },
+                false,
+            )?;
+        }
+
+        let request = SimulateFsrsReviewRequest {
+            params: DEFAULT_PARAMETERS.to_vec(),
+            desired_retention: 0.9,
+            new_limit: 1,
+            review_limit: 1,
+            days_to_simulate: 2,
+            max_interval: 3650,
+            search: "deck:*".into(),
+            learning_step_count: 1,
+            relearning_step_count: 1,
+            ..Default::default()
+        };
+        let review = col.simulate_review(request.clone())?;
+        assert!(!review.accumulated_knowledge_acquisition.is_empty());
+        for review_order in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
+            let mut ordered = request.clone();
+            ordered.review_order = review_order;
+            let _ = col.simulate_review(ordered)?;
+        }
+        let mut split_request = request.clone();
+        split_request.split_workload_by_preset = true;
+        split_request.workload_preset_label = "Preset".into();
+        let _ = col.simulate_workload(split_request)?;
+        let workload = col.simulate_workload(request)?;
+        assert!(!workload.memorized.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn review_cards_without_memory_state_and_s90_bounds_cover_fallbacks() -> Result<()> {
+        let mut col = Collection::new();
+        let _note = NoteAdder::basic(&mut col)
+            .fields(&["front", "back"])
+            .add(&mut col);
+        let card_id = col.search_cards("", crate::search::SortMode::NoOrder)?[0];
+        let mut card = col.storage.get_card(card_id)?.unwrap();
+        card.ctype = crate::card::CardType::Review;
+        card.queue = crate::card::CardQueue::Review;
+        card.interval = 10;
+        card.reps = 2;
+        card.ease_factor = 2500;
+        card.due = 0;
+        col.storage.update_card(&card)?;
+        let request = SimulateFsrsReviewRequest {
+            params: DEFAULT_PARAMETERS.to_vec(),
+            desired_retention: 0.9,
+            new_limit: 1,
+            review_limit: 10,
+            days_to_simulate: 10,
+            max_interval: 3650,
+            search: "is:review".into(),
+            learning_step_count: 1,
+            relearning_step_count: 1,
+            ..Default::default()
+        };
+        let _ = col.simulate_review(request)?;
+
+        let fsrs = fsrs::FSRS::new(&DEFAULT_PARAMETERS).unwrap();
+        let grid = super::S90Grid::with_model(&fsrs);
+        assert_eq!(grid.stability_for_s90(&fsrs, 1e-30), super::S90Grid::LOW);
+        assert_eq!(grid.stability_for_s90(&fsrs, 1e30), super::S90Grid::HIGH);
+        let params = Arc::new(DEFAULT_PARAMETERS.to_vec());
+        let mut single_trace = super::SingleTraceStability::default();
+        let huge_state = crate::card::FsrsMemoryState {
+            stability: f32::NAN,
+            stability_internal: 2.0,
+            stability_fast: Some(f32::NAN),
+            difficulty: f32::NAN,
+        };
+        assert!(single_trace.of(&params, huge_state) > 0.0);
+        let bad_params = Arc::new(vec![0.0; 2]);
+        let ok_state = crate::card::FsrsMemoryState {
+            stability: 1.0,
+            stability_internal: 2.0,
+            stability_fast: Some(1.0),
+            difficulty: 5.0,
+        };
+        let mut invalid_model = super::SingleTraceStability::default();
+        assert_eq!(invalid_model.of(&bad_params, ok_state), 2.0);
+        Ok(())
     }
 }
