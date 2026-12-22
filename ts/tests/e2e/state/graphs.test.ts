@@ -32,6 +32,7 @@ import {
     ReviewMetricsProgress_Series,
     ReviewMetricsProgress_State as MetricsState,
     ReviewMetricsProgress_Unavailable as Unavailable,
+    ReviewMetricsRequest,
     TotalKnowledgeRequest,
     TotalKnowledgeResponse,
     TotalKnowledgeRwkvJob,
@@ -45,7 +46,7 @@ import {
 import type { Page } from "@playwright/test";
 
 import type { MockRpc } from "./fixtures";
-import { expect, test } from "./fixtures";
+import { expect, installClock, test } from "./fixtures";
 
 // Trace files are written even for passing tests on some Windows setups and
 // can race with the shared output directory between concurrent workers.
@@ -865,4 +866,255 @@ test("empty graphs response renders no-data overlays instead of crashing", async
     // The metrics unavailable notes are present, never another algorithm's data.
     const roc = graphContainer(page, "AUC-ROC");
     await expect(roc.locator(".description .note").first()).toBeVisible();
+});
+
+test("FSRS-disabled graphs show Card Ease and can show RWKV pending Retrievability", async ({ page, rpc }) => {
+    const rwkv = populatedGraphsResponse(true);
+    rwkv.fsrs = false;
+    rwkv.schedulingAlgorithm = SchedulingAlgorithm.RWKV_CURVE;
+    rwkv.retrievability = new GraphsResponse_Retrievability({
+        retrievability: {},
+        average: 0,
+        sumByCard: 0,
+        sumByNote: 0,
+        rwkv: new GraphsResponse_Retrievability_Series({
+            retrievability: { 75: 1, 85: 2 },
+            average: 82,
+            sumByCard: 2,
+            sumByNote: 2,
+        }),
+        rwkvPending: true,
+    });
+    installGraphRpc(rpc, { advanced: true, graphs: () => rwkv });
+
+    await page.goto("/graphs");
+
+    await expect(heading(page, "Card Ease")).toBeVisible();
+    await expect(heading(page, "Card Difficulty")).toHaveCount(0);
+    await expect(heading(page, "Card Stability")).toHaveCount(0);
+    const retrievability = graphContainer(page, "Card Retrievability");
+    await expect(retrievability).toBeVisible();
+    await expect(page.getByText(/Calculating/)).toHaveCount(1);
+});
+
+// ---------------------------------------------------------------------------
+// Total Knowledge states
+// ---------------------------------------------------------------------------
+
+test("Total Knowledge shows Calculating while loading, then data", async ({ page, rpc }) => {
+    installGraphRpc(rpc, { advanced: true });
+    const gate = deferred<TotalKnowledgeResponse>();
+    rpc.on("totalKnowledge", () => gate.promise.then((message) => message.toBinary()));
+
+    await page.goto("/graphs");
+
+    const totalKnowledge = graphContainer(page, "Total Knowledge");
+    await expect(heading(page, "Total Knowledge")).toBeVisible();
+    await expect(page.getByText(/Calculating/)).toHaveCount(1);
+
+    gate.resolve(populatedTotalKnowledge());
+
+    await expect(page.getByText(/Calculating/)).toHaveCount(0);
+    await expect(totalKnowledge.getByText(/^Algorithm: /)).toBeVisible();
+    await expect(
+        totalKnowledge
+            .locator("svg")
+            .filter({ has: page.locator(".total-knowledge") })
+            .locator(".no-data"),
+    ).toHaveCount(0);
+});
+
+test("Total Knowledge RWKV polls from COMPUTING to DONE with clock control", async ({ page, rpc }) => {
+    installGraphRpc(rpc, { advanced: true });
+    rpc.on(
+        "totalKnowledge",
+        () =>
+            new TotalKnowledgeResponse({
+                algorithm: SchedulingAlgorithm.RWKV_CURVE,
+                firstDay: -2,
+                reviewedCards: [1, 2, 4],
+                sumR: [],
+            }),
+    );
+    let rwkvRequest: TotalKnowledgeRwkvRequest | undefined;
+    rpc.on("totalKnowledgeRwkvStart", (body) => {
+        rwkvRequest = TotalKnowledgeRwkvRequest.fromBinary(body);
+        return new TotalKnowledgeRwkvProgress({
+            state: RwkvState.COMPUTING,
+            jobId: 7,
+            firstDay: -2,
+            sumR: [1],
+        });
+    });
+    let progressCalls = 0;
+    rpc.on("totalKnowledgeRwkvProgress", (body) => {
+        const job = TotalKnowledgeRwkvJob.fromBinary(body);
+        expect(job.jobId).toBe(7);
+        progressCalls += 1;
+        if (progressCalls === 1) {
+            return new TotalKnowledgeRwkvProgress({
+                state: RwkvState.COMPUTING,
+                jobId: 7,
+                firstDay: -2,
+                sumR: [1, 1.5],
+            });
+        }
+        return new TotalKnowledgeRwkvProgress({
+            state: RwkvState.DONE,
+            jobId: 7,
+            firstDay: -2,
+            sumR: [1, 1.5, 2.5],
+        });
+    });
+    await page.clock.install({ time: new Date("2025-01-01T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2025-01-01T00:00:01Z"));
+    await page.goto("/graphs");
+
+    const totalKnowledge = graphContainer(page, "Total Knowledge");
+    const sweep = totalKnowledge
+        .locator("svg")
+        .filter({ has: page.locator(".total-knowledge") })
+        .locator(".total-knowledge-sweep");
+    await expect(page.getByText(/Calculating/)).toHaveCount(1);
+    await expect.poll(() => rpc.callsTo("totalKnowledgeRwkvStart").length).toBe(1);
+    expect(rwkvRequest?.search).toBe("deck:current");
+    expect(rwkvRequest?.curve).toBe(true);
+    await expect(totalKnowledge.locator(".computing")).toHaveText(/Calculating/);
+    await expect(sweep).toHaveCount(1);
+    const initialSweepX = await sweep.getAttribute("x1");
+
+    await page.clock.fastForward(500);
+    await expect.poll(() => progressCalls).toBe(1);
+    await expect.poll(async () => (await sweep.getAttribute("x1")) !== initialSweepX).toBe(true);
+    await expect(totalKnowledge.locator(".computing")).toHaveText(/Calculating/);
+
+    await page.clock.fastForward(500);
+    await expect.poll(() => progressCalls).toBe(2);
+    await expect(totalKnowledge.locator(".computing")).toHaveCount(0);
+    await expect(sweep).toHaveCount(0);
+});
+
+test("Total Knowledge shows RPC failure and RWKV failure in the overlay", async ({ page, rpc }) => {
+    installGraphRpc(rpc, { advanced: true });
+    rpc.on(
+        "totalKnowledge",
+        () =>
+            new TotalKnowledgeResponse({
+                algorithm: SchedulingAlgorithm.RWKV_CURVE,
+                firstDay: -2,
+                reviewedCards: [1, 2, 4],
+                sumR: [],
+            }),
+    );
+    rpc.on("totalKnowledgeRwkvStart", () => ({
+        status: 500,
+        text: "rwkv worker exploded",
+    }));
+
+    await page.goto("/graphs");
+
+    const totalKnowledge = graphContainer(page, "Total Knowledge");
+    await expect(totalKnowledge.getByText(/rwkv worker exploded/)).toBeVisible();
+});
+
+test("Total Knowledge RPC error is displayed without an alert dialog", async ({ page, rpc }) => {
+    installGraphRpc(rpc, { advanced: true });
+    rpc.on("totalKnowledge", () => ({ status: 500, text: "knowledge unavailable" }));
+    const dialogs: string[] = [];
+    page.on("dialog", async (dialog) => {
+        dialogs.push(dialog.message());
+        await dialog.dismiss();
+    });
+
+    await page.goto("/graphs");
+
+    const totalKnowledge = graphContainer(page, "Total Knowledge");
+    await expect(totalKnowledge.getByText(/knowledge unavailable/)).toBeVisible();
+    expect(dialogs).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------
+// Model-quality metrics (ROC / Calibration / UM+)
+// ---------------------------------------------------------------------------
+
+test("model metrics show Calculating while COMPUTING then DONE graphs after polling", async ({ page, rpc }) => {
+    installGraphRpc(rpc, { advanced: true });
+    let starts = 0;
+    const startRequests: ReviewMetricsRequest[] = [];
+    rpc.on("reviewMetricsStart", (body) => {
+        startRequests.push(ReviewMetricsRequest.fromBinary(body));
+        starts += 1;
+        return new ReviewMetricsProgress({
+            state: MetricsState.COMPUTING,
+            jobId: 100 + starts,
+        });
+    });
+    let progressCalls = 0;
+    rpc.on("reviewMetricsProgress", (body) => {
+        const job = ReviewMetricsJob.fromBinary(body);
+        progressCalls += 1;
+        return doneMetricsProgress(job.jobId);
+    });
+    await installClock(page);
+    await page.goto("/graphs");
+
+    const roc = graphContainer(page, "AUC-ROC");
+    const calibration = graphContainer(page, "Calibration");
+    const umPlus = graphContainer(page, "Universal Metric+ cross-comparison");
+    await expect
+        .poll(async () => page.getByText(/Calculating/).count())
+        .toBeGreaterThanOrEqual(6);
+    await expect.poll(() => starts).toBe(3);
+    expect(
+        startRequests.every((r) => r.search === "deck:current" && r.days === 365),
+    ).toBe(true);
+
+    await page.clock.fastForward(500);
+    await expect.poll(() => progressCalls).toBe(3);
+    await expect(page.getByText(/Calculating/)).toHaveCount(0);
+
+    // ROC curves and legend with AUC values.
+    await expect(roc.locator(".roc-curve path")).toHaveCount(4);
+    await expect(roc.getByText(/FSRS-7.*AUC=/)).toBeVisible();
+    await expect(roc.getByText(/Random chance, AUC=/)).toBeVisible();
+
+    // Calibration tiles for FSRS-7 (70.0% / 75.0% / 10) and chooser options.
+    const tiles = calibration.locator(".tile .value");
+    await expect(tiles).toHaveCount(3);
+    await expect(tiles.nth(0)).toHaveText("70%");
+    await expect(tiles.nth(1)).toHaveText("75%");
+    await expect(tiles.nth(2)).toHaveText("10");
+    await expect(calibration.locator("select option")).toHaveCount(3);
+
+    // UM+ select and legend are populated.
+    await expect(umPlus.locator("select option")).toHaveCount(3);
+    await expect(umPlus.locator(".legend > span")).toHaveCount(2);
+    await expect(umPlus.locator("svg .um-plus-drawing .um-plus-a")).toHaveCount(1);
+    await expect(umPlus.locator("svg .um-plus-drawing .um-plus-b")).toHaveCount(1);
+});
+
+test("model metrics FAILED state shows its error text", async ({ page, rpc }) => {
+    installGraphRpc(rpc, {
+        advanced: true,
+        metrics: () =>
+            new ReviewMetricsProgress({
+                state: MetricsState.FAILED,
+                error: "metrics computation failed",
+                series: [],
+            }),
+    });
+
+    await page.goto("/graphs");
+
+    for (
+        const title of [
+            "AUC-ROC",
+            "Calibration",
+            "Universal Metric+ cross-comparison",
+        ]
+    ) {
+        const container = graphContainer(page, title);
+        await expect(container.getByText("metrics computation failed")).toBeVisible();
+        await expect(page.getByText(/Calculating/)).toHaveCount(0);
+    }
 });
