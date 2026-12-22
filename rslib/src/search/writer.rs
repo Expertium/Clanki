@@ -210,6 +210,169 @@ fn write_property(operator: &str, kind: &PropertyKind) -> String {
 }
 
 /// The search that selects every card of a preset, by its name.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_writer_covers_all_node_variants() {
+        let nodes = vec![
+            SearchNode::UnqualifiedText("a:b".into()),
+            SearchNode::SingleField {
+                field: "f".into(),
+                text: "re:x".into(),
+                mode: FieldSearchMode::Normal,
+            },
+            SearchNode::SingleField {
+                field: "f".into(),
+                text: "x".into(),
+                mode: FieldSearchMode::Regex,
+            },
+            SearchNode::SingleField {
+                field: "f".into(),
+                text: "x".into(),
+                mode: FieldSearchMode::NoCombining,
+            },
+            SearchNode::NumericField {
+                field: "f".into(),
+                operator: ">".into(),
+                value: 1.0,
+            },
+            SearchNode::NumericFieldRange {
+                field: "f".into(),
+                min: 1.0,
+                max: 2.0,
+                min_inclusive: true,
+                max_inclusive: false,
+            },
+            SearchNode::AddedInDays(1),
+            SearchNode::EditedInDays(2),
+            SearchNode::IntroducedInDays(3),
+            SearchNode::CardTemplate(TemplateKind::Ordinal(1)),
+            SearchNode::CardTemplate(TemplateKind::Name("c".into())),
+            SearchNode::Deck("d".into()),
+            SearchNode::DeckIdsWithoutChildren("1,2".into()),
+            SearchNode::NotetypeId(NotetypeId(1)),
+            SearchNode::Notetype("n".into()),
+            SearchNode::Rated {
+                days: 1,
+                ease: RatingKind::AnswerButton(2),
+            },
+            SearchNode::Rated {
+                days: 1,
+                ease: RatingKind::AnyAnswerButton,
+            },
+            SearchNode::Rated {
+                days: 1,
+                ease: RatingKind::ManualReschedule,
+            },
+            SearchNode::FirstGrade(3),
+            SearchNode::Tag {
+                tag: "t".into(),
+                mode: FieldSearchMode::Normal,
+            },
+            SearchNode::Duplicates {
+                notetype_id: NotetypeId(1),
+                text: "a\\b".into(),
+            },
+            SearchNode::State(StateKind::New),
+            SearchNode::State(StateKind::Review),
+            SearchNode::State(StateKind::Learning),
+            SearchNode::State(StateKind::Due),
+            SearchNode::State(StateKind::Buried),
+            SearchNode::State(StateKind::UserBuried),
+            SearchNode::State(StateKind::SchedBuried),
+            SearchNode::State(StateKind::Suspended),
+            SearchNode::Flag(1),
+            SearchNode::NoteIds("1,2".into()),
+            SearchNode::CardIds("3,4".into()),
+            SearchNode::WholeCollection,
+            SearchNode::Regex("x".into()),
+            SearchNode::NoCombining("x".into()),
+            SearchNode::StripClozes("x".into()),
+            SearchNode::WordBoundary("x".into()),
+            SearchNode::CustomData("k".into()),
+            SearchNode::Preset("p".into()),
+            SearchNode::DeckIdWithChildren(DeckId(1)),
+            SearchNode::HasMemoryState,
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Due(1),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Interval(1),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Reps(1),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Lapses(1),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Ease(2.0),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Position(1),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Stability(2.0),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Difficulty(2.0),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Retrievability(0.9),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Rated(1, RatingKind::AnswerButton(2)),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Rated(1, RatingKind::AnyAnswerButton),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::Rated(1, RatingKind::ManualReschedule),
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::CustomDataNumber {
+                    key: "k".into(),
+                    value: 1.0,
+                },
+            },
+            SearchNode::Property {
+                operator: "<".into(),
+                kind: PropertyKind::CustomDataString {
+                    key: "k".into(),
+                    value: "v".into(),
+                },
+            },
+        ];
+        for node in nodes {
+            assert!(
+                !write_search_node(&node).is_empty()
+                    || matches!(
+                        node,
+                        SearchNode::DeckIdWithChildren(_) | SearchNode::HasMemoryState
+                    )
+            );
+        }
+        assert!(needs_quotation("and"));
+        assert!(!needs_quotation("foo"));
+        assert_eq!(maybe_quote("a\"b"), "a\\\"b");
+    }
+}
+
 pub(crate) fn preset_search(name: &str) -> String {
     write_nodes(&[Node::Search(SearchNode::Preset(escape_anki_wildcards(
         name,

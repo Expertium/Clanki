@@ -2533,4 +2533,198 @@ pub(crate) mod tests {
             AnkiError::FsrsInsufficientData | AnkiError::FsrsInsufficientReviews { .. }
         ));
     }
+
+    #[test]
+    #[allow(unused_must_use)]
+    fn exact_preset_workflows_cover_compute_export_evaluate() -> Result<()> {
+        let mut col = Collection::new();
+        crate::tests::NoteAdder::basic(&mut col).add(&mut col);
+        let card = col.get_first_card();
+        let now_ms = TimestampMillis::now().0;
+        for (index, days) in (0..24i64).map(|index| (index, 60 - index * 2)) {
+            col.storage.add_revlog_entry(
+                &RevlogEntry {
+                    id: RevlogId(now_ms - days * 86_400_000 - index),
+                    cid: card.id,
+                    button_chosen: 3,
+                    ease_factor: 2500,
+                    interval: if index == 0 { 0 } else { index as i32 * 2 },
+                    last_interval: if index == 0 { 0 } else { index as i32 * 2 - 2 },
+                    taken_millis: 5000 + index as u32 * 500,
+                    review_kind: if index == 0 {
+                        RevlogReviewKind::Learning
+                    } else {
+                        RevlogReviewKind::Review
+                    },
+                    ..Default::default()
+                },
+                false,
+            )?;
+        }
+
+        let current = fsrs::DEFAULT_PARAMETERS.to_vec();
+        let request = ComputeParamsRequest {
+            search: "deck:*",
+            ignore_revlogs_before_ms: 0.into(),
+            current_preset: 0,
+            total_presets: 1,
+            current_params: &current,
+            num_of_relearning_steps: 1,
+            health_check: false,
+            enable_scheduling_penalties: false,
+        };
+        let response = col.compute_params(request)?;
+        assert!(response.fsrs_items > 0);
+
+        let dir = tempfile::tempdir()?;
+        let dataset = dir.path().join("dataset.json");
+        col.export_dataset(1, &dataset)?;
+        assert!(dataset.exists());
+
+        let evaluation = col.evaluate_params("deck:*", None, 0.into(), 1, false)?;
+        assert!(evaluation.log_loss.is_finite());
+        let legacy = col.evaluate_params_legacy(&current, "deck:*", 0.into())?;
+        assert!(legacy.log_loss.is_finite());
+
+        let prepared = col.prepare_compute_params(PrepareComputeParamsInput {
+            search: "deck:*",
+            ignore_revlogs_before: 0.into(),
+            current_params: &current,
+            num_of_relearning_steps: 1,
+            enable_scheduling_penalties: false,
+        })?;
+        let context = FsrsReviewPredictionContext::from_prepared(&prepared);
+        let stored =
+            col.compute_fsrs_review_retrievability_calibration_cache(&current, &context, false)?;
+        assert!(stored > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn revlog_entry_to_proto_maps_every_review_kind() {
+        for (kind, expected) in [
+            (
+                RevlogReviewKind::Learning,
+                revlog_entry::ReviewKind::Learning,
+            ),
+            (RevlogReviewKind::Review, revlog_entry::ReviewKind::Review),
+            (
+                RevlogReviewKind::Relearning,
+                revlog_entry::ReviewKind::Relearning,
+            ),
+            (
+                RevlogReviewKind::Filtered,
+                revlog_entry::ReviewKind::Filtered,
+            ),
+            (RevlogReviewKind::Manual, revlog_entry::ReviewKind::Manual),
+            (
+                RevlogReviewKind::Rescheduled,
+                revlog_entry::ReviewKind::Rescheduled,
+            ),
+        ] {
+            let entry = RevlogEntry {
+                review_kind: kind,
+                ..Default::default()
+            };
+            assert_eq!(revlog_entry_to_proto(entry).review_kind, expected as i32);
+        }
+    }
+
+    #[test]
+    fn generic_review_predictions_cover_storage_wrappers() -> Result<()> {
+        let col = Collection::new();
+        let rows = [
+            crate::storage::ReviewPredictionRow {
+                revlog_id: crate::revlog::RevlogId(1),
+                prediction: 0.4,
+                sample_role: "a",
+                fold_index: 0,
+            },
+            crate::storage::ReviewPredictionRow {
+                revlog_id: crate::revlog::RevlogId(0),
+                prediction: 0.4,
+                sample_role: "a",
+                fold_index: 0,
+            },
+            crate::storage::ReviewPredictionRow {
+                revlog_id: crate::revlog::RevlogId(2),
+                prediction: f32::NAN,
+                sample_role: "a",
+                fold_index: 0,
+            },
+            crate::storage::ReviewPredictionRow {
+                revlog_id: crate::revlog::RevlogId(3),
+                prediction: 1.5,
+                sample_role: "a",
+                fold_index: 0,
+            },
+        ];
+        assert_eq!(col.storage.set_review_predictions(7, &[], "src")?, 0);
+        assert_eq!(col.storage.set_review_predictions(7, &rows, "src")?, 1);
+        let row_b = [crate::storage::ReviewPredictionRow {
+            revlog_id: crate::revlog::RevlogId(2),
+            prediction: 0.6,
+            sample_role: "b",
+            fold_index: -1,
+        }];
+        assert_eq!(col.storage.set_review_predictions(7, &row_b, "src")?, 1);
+        assert!(col.storage.review_prediction_role_exists(7, "a")?);
+        assert!(!col.storage.review_prediction_role_exists(8, "a")?);
+        assert_eq!(
+            col.storage
+                .review_predictions_of(7, "a", TimestampMillis(0))?,
+            vec![(crate::revlog::RevlogId(1), 0.4)]
+        );
+        assert!(col
+            .storage
+            .review_predictions_of(7, "a", TimestampMillis(1))?
+            .is_empty());
+        assert_eq!(
+            col.storage
+                .review_predictions_newest_of(7, &["a", "b"], TimestampMillis(0))?,
+            vec![
+                (crate::revlog::RevlogId(1), 0.4),
+                (crate::revlog::RevlogId(2), 0.6)
+            ]
+        );
+        let updated = [crate::storage::ReviewPredictionRow {
+            revlog_id: crate::revlog::RevlogId(1),
+            prediction: 0.9,
+            sample_role: "a",
+            fold_index: 0,
+        }];
+        assert_eq!(col.storage.set_review_predictions(7, &updated, "src")?, 1);
+        assert_eq!(
+            col.storage
+                .review_predictions_newest_of(7, &["a", "b"], TimestampMillis(0))?,
+            vec![
+                (crate::revlog::RevlogId(1), 0.9),
+                (crate::revlog::RevlogId(2), 0.6)
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fsrs_prediction_cache_storage_helpers_cover_empty_and_stale() -> Result<()> {
+        let col = Collection::new();
+        let s = &col.storage;
+        assert!(s
+            .uncovered_fsrs_review_predictions_of_decks(&[], 10)?
+            .is_empty());
+        assert_eq!(
+            s.uncovered_fsrs_review_predictions_of_decks_part(&[], 10, 0, 5)?,
+            (vec![], None)
+        );
+        assert!(s.reviews_of_cards_in_decks(&[])?.is_empty());
+        assert_eq!(s.reviews_of_cards_in_decks_part(&[], 0, 5)?, (vec![], None));
+        s.mark_fsrs_predictions_stale(&[])?;
+        assert!(s.fsrs_prediction_stale_presets()?.is_empty());
+        s.mark_fsrs_predictions_stale(&[DeckConfigId(1)])?;
+        assert_eq!(s.fsrs_prediction_stale_presets()?, vec![DeckConfigId(1)]);
+        s.delete_stale_fsrs_predictions_part(DeckConfigId(1), &[], false)?;
+        s.delete_stale_fsrs_predictions_part(DeckConfigId(1), &[1], true)?;
+        assert!(s.fsrs_prediction_stale_presets()?.is_empty());
+        Ok(())
+    }
 }

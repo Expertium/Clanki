@@ -192,7 +192,8 @@ impl LoadBalancer {
         fuzz_seed: Option<u64>,
         note_id: Option<NoteId>,
     ) -> Option<u32> {
-        // if we're sending a card far out into the future, the need to balance is low
+        // if we're sending a card far out into the future, the need to balance
+        // is low
         if interval > MAX_LOAD_BALANCE_INTERVAL as f32
             || minimum as usize > MAX_LOAD_BALANCE_INTERVAL
         {
@@ -651,5 +652,36 @@ mod test {
             ctx.with_review_fuzz_and_delta(interval, minimum, maximum),
             (expected, expected as i32 - unfuzzed as i32)
         );
+    }
+
+    #[test]
+    fn easy_day_conversions_and_card_bookkeeping_cover_edge_paths() {
+        assert_eq!(EasyDay::from(0.0), EasyDay::Minimum);
+        assert_eq!(EasyDay::from(0.5), EasyDay::Reduced);
+        assert_eq!(EasyDay::from(1.0), EasyDay::Normal);
+        assert_eq!(EasyDay::Minimum.load_modifier(), 0.0001);
+        assert_eq!(EasyDay::Reduced.load_modifier(), 0.5);
+        assert_eq!(EasyDay::Normal.load_modifier(), 1.0);
+        assert_eq!(
+            parse_easy_days_percentages(&[]).unwrap(),
+            [EasyDay::Normal; 7]
+        );
+        assert!(parse_easy_days_percentages(&[0.5; 3]).is_err());
+        let parsed = parse_easy_days_percentages(&[0.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5]).unwrap();
+        assert_eq!(parsed[0], EasyDay::Minimum);
+        assert_eq!(parsed[1], EasyDay::Normal);
+        assert_eq!(parsed[2], EasyDay::Reduced);
+
+        let dcid = DeckConfigId(1);
+        let mut load_balancer = test_load_balancer(
+            dcid,
+            vec![LoadBalancerDay::default(); 2],
+            ReviewFuzzConfig::default(),
+        );
+        load_balancer.add_card(CardId(1), NoteId(1), DeckConfigId(99), 0);
+        load_balancer.add_card(CardId(1), NoteId(1), dcid, 500);
+        load_balancer.add_card(CardId(1), NoteId(1), dcid, 0);
+        load_balancer.remove_card(CardId(2));
+        load_balancer.remove_card(CardId(1));
     }
 }

@@ -77,3 +77,49 @@ impl From<RevlogEntry> for fsrs::RevlogEntry {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retention_helpers_cover_conversions_and_errors() -> Result<()> {
+        let mut col = Collection::new();
+        let req = SimulateFsrsReviewRequest {
+            days_to_simulate: 0,
+            ..Default::default()
+        };
+        assert!(col.compute_optimal_retention(req).is_err());
+
+        let req = SimulateFsrsReviewRequest {
+            days_to_simulate: 1,
+            deck_size: 10,
+            new_limit: 1,
+            review_limit: 1,
+            max_interval: 365,
+            desired_retention: 0.9,
+            historical_retention: 0.9,
+            ..Default::default()
+        };
+        let optimal = col.compute_optimal_retention(req)?;
+        assert!((0.1_f32..=0.99).contains(&optimal));
+        let _ = col.get_optimal_retention_parameters(vec![]).unwrap();
+
+        for kind in [
+            RevlogReviewKind::Learning,
+            RevlogReviewKind::Review,
+            RevlogReviewKind::Relearning,
+            RevlogReviewKind::Filtered,
+            RevlogReviewKind::Manual,
+            RevlogReviewKind::Rescheduled,
+        ] {
+            let _: fsrs::RevlogReviewKind = kind.into();
+        }
+        let entry = RevlogEntry {
+            review_kind: RevlogReviewKind::Review,
+            ..Default::default()
+        };
+        let _: fsrs::RevlogEntry = entry.into();
+        Ok(())
+    }
+}

@@ -140,6 +140,91 @@ mod test {
     use super::*;
 
     #[test]
+    fn upgrade_to_v2_migrates_filtered_and_relearn_cards() -> Result<()> {
+        use crate::decks::DeckKind;
+        use crate::decks::FilteredSearchOrder;
+        use crate::decks::FilteredSearchTerm;
+        use crate::decks::NativeDeckName;
+        use crate::tests::NoteAdder;
+
+        let mut col = Collection::new();
+        for _ in 0..5 {
+            NoteAdder::basic(&mut col).add(&mut col);
+        }
+        let cards = col.search_cards("", SortMode::NoOrder)?;
+        assert_eq!(cards.len(), 5);
+
+        let mut filtered = Deck::new_filtered();
+        filtered.name = NativeDeckName::from_human_name("filtered");
+        if let DeckKind::Filtered(inner) = &mut filtered.kind {
+            inner.reschedule = true;
+            inner.delays = vec![5.0];
+            inner.search_terms = vec![FilteredSearchTerm {
+                search: "deck:Default".into(),
+                limit: 10,
+                order: FilteredSearchOrder::Random as i32,
+            }];
+        }
+        col.storage.add_deck(&mut filtered)?;
+
+        let mut filtered_card = col.storage.get_card(cards[0])?.unwrap();
+        filtered_card.ctype = CardType::Review;
+        filtered_card.queue = CardQueue::New;
+        filtered_card.deck_id = filtered.id;
+        filtered_card.original_deck_id = DeckId(1);
+        filtered_card.remaining_steps = 100;
+        col.storage.update_card(&filtered_card)?;
+
+        let mut relearn = col.storage.get_card(cards[1])?.unwrap();
+        relearn.ctype = CardType::Review;
+        relearn.queue = CardQueue::Learn;
+        relearn.original_deck_id = DeckId(0);
+        col.storage.update_card(&relearn)?;
+
+        let mut normal_with_orig = col.storage.get_card(cards[2])?.unwrap();
+        normal_with_orig.ctype = CardType::Review;
+        normal_with_orig.queue = CardQueue::Review;
+        normal_with_orig.deck_id = DeckId(1);
+        normal_with_orig.original_deck_id = DeckId(1);
+        col.storage.update_card(&normal_with_orig)?;
+
+        let mut preview_deck = Deck::new_filtered();
+        preview_deck.name = NativeDeckName::from_human_name("preview");
+        if let DeckKind::Filtered(inner) = &mut preview_deck.kind {
+            inner.reschedule = false;
+        }
+        col.storage.add_deck(&mut preview_deck)?;
+        let mut preview_card = col.storage.get_card(cards[3])?.unwrap();
+        preview_card.ctype = CardType::Review;
+        preview_card.queue = CardQueue::New;
+        preview_card.deck_id = preview_deck.id;
+        preview_card.original_deck_id = DeckId(1);
+        col.storage.update_card(&preview_card)?;
+
+        let mut new_in_filtered = col.storage.get_card(cards[4])?.unwrap();
+        new_in_filtered.ctype = CardType::New;
+        new_in_filtered.queue = CardQueue::New;
+        new_in_filtered.deck_id = filtered.id;
+        new_in_filtered.original_deck_id = DeckId(1);
+        col.storage.update_card(&new_in_filtered)?;
+
+        col.upgrade_cards_to_v2()?;
+        let filtered_after = col.storage.get_card(filtered_card.id)?.unwrap();
+        assert_eq!(filtered_after.queue, CardQueue::Review);
+        assert!(filtered_after.remaining_steps <= 100);
+        let relearn_after = col.storage.get_card(relearn.id)?.unwrap();
+        assert_eq!(relearn_after.ctype, CardType::Relearn);
+        let preview_after = col.storage.get_card(preview_card.id)?.unwrap();
+        assert_eq!(preview_after.queue, CardQueue::Review);
+
+        col.set_scheduler_version_config_key(SchedulerVersion::V1)?;
+        col.upgrade_to_v2_scheduler()?;
+        assert_eq!(col.scheduler_version(), SchedulerVersion::V2);
+        col.upgrade_to_v2_scheduler()?;
+        Ok(())
+    }
+
+    #[test]
     fn v2_card() {
         let mut c = Card {
             ctype: CardType::Review,

@@ -80,3 +80,44 @@ impl NewCard {
         self.hash = hasher.finish();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collection::Collection;
+    use crate::prelude::*;
+
+    #[test]
+    fn sort_new_covers_all_orders_and_gather_priorities() {
+        let mut col = Collection::new();
+        let mut qb = QueueBuilder::new(&mut col, DeckId(1)).unwrap();
+        let mut cards = Vec::new();
+        for i in 1..4 {
+            cards.push(NewCard {
+                id: CardId(i),
+                note_id: NoteId(i % 2),
+                template_index: (i % 2) as u32,
+                ..Default::default()
+            });
+        }
+        let orders = [
+            NewCardSortOrder::NoSort,
+            NewCardSortOrder::Template,
+            NewCardSortOrder::TemplateThenRandom,
+            NewCardSortOrder::RandomNoteThenTemplate,
+            NewCardSortOrder::RandomCard,
+        ];
+        for order in orders {
+            qb.new = cards.clone();
+            qb.context.sort_options.new_order = order;
+            qb.context.sort_options.new_gather_priority = NewCardGatherPriority::Deck;
+            qb.sort_new();
+            assert_eq!(qb.new.len(), 3);
+            qb.new = cards.clone();
+            qb.context.sort_options.new_gather_priority =
+                NewCardGatherPriority::AscendingRetrievability;
+            qb.sort_new();
+            assert_eq!(qb.new[0].id, CardId(1));
+        }
+    }
+}

@@ -28,3 +28,24 @@ impl From<ProtoFiltered> for FilteredState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_state_proto_round_trips_both_kinds() {
+        for proto in [
+            ProtoFiltered {
+                kind: Some(FilteredKind::Preview(Default::default())),
+            },
+            ProtoFiltered {
+                kind: Some(FilteredKind::Rescheduling(Default::default())),
+            },
+            ProtoFiltered { kind: None },
+        ] {
+            let internal: FilteredState = proto.into();
+            let _: ProtoFiltered = internal.into();
+        }
+    }
+}

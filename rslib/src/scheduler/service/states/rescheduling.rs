@@ -18,3 +18,16 @@ impl From<ReschedulingFilterState> for anki_proto::scheduler::scheduling_state::
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescheduling_state_proto_round_trips() {
+        let proto = anki_proto::scheduler::scheduling_state::ReschedulingFilter::default();
+        let internal: ReschedulingFilterState = proto.into();
+        let back: anki_proto::scheduler::scheduling_state::ReschedulingFilter = internal.into();
+        assert!(back.original_state.is_some());
+    }
+}
