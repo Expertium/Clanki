@@ -309,6 +309,88 @@ pub struct CardTypeError {
     pub source: CardTypeErrorDetails,
 }
 
+#[cfg(test)]
+mod tests {
+    use prost::Message;
+
+    use super::*;
+
+    #[test]
+    fn error_messages_help_pages_and_conversions_cover() {
+        let tr = I18n::template_only();
+        let details = [
+            CardTypeErrorDetails::TemplateParseError,
+            CardTypeErrorDetails::Duplicate { index: 1 },
+            CardTypeErrorDetails::NoFrontField,
+            CardTypeErrorDetails::NoSuchField {
+                field: "Front".into(),
+            },
+            CardTypeErrorDetails::MissingCloze,
+        ];
+        for detail in details {
+            let err = AnkiError::CardTypeError {
+                source: CardTypeError {
+                    notetype: "Basic".into(),
+                    ordinal: 0,
+                    source: detail,
+                },
+            };
+            assert!(!err.message(&tr).is_empty());
+            assert!(err.help_page().is_some());
+            assert!(err.context().is_empty());
+            assert!(err.backtrace().is_empty());
+        }
+        let errors = [
+            AnkiError::TemplateError { info: "t".into() },
+            AnkiError::ParseNumError,
+            AnkiError::InvalidRegex { info: "r".into() },
+            AnkiError::MultipleNotetypesSelected,
+            AnkiError::DatabaseCheckRequired,
+            AnkiError::MediaCheckRequired,
+            AnkiError::Deleted,
+            AnkiError::InvalidId,
+            AnkiError::JsonError { info: "j".into() },
+            AnkiError::ProtoError { info: "p".into() },
+            AnkiError::Interrupted,
+            AnkiError::CollectionNotOpen,
+            AnkiError::CollectionAlreadyOpen,
+            AnkiError::Existing,
+            AnkiError::UndoEmpty,
+            AnkiError::FsrsInsufficientData,
+            AnkiError::FsrsInsufficientReviews { count: 3 },
+            AnkiError::FsrsParamsInvalid,
+            AnkiError::FsrsUnableToDetermineDesiredRetention,
+            AnkiError::SchedulerUpgradeRequired,
+            AnkiError::InvalidChecksum { info: "c".into() },
+            AnkiError::InvalidServiceIndex,
+            AnkiError::InvalidMethodIndex,
+            AnkiError::InvalidCertificateFormat,
+            AnkiError::FileIoError {
+                source: FileIoError {
+                    path: "p".into(),
+                    op: FileOp::Unknown,
+                    source: std::io::Error::other("io"),
+                },
+            },
+        ];
+        for err in errors {
+            assert!(!err.message(&tr).is_empty());
+            assert!(err.help_page().is_none());
+        }
+        let json_err: AnkiError = serde_json::from_str::<i32>("x").unwrap_err().into();
+        assert!(matches!(json_err, AnkiError::JsonError { .. }));
+        let bad_pattern = String::from("[");
+        let regex_err: AnkiError = regex::Regex::new(&bad_pattern).unwrap_err().into();
+        assert!(matches!(regex_err, AnkiError::InvalidRegex { .. }));
+        let io_err: AnkiError = std::io::Error::other("io").into();
+        assert!(matches!(io_err, AnkiError::FileIoError { .. }));
+        let decode_err: AnkiError = anki_proto::sync::SyncAuth::decode(&[0xff][..])
+            .unwrap_err()
+            .into();
+        assert!(matches!(decode_err, AnkiError::ProtoError { .. }));
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Snafu)]
 #[snafu(visibility(pub))]
 pub enum CardTypeErrorDetails {

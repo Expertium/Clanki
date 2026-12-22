@@ -41,3 +41,27 @@ impl CustomStudyError {
         .into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_and_custom_study_errors_cover_messages() {
+        let col = crate::collection::Collection::new();
+        for err in [
+            FilteredDeckError::MustBeLeafNode,
+            FilteredDeckError::CanNotMoveCardsInto,
+            FilteredDeckError::SearchReturnedNoCards,
+            FilteredDeckError::FilteredDeckRequired,
+        ] {
+            assert!(!err.message(&col.tr).is_empty());
+        }
+        for err in [
+            CustomStudyError::NoMatchingCards,
+            CustomStudyError::ExistingDeck,
+        ] {
+            assert!(!err.message(&col.tr).is_empty());
+        }
+    }
+}

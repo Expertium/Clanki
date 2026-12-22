@@ -278,4 +278,123 @@ mod test {
         };
         assert_eq!(err.message(&tr), tr.network_timeout().into_owned());
     }
+
+    fn network_kind(error: AnkiError) -> NetworkErrorKind {
+        match error {
+            AnkiError::NetworkError { source } => source.kind,
+            other => panic!("expected NetworkError, got {other:?}"),
+        }
+    }
+
+    fn sync_kind(error: AnkiError) -> SyncErrorKind {
+        match error {
+            AnkiError::SyncError { source } => source.kind,
+            other => panic!("expected SyncError, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn status_and_guess_error_mappings_cover_all_branches() {
+        assert_eq!(
+            network_kind(error_for_status_code(
+                "info".into(),
+                StatusCode::PROXY_AUTHENTICATION_REQUIRED
+            )),
+            NetworkErrorKind::ProxyAuth
+        );
+        for (code, kind) in [
+            (StatusCode::CONFLICT, SyncErrorKind::Conflict),
+            (StatusCode::FORBIDDEN, SyncErrorKind::AuthFailed),
+            (StatusCode::NOT_IMPLEMENTED, SyncErrorKind::ClientTooOld),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                SyncErrorKind::ServerError,
+            ),
+            (StatusCode::BAD_GATEWAY, SyncErrorKind::ServerError),
+            (StatusCode::GATEWAY_TIMEOUT, SyncErrorKind::ServerError),
+            (StatusCode::SERVICE_UNAVAILABLE, SyncErrorKind::ServerError),
+            (
+                StatusCode::BAD_REQUEST,
+                SyncErrorKind::DatabaseCheckRequired,
+            ),
+        ] {
+            assert_eq!(sync_kind(error_for_status_code("info".into(), code)), kind);
+        }
+        assert_eq!(
+            network_kind(error_for_status_code(
+                "info".into(),
+                StatusCode::IM_A_TEAPOT
+            )),
+            NetworkErrorKind::Other
+        );
+
+        assert!(matches!(
+            guess_reqwest_error("dns error: cancelled".into()),
+            AnkiError::Interrupted
+        ));
+        for (info, kind) in [
+            ("host unreachable", NetworkErrorKind::Offline),
+            ("dns failed", NetworkErrorKind::Offline),
+            ("request timed out", NetworkErrorKind::Timeout),
+        ] {
+            assert_eq!(network_kind(guess_reqwest_error(info.into())), kind);
+        }
+        match guess_reqwest_error("invalid type value".into()) {
+            AnkiError::NetworkError { source } => {
+                assert_eq!(source.kind, NetworkErrorKind::Other);
+                assert!(source.info.contains("Please force a one-way sync"));
+                assert!(source.info.contains("invalid type value"));
+            }
+            other => panic!("expected NetworkError, got {other:?}"),
+        }
+
+        for kind in [
+            SyncErrorKind::ServerMessage,
+            SyncErrorKind::Other,
+            SyncErrorKind::Conflict,
+            SyncErrorKind::ServerError,
+            SyncErrorKind::ClientTooOld,
+            SyncErrorKind::AuthFailed,
+            SyncErrorKind::ResyncRequired,
+            SyncErrorKind::ClockIncorrect,
+            SyncErrorKind::DatabaseCheckRequired,
+            SyncErrorKind::SanityCheckFailed {
+                client: None,
+                server: None,
+            },
+            SyncErrorKind::UploadTooLarge,
+        ] {
+            let message = SyncError {
+                info: "details".into(),
+                kind,
+            }
+            .message(&tr_i18n());
+            assert!(!message.is_empty());
+        }
+
+        for kind in [
+            NetworkErrorKind::Offline,
+            NetworkErrorKind::Timeout,
+            NetworkErrorKind::ProxyAuth,
+            NetworkErrorKind::Other,
+        ] {
+            let message = NetworkError {
+                info: "details".into(),
+                kind,
+            }
+            .message(&tr_i18n());
+            assert!(!message.is_empty());
+        }
+
+        let zip: AnkiError = zip::result::ZipError::InvalidArchive("bad".into()).into();
+        assert_eq!(sync_kind(zip), SyncErrorKind::Other);
+        let timeout = HttpError::new_without_source(StatusCode::REQUEST_TIMEOUT, "timeout");
+        assert_eq!(network_kind(timeout.into()), NetworkErrorKind::Timeout);
+        let other = HttpError::new_without_source(StatusCode::IM_A_TEAPOT, "teapot");
+        assert_eq!(sync_kind(other.into()), SyncErrorKind::Other);
+    }
+
+    fn tr_i18n() -> I18n {
+        I18n::template_only()
+    }
 }

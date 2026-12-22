@@ -207,6 +207,7 @@ fn get_field_index(nt: &Notetype, field: ImageOcclusionField) -> Result<u32> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::notetype::NoteField;
 
     #[test]
     fn extract_img_src_reads_the_first_img_source() {
@@ -219,5 +220,80 @@ mod test {
             Collection::extract_img_src(r#"<p>text</p><img src="b.jpg"><img src="c.jpg">"#),
             Some("b.jpg".to_owned())
         );
+    }
+
+    #[test]
+    fn image_occlusion_note_workflows_cover_add_get_update_and_errors() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().to_path_buf();
+        let mut builder = crate::collection::CollectionBuilder::default();
+        builder.set_media_paths(folder.clone(), folder.join("media.db"));
+        let mut col = builder.build()?;
+
+        let image_path = dir.path().join("sample.png");
+        std::fs::write(&image_path, b"not-real-png")?;
+        assert!(col.is_image_file(&image_path)?);
+        assert!(!col.is_image_file(&dir.path().join("missing.png"))?);
+        assert!(!col.is_image_file(dir.path())?);
+        let no_ext = dir.path().join("noext");
+        std::fs::write(&no_ext, b"x")?;
+        assert!(!col.is_image_file(&no_ext)?);
+
+        let fetched = col.get_image_for_occlusion(&image_path.to_string_lossy())?;
+        assert_eq!(fetched.data, b"not-real-png");
+
+        let occlusions = r#"{{c1::image-occlusion:rect:left=1:top=2:width=3:height=4:oi=1}}"#;
+        col.add_image_occlusion_note(AddImageOcclusionNoteRequest {
+            image_path: image_path.to_string_lossy().into_owned(),
+            occlusions: occlusions.into(),
+            header: "head".into(),
+            back_extra: "back".into(),
+            tags: vec!["tag".into()],
+            notetype_id: 0,
+        })?;
+        let nid = col.get_first_card().note_id;
+        let got = col.get_image_occlusion_note(nid)?;
+        let Some(Value::Note(note)) = got.value else {
+            panic!("expected note value");
+        };
+        assert_eq!(note.header, "head");
+        assert_eq!(note.back_extra, "back");
+        assert_eq!(note.tags, vec!["tag"]);
+        assert_eq!(note.occlusions.len(), 1);
+        assert!(note.occlude_inactive);
+        assert_eq!(note.image_data, b"not-real-png");
+        assert!(!note.image_file_name.is_empty());
+
+        let missing = col.get_image_occlusion_note(NoteId(999999))?;
+        assert!(matches!(missing.value, Some(Value::Error(_))));
+
+        col.update_image_occlusion_note(nid, "", "new head", "new back", vec!["new".into()])?;
+        let Some(Value::Note(updated)) = col.get_image_occlusion_note(nid)?.value else {
+            panic!("expected note value");
+        };
+        assert_eq!(updated.header, "new head");
+        assert_eq!(updated.back_extra, "new back");
+        assert_eq!(updated.tags, vec!["new"]);
+        assert!(updated.occlusions.is_empty());
+        assert!(!updated.occlude_inactive);
+
+        let field = |name: &str| NoteField {
+            ord: None,
+            name: name.into(),
+            config: Default::default(),
+        };
+        let legacy = Notetype {
+            fields: vec![field("a"), field("b"), field("c"), field("d")],
+            ..Default::default()
+        };
+        let idxs = legacy.get_io_field_indexes()?;
+        assert_eq!(idxs.occlusions, 0);
+        assert_eq!(idxs.back_extra, 3);
+        let short = Notetype {
+            fields: vec![field("a"), field("b"), field("c")],
+            ..Default::default()
+        };
+        assert!(short.get_io_field_indexes().is_err());
+        Ok(())
     }
 }

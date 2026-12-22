@@ -83,3 +83,102 @@ impl DbError {
         }
     }
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn database_error_conversions_and_messages_cover_all_branches() {
+        let tr = I18n::template_only();
+        let busy = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::DatabaseBusy,
+                extended_code: 5,
+            },
+            Some("busy".into()),
+        );
+        assert!(matches!(
+            AnkiError::from(busy),
+            AnkiError::DbError {
+                source: DbError {
+                    kind: DbErrorKind::Locked,
+                    ..
+                }
+            }
+        ));
+
+        let regex = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::Unknown,
+                extended_code: 1,
+            },
+            Some("regex parse error: bad".into()),
+        );
+        assert!(matches!(
+            AnkiError::from(regex),
+            AnkiError::InvalidRegex { .. }
+        ));
+
+        let invalid = vec![0xff];
+        let utf8 = std::str::from_utf8(&invalid).unwrap_err();
+        let conversion = rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            Box::new(utf8),
+        );
+        assert!(matches!(
+            AnkiError::from(conversion),
+            AnkiError::DbError {
+                source: DbError {
+                    kind: DbErrorKind::Utf8,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            AnkiError::from(FromSqlError::Other(Box::new(utf8))),
+            AnkiError::DbError {
+                source: DbError {
+                    kind: DbErrorKind::Utf8,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            AnkiError::from(FromSqlError::InvalidType),
+            AnkiError::DbError {
+                source: DbError {
+                    kind: DbErrorKind::Other,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            AnkiError::from(rusqlite::Error::InvalidQuery),
+            AnkiError::DbError {
+                source: DbError {
+                    kind: DbErrorKind::Other,
+                    ..
+                }
+            }
+        ));
+
+        for kind in [
+            DbErrorKind::FileTooNew,
+            DbErrorKind::FileTooOld,
+            DbErrorKind::MissingEntity,
+            DbErrorKind::Corrupt,
+            DbErrorKind::Locked,
+            DbErrorKind::Utf8,
+            DbErrorKind::Other,
+        ] {
+            let message = DbError {
+                info: "info".into(),
+                kind,
+            }
+            .message(&tr);
+            assert!(!message.is_empty());
+        }
+    }
+}

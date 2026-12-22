@@ -287,3 +287,193 @@ pub(crate) fn strip_html_proto(
     .to_string()
     .into())
 }
+
+#[allow(unused_must_use)]
+#[cfg(test)]
+mod tests {
+    use anki_proto::card_rendering::strip_html_request::Mode;
+    use anki_proto::card_rendering::*;
+    use anki_proto::generic;
+
+    use super::*;
+    use crate::services::CardRenderingService;
+    use crate::tests::NoteAdder;
+
+    #[test]
+    fn service_rendering_wrappers() -> Result<()> {
+        let mut col = Collection::new();
+        let note = NoteAdder::basic(&mut col)
+            .fields(&["front $x$ [sound:a.mp3]", "back {{c1::x}}"])
+            .add(&mut col);
+        let card = col.get_first_card();
+
+        let av = CardRenderingService::extract_av_tags(
+            &mut col,
+            ExtractAvTagsRequest {
+                text: "front [sound:a.mp3]".into(),
+                question_side: true,
+            },
+        )?;
+        assert_eq!(av.av_tags.len(), 1);
+
+        CardRenderingService::extract_latex(
+            &mut col,
+            ExtractLatexRequest {
+                text: "front $x$".into(),
+                svg: false,
+                expand_clozes: false,
+            },
+        )?;
+        CardRenderingService::extract_latex(
+            &mut col,
+            ExtractLatexRequest {
+                text: "front {{c1::$x$}}".into(),
+                svg: true,
+                expand_clozes: true,
+            },
+        )?;
+        CardRenderingService::extract_latex_from_notes(
+            &mut col,
+            ExtractLatexFromNotesRequest {
+                after_id: 0,
+                limit: 10,
+            },
+        )?;
+        CardRenderingService::extract_latex_from_notes(
+            &mut col,
+            ExtractLatexFromNotesRequest {
+                after_id: note.id.0,
+                limit: 0,
+            },
+        )?;
+
+        let db = &col.storage.db;
+        db.execute("update notes set flds=? where id=?", ("\x1f", note.id))?;
+        let empty = CardRenderingService::get_empty_cards(&mut col)?;
+        assert!(!empty.notes.is_empty());
+
+        let response = CardRenderingService::render_existing_card(
+            &mut col,
+            RenderExistingCardRequest {
+                card_id: card.id.0,
+                browser: false,
+                partial_render: false,
+            },
+        )?;
+        assert!(response.is_empty);
+        CardRenderingService::render_existing_card(
+            &mut col,
+            RenderExistingCardRequest {
+                card_id: card.id.0,
+                browser: true,
+                partial_render: true,
+            },
+        )?;
+
+        let template = col.basic_notetype().templates[0].clone();
+        let template_proto: anki_proto::notetypes::notetype::Template = template.clone().into();
+        let note_proto: anki_proto::notes::Note = note.clone().into();
+        CardRenderingService::render_uncommitted_card(
+            &mut col,
+            RenderUncommittedCardRequest {
+                note: Some(note_proto.clone()),
+                card_ord: 0,
+                template: Some(template_proto),
+                fill_empty: false,
+                partial_render: false,
+            },
+        )?;
+
+        let schema11: CardTemplateSchema11 = template.into();
+        CardRenderingService::render_uncommitted_card_legacy(
+            &mut col,
+            RenderUncommittedCardLegacyRequest {
+                note: Some(note_proto),
+                card_ord: 0,
+                template: serde_json::to_vec(&schema11)?,
+                fill_empty: true,
+                partial_render: true,
+            },
+        )?;
+
+        CardRenderingService::strip_av_tags(
+            &mut col,
+            generic::String {
+                val: "[sound:a.mp3]hi".into(),
+            },
+        )?;
+        CardRenderingService::render_markdown(
+            &mut col,
+            RenderMarkdownRequest {
+                markdown: "**hi**".into(),
+                sanitize: false,
+            },
+        )?;
+        CardRenderingService::render_markdown(
+            &mut col,
+            RenderMarkdownRequest {
+                markdown: "<b>hi</b>".into(),
+                sanitize: true,
+            },
+        )?;
+        CardRenderingService::encode_iri_paths(&mut col, generic::String { val: "a b".into() })?;
+        CardRenderingService::decode_iri_paths(
+            &mut col,
+            generic::String {
+                val: "a%20b".into(),
+            },
+        )?;
+        CardRenderingService::strip_html(
+            &mut col,
+            StripHtmlRequest {
+                text: "<b>hi</b>".into(),
+                mode: Mode::Normal as i32,
+            },
+        )?;
+        CardRenderingService::strip_html(
+            &mut col,
+            StripHtmlRequest {
+                text: "<img src=\"a.png\">".into(),
+                mode: Mode::PreserveMediaFilenames as i32,
+            },
+        )?;
+        CardRenderingService::html_to_text_line(
+            &mut col,
+            HtmlToTextLineRequest {
+                text: "<b>hi</b>".into(),
+                preserve_media_filenames: true,
+            },
+        )?;
+        CardRenderingService::html_to_text_line(
+            &mut col,
+            HtmlToTextLineRequest {
+                text: "<b>hi</b>".into(),
+                preserve_media_filenames: false,
+            },
+        )?;
+        CardRenderingService::compare_answer(
+            &mut col,
+            CompareAnswerRequest {
+                expected: "a".into(),
+                provided: "a".into(),
+                combining: true,
+            },
+        )?;
+        CardRenderingService::compare_answer(
+            &mut col,
+            CompareAnswerRequest {
+                expected: "a".into(),
+                provided: "b".into(),
+                combining: false,
+            },
+        )?;
+        CardRenderingService::extract_cloze_for_typing(
+            &mut col,
+            ExtractClozeForTypingRequest {
+                text: "{{c1::x}}".into(),
+                ordinal: 0,
+            },
+        )?;
+        Ok(())
+    }
+}

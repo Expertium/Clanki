@@ -216,4 +216,19 @@ mod test {
             "[anki:foo bar=baz][/anki:foo]"
         );
     }
+
+    #[test]
+    fn av_extraction_and_prettified_outputs() {
+        let tr = anki_i18n::I18n::template_only();
+        let nodes = CardNodes::parse(
+            "[sound:a&amp;b][anki:tts lang=en voices=voice speed=1.5]hello [..][/anki:tts][anki:tts]missing[/anki:tts]",
+        );
+        let (written, tags) = nodes.write_and_extract_av_tags(true, &tr);
+        assert!(written.contains("[anki:play:q:0]"));
+        assert_eq!(tags.len(), 2);
+        let prettified = nodes.write_with_pretty_av_tags();
+        assert!(prettified.contains("🔉"));
+        assert!(prettified.contains("💬"));
+        assert_eq!(nodes.write_without_av_tags(), "");
+    }
 }

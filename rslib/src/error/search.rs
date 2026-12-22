@@ -132,3 +132,78 @@ impl SearchErrorKind {
         tr.search_invalid_search(reason).into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use nom::Needed;
+
+    use super::*;
+    use crate::collection::Collection;
+
+    #[test]
+    fn search_error_messages_and_conversions_cover_all_kinds() {
+        let col = Collection::new();
+        let kinds = [
+            SearchErrorKind::MisplacedAnd,
+            SearchErrorKind::MisplacedOr,
+            SearchErrorKind::EmptyGroup,
+            SearchErrorKind::UnopenedGroup,
+            SearchErrorKind::UnclosedGroup,
+            SearchErrorKind::EmptyQuote,
+            SearchErrorKind::UnclosedQuote,
+            SearchErrorKind::MissingKey,
+            SearchErrorKind::UnknownEscape {
+                provided: "`x".into(),
+            },
+            SearchErrorKind::InvalidState {
+                provided: "`x".into(),
+            },
+            SearchErrorKind::InvalidFlag,
+            SearchErrorKind::InvalidPropProperty {
+                provided: "`x".into(),
+            },
+            SearchErrorKind::InvalidPropOperator {
+                provided: "`x".into(),
+            },
+            SearchErrorKind::Other {
+                info: Some("info".into()),
+            },
+            SearchErrorKind::Other { info: None },
+            SearchErrorKind::InvalidNumber {
+                provided: "`x".into(),
+                context: "`ctx".into(),
+            },
+            SearchErrorKind::InvalidWholeNumber {
+                provided: "`x".into(),
+                context: "`ctx".into(),
+            },
+            SearchErrorKind::InvalidPositiveWholeNumber {
+                provided: "`x".into(),
+                context: "`ctx".into(),
+            },
+            SearchErrorKind::InvalidNegativeWholeNumber {
+                provided: "`x".into(),
+                context: "`ctx".into(),
+            },
+            SearchErrorKind::InvalidAnswerButton {
+                provided: "`x".into(),
+                context: "`ctx".into(),
+            },
+        ];
+        for kind in kinds {
+            assert!(!kind.message(&col.tr).is_empty());
+        }
+        let _: AnkiError = ParseError::Anki("x", SearchErrorKind::MisplacedAnd).into();
+        let _: AnkiError = ParseError::Nom("x", NomErrorKind::Tag).into();
+        let incomplete: nom::Err<ParseError<'_>> = nom::Err::Incomplete(Needed::Unknown);
+        let _: AnkiError = incomplete.into();
+        let parse_error: AnkiError = "not a number".parse::<i32>().unwrap_err().into();
+        assert!(matches!(parse_error, AnkiError::ParseNumError));
+        let _ = ParseError::from_error_kind("x", NomErrorKind::Tag);
+        let _ = ParseError::append(
+            "x",
+            NomErrorKind::Tag,
+            ParseError::Nom("x", NomErrorKind::Tag),
+        );
+    }
+}
