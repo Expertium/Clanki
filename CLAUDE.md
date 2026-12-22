@@ -355,6 +355,60 @@ intervals and queue) plus property tests are a genuinely strong behavior lock.
      about their content. Documentation is checked by its own tools (the Docs
      Site workflow) and by reading.
 
+- **Mandatory local run-based preflight before every push** (Andrew,
+  2026-12-22). CI is a backstop, never the first run of a test. Before every
+  `git push`, including follow-up pushes to an open PR:
+  1. Run the affected tests locally against the actual built code or app:
+     targeted Rust tests, Python `pytest`, TypeScript/Vitest tests, and every
+     changed or added e2e/Playwright spec. For UI, e2e, sync, timing, or async
+     state changes, run the affected spec against a real temporary Anki build;
+     lint, typecheck, or a unit mock is not enough. Timing-sensitive e2e specs
+     run at least 3 consecutive times.
+  2. Make sure a changed or new test can fail for the reason it guards: it must
+     pass when the feature is right and fail when the behavior is broken (or
+     have been observed failing before the fix). A test that passes on both
+     sides is not a preflight.
+  3. Run the narrowest relevant build and check before pushing: target the
+     changed Rust crate/test, `just lint` / Python tests / TypeScript tests, or
+     the matching `./ninja` targets on Windows. Do not push code whose changed
+     tests or checks have not been executed locally.
+  4. Record the exact preflight commands and their results in the PR
+     `<details><summary>Checks</summary>` block. If a test could not run because
+     of the environment, name the test and the reason; never report it as
+     passing.
+
+- **Tests fail closed and assert behavior** (Andrew, 2026-12-22). A test must
+  fail when the behavior breaks, not silently skip the interesting assertion.
+  Do not write:
+  - conditional clicks or assertions whose branch is skipped when an element
+    or state is absent;
+  - discarded results (`let _ = ...`, ignored return values) that are never
+    asserted;
+  - assertions that only check an element is attached, exists in a collection,
+    or has rendered, instead of the user-visible behavior, call, state change,
+    or output;
+  - assertions that are already true before the action, depend on a guessed
+    sleep, or pass regardless of what the action did.
+
+  Wait explicitly for the expected state, assert the concrete outcome (value,
+  text, call arguments, DB row, queue state), and make a missing precondition
+  fail the test with a clear message. If a negative path is intended, assert
+  that it happened.
+
+- **Fixtures and selectors use the real source of truth** (Andrew,
+  2026-12-22). Never re-declare a production string, enum value, config key,
+  protobuf shape, selector, or format in a test fixture or helper when the
+  production code can provide it. Import production constants, formatters,
+  generated schemas, and constructors; use stable roles, labels, or test IDs
+  owned by the component rather than copied visible text or CSS selectors.
+  Build fixture state through the same API/constructor as production (including
+  profile setup helpers such as `prepare_for_update`) and include every field
+  the real object requires, including explicit "unset" values. If production
+  cannot expose something the test needs, add a small shared source-of-truth
+  helper in production instead of duplicating the logic in the test. Frozen
+  legacy examples are allowed only in compatibility-format tests and must be
+  clearly labelled as such.
+
 # Spec (`spec/` directory)
 
 - `spec/` holds the **current intended behavior** in natural language, organized
