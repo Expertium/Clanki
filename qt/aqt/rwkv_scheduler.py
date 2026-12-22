@@ -15159,7 +15159,7 @@ def _run_when_idle(mw: object, callback: Callable[[], None]) -> None:
     """Runs `callback` on the main thread once the user has left Clanki
     alone, and never while a card is on the review screen. Start-up is not
     that moment: nothing heavy may run in front of the user's first clicks
-    (CLAUDE.md, Planned direction 10)."""
+    (AGENTS.md, Planned direction 10)."""
 
     def check() -> None:
         if getattr(mw, "col", None) is None:

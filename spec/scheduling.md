@@ -421,7 +421,7 @@ The whole-history query the restore and the build run is split into
 `HISTORY_QUERY_PARTS` card-id ranges, so the collection is free between the
 parts instead of held for one query of several seconds.
 
-**Why:** Andrew, 2026-09-20 (CLAUDE.md, Planned direction 10 and 11):
+**Why:** Andrew, 2026-09-20 (AGENTS.md, Planned direction 10 and 11):
 "Starting Clanki should be near-instantaneous", and Clanki shows no waiting
 window at start-up. Opening his profile showed a modal "Starting" window and
 made the main thread unusable for about 34 seconds (27.2 s, then 6.7 s). A
@@ -559,7 +559,7 @@ embedded RWKV backend always loads its own runtime, so the fallback is for
 code that replaces it. It would go away if every backend could load a
 second runtime.
 
-**Why:** Andrew, 2026-09-19 (CLAUDE.md Planned direction 9, "Everything Just
+**Why:** Andrew, 2026-09-19 (AGENTS.md Planned direction 9, "Everything Just
 Works"): the user never decides to rebuild RWKV states; a message or a
 button that asks the user to read the history again or prepare data is a
 design bug. His collection showed "RWKV-Curve is not shown yet: Clanki has
@@ -2324,7 +2324,7 @@ The legacy keys are dropped the next time the preset is saved. The ADR controls
 in deck options, the ADR fields on the scheduling and optimizer RPCs, the ADR
 simulator mode, the ADR plot page and the ADR add-on hooks no longer exist.
 
-**Why:** plan item 6 in `CLAUDE.md` — remove Adaptive/Dynamic Desired
+**Why:** plan item 6 in `AGENTS.md` — remove Adaptive/Dynamic Desired
 Retention from Clanki (Andrew, 2026-09-14).
 
 **Pinned by:** `legacy_dynamic_desired_retention_fork_fields_are_ignored`
