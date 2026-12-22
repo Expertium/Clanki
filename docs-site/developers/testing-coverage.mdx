@@ -40,7 +40,10 @@ HTML reports are written under `out/coverage/` (gitignored).
 Windows pull requests run `just test --coverage` in CI, so it is the default
 coverage-enforcing check. Linux and macOS jobs are opt-in on PRs with the
 `check:linux` or `check:macos` label (plus release branches and manual
-dispatch) and run `just test` without coverage enforcement.
+dispatch) and run `just test` without coverage enforcement. Coverage regression
+compares against the newest `coverage-baseline-windows-*` cache saved by pushes
+to `main`; if that baseline is missing, add the
+`coverage-baseline-bootstrap` label to the PR.
 
 ## Notes
 
