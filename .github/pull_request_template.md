@@ -44,8 +44,10 @@ without them is not reviewable. -->
 
 <details><summary>Checks</summary>
 
-<!-- The commands you ran and their results. A docs-only change that touches
-nothing executable needs only the docs build; a dependency bump needs only the
-CI run. -->
+<!-- The local preflight commands you ran and their results (mandatory before
+pushing: every changed test, targeted test suites, and relevant build/check;
+e2e specs run against the built app, timing-sensitive ones repeated 3 times).
+A docs-only change that touches nothing executable needs only the docs build;
+a dependency bump needs only the CI run. -->
 
 </details>
