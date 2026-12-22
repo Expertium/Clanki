@@ -94,9 +94,10 @@ Anki's mediasrv serves the following pages over HTTP (non-exhaustive):
 
 ## CI
 
-The e2e tests run as part of the `check-linux` job in `.github/workflows/ci.yml`,
-after the regular build and test steps. Screenshots and traces from failed runs
-are uploaded as artifacts and kept for 7 days.
+The e2e tests run in the default `check-windows` job in `.github/workflows/ci.yml`
+on every PR, and in `check-linux` when the PR has the `check:linux` label (or on
+release branches). Screenshots and traces from failed runs are uploaded as
+artifacts and kept for 7 days.
 
 ## See also
 
