@@ -133,3 +133,64 @@ impl<T> OrHttpErr for Option<T> {
         self.ok_or_else(|| HttpError::new_without_source(code, context))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn http_error_helpers_and_responses_cover_all_branches() {
+        let source = Err::<(), _>(std::io::Error::other("boom"));
+        let err = source.or_internal_err("failed").unwrap_err();
+        assert_eq!(err.code, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(err.source().is_some());
+        assert!(err.to_string().contains("failed"));
+        assert!(err.fail::<()>().is_err());
+
+        assert_eq!(
+            Err::<(), _>(std::io::Error::other("bad"))
+                .or_bad_request("bad")
+                .unwrap_err()
+                .code,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            Err::<(), _>(std::io::Error::other("bad"))
+                .or_forbidden("bad")
+                .unwrap_err()
+                .code,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            Err::<(), _>(std::io::Error::other("bad"))
+                .or_conflict("bad")
+                .unwrap_err()
+                .code,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            Err::<(), _>(std::io::Error::other("bad"))
+                .or_not_found("bad")
+                .unwrap_err()
+                .code,
+            StatusCode::NOT_FOUND
+        );
+        let redirect = None::<()>.or_permanent_redirect("/moved").unwrap_err();
+        assert_eq!(redirect.code, StatusCode::PERMANENT_REDIRECT);
+        assert!(redirect.source().is_none());
+        let response = redirect.into_response();
+        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+
+        let client_err = HttpError::new_without_source(StatusCode::BAD_REQUEST, "bad");
+        assert_eq!(client_err.into_response().status(), StatusCode::BAD_REQUEST);
+        let not_impl = HttpError::new_without_source(StatusCode::NOT_IMPLEMENTED, "nope");
+        assert_eq!(
+            not_impl.into_response().status(),
+            StatusCode::NOT_IMPLEMENTED
+        );
+        let server_err = HttpError::new_without_source(StatusCode::BAD_GATEWAY, "gw");
+        assert_eq!(server_err.into_response().status(), StatusCode::BAD_GATEWAY);
+    }
+}

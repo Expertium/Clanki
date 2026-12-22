@@ -140,3 +140,129 @@ impl crate::services::TagsService for Collection {
         Ok(anki_proto::tags::CompleteTagResponse { tags })
     }
 }
+
+#[allow(unused_must_use)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::TagsService;
+    use crate::tests::NoteAdder;
+
+    #[test]
+    fn service_tags_wrappers() -> error::Result<()> {
+        let mut col = Collection::new();
+        let note = NoteAdder::basic(&mut col).fields(&["a", "b"]).add(&mut col);
+        let nid = note.id.0;
+
+        assert!(TagsService::all_tags(&mut col)?.vals.is_empty());
+        TagsService::add_note_tags(
+            &mut col,
+            anki_proto::tags::NoteIdsAndTagsRequest {
+                note_ids: vec![nid],
+                tags: "parent::child extra".into(),
+            },
+        )?;
+        let tags = TagsService::all_tags(&mut col)?;
+        assert!(!tags.vals.is_empty());
+        TagsService::set_tag_collapsed(
+            &mut col,
+            anki_proto::tags::SetTagCollapsedRequest {
+                name: "parent".into(),
+                collapsed: true,
+            },
+        )?;
+        TagsService::set_tag_collapsed(
+            &mut col,
+            anki_proto::tags::SetTagCollapsedRequest {
+                name: "parent".into(),
+                collapsed: false,
+            },
+        )?;
+        let tree = TagsService::tag_tree(&mut col)?;
+        assert!(!tree.children.is_empty());
+
+        let all = TagsService::find_note_ids_with_tag(
+            &mut col,
+            anki_proto::tags::FindNoteIdsWithTagRequest {
+                tag: "parent::child".into(),
+                all_notes: true,
+                note_ids: vec![],
+            },
+        )?;
+        assert_eq!(all.note_ids, vec![nid]);
+        let by_id = TagsService::find_note_ids_with_tag(
+            &mut col,
+            anki_proto::tags::FindNoteIdsWithTagRequest {
+                tag: "parent::child".into(),
+                all_notes: false,
+                note_ids: vec![nid, nid + 1],
+            },
+        )?;
+        assert_eq!(by_id.note_ids, vec![nid]);
+
+        TagsService::find_and_replace_tag(
+            &mut col,
+            anki_proto::tags::FindAndReplaceTagRequest {
+                note_ids: vec![],
+                search: "child".into(),
+                replacement: "kid".into(),
+                regex: false,
+                match_case: true,
+            },
+        )?;
+        TagsService::find_and_replace_tag(
+            &mut col,
+            anki_proto::tags::FindAndReplaceTagRequest {
+                note_ids: vec![nid],
+                search: "kid".into(),
+                replacement: "child".into(),
+                regex: false,
+                match_case: false,
+            },
+        )?;
+        TagsService::rename_tags(
+            &mut col,
+            anki_proto::tags::RenameTagsRequest {
+                current_prefix: "parent".into(),
+                new_prefix: "group".into(),
+            },
+        )?;
+        TagsService::reparent_tags(
+            &mut col,
+            anki_proto::tags::ReparentTagsRequest {
+                tags: vec!["group::child".into()],
+                new_parent: "".into(),
+            },
+        )?;
+        TagsService::reparent_tags(
+            &mut col,
+            anki_proto::tags::ReparentTagsRequest {
+                tags: vec!["extra".into()],
+                new_parent: "group".into(),
+            },
+        )?;
+        TagsService::remove_note_tags(
+            &mut col,
+            anki_proto::tags::NoteIdsAndTagsRequest {
+                note_ids: vec![nid],
+                tags: "group".into(),
+            },
+        )?;
+        TagsService::remove_tags(
+            &mut col,
+            generic::String {
+                val: "unused".into(),
+            },
+        )?;
+        TagsService::clear_unused_tags(&mut col)?;
+        let completed = TagsService::complete_tag(
+            &mut col,
+            anki_proto::tags::CompleteTagRequest {
+                input: "gr".into(),
+                match_limit: 10,
+            },
+        )?;
+        assert!(completed.tags.len() <= 10);
+        Ok(())
+    }
+}

@@ -96,7 +96,8 @@ impl TemplateMode {
             }
         }
 
-        // If no matches, return the entire input as text, with nothing remaining
+        // If no matches, return the entire input as text, with nothing
+        // remaining
         Some(("", Token::Text(input)))
     }
 }
@@ -420,8 +421,9 @@ fn render_into(
             Replacement { key, filters } => {
                 if key.is_empty() && !filters.is_empty() {
                     if context.partial_for_python {
-                        // if a filter is provided, we accept an empty field name to
-                        // mean 'pass an empty string to the filter, and it will add
+                        // if a filter is provided, we accept an empty field
+                        // name to mean 'pass an empty
+                        // string to the filter, and it will add
                         // its own text'
                         rendered_nodes.push(RenderedNode::Replacement {
                             field_name: "".to_string(),
@@ -1345,5 +1347,70 @@ mod test {
         let response = super::render_card(req.clone()).unwrap();
         assert_eq!(&response.qnodes, &[FN::Text { text: "N".into() }]);
         assert!(!response.is_empty);
+    }
+
+    #[test]
+    fn render_card_errors_and_empty_sides_cover_all_messages() {
+        let mut map: HashMap<&str, std::borrow::Cow<str>> = HashMap::new();
+        map.insert("Empty", "".into());
+        map.insert("Front", "front".into());
+        let tr = I18n::template_only();
+        let templates = [
+            "{{Missing}}",
+            "{{Missing",
+            "{{/Foo}}",
+            "{{#Bar}}{{/Foo}}",
+            "{{#Unknown}}",
+            "{{^Unknown}}",
+            "{{#Bar}}",
+        ];
+        for browser in [false, true] {
+            for qfmt in templates {
+                let _ = super::render_card(RenderCardRequest {
+                    qfmt,
+                    afmt: "",
+                    field_map: &map,
+                    card_ord: 0,
+                    is_cloze: false,
+                    browser,
+                    tr: &tr,
+                    partial_render: true,
+                });
+            }
+            for afmt in templates {
+                let _ = super::render_card(RenderCardRequest {
+                    qfmt: "{{Front}}",
+                    afmt,
+                    field_map: &map,
+                    card_ord: 0,
+                    is_cloze: false,
+                    browser,
+                    tr: &tr,
+                    partial_render: true,
+                });
+            }
+        }
+        let empty_non_browser = super::render_card(RenderCardRequest {
+            qfmt: "{{Empty}}",
+            afmt: "back",
+            field_map: &map,
+            card_ord: 0,
+            is_cloze: false,
+            browser: false,
+            tr: &tr,
+            partial_render: true,
+        });
+        assert!(empty_non_browser.unwrap().is_empty);
+        let empty_cloze = super::render_card(RenderCardRequest {
+            qfmt: "{{Front}}",
+            afmt: "{{cloze:Empty}}",
+            field_map: &map,
+            card_ord: 0,
+            is_cloze: true,
+            browser: false,
+            tr: &tr,
+            partial_render: true,
+        });
+        assert!(empty_cloze.unwrap().is_empty);
     }
 }

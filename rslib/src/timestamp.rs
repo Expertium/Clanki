@@ -112,9 +112,9 @@ fn elapsed() -> time::Duration {
         .duration_since(time::SystemTime::UNIX_EPOCH)
         .unwrap();
     if *crate::PYTHON_UNIT_TESTS {
-        // shift clock around rollover time to accommodate Python tests that make bad
-        // assumptions. we should update the tests in the future and remove this
-        // hack.
+        // shift clock around rollover time to accommodate Python tests that
+        // make bad assumptions. we should update the tests in the
+        // future and remove this hack.
         let now = Local::now();
         if now.hour() >= 2 && now.hour() < 4 {
             elap -= time::Duration::from_secs(60 * 60 * 2);
@@ -142,5 +142,10 @@ mod tests {
             now.elapsed_days_since_clamped(TimestampSecs(i64::MIN)),
             u32::MAX
         );
+        assert_eq!(TimestampSecs::zero(), TimestampSecs(0));
+        assert_eq!(TimestampMillis::zero(), TimestampMillis(0));
+        assert!(TimestampMillis::now().adding_secs(10).as_secs().0 > 10);
+        assert!(TimestampMillis::now().elapsed_millis() < 60_000);
+        assert_eq!(TimestampMillis::now().adding_secs(60).elapsed_millis(), 0);
     }
 }
