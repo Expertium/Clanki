@@ -55,6 +55,13 @@ Clanki = **Anki + clanker**: a fork of Anki in which every change is made by AI.
    `sched.max-same-day-reviews`), "Optimize Current Preset" and the
    health-check switch are gone, and "Optimize All Presets" shows in both
    modes (`deck-options.fsrs-only-controls`).
+   **Simple-mode rule (Andrew, 2026-12-22): In Simple UI mode, every single
+   setting and every single user-facing text string must fight for its
+   existence. Simple mode must be as simple as possible while still keeping
+   core functionality. Before adding or keeping any setting, control, label,
+   description, tooltip, notice or status text in Simple mode, justify why the
+   feature cannot work without it; otherwise move it to Advanced mode or remove
+   it.**
 3. **Rescheduling must not write to the card's history.** Done 2026-09-14:
    the FSRS "reschedule cards on change" path no longer logs a `Rescheduled`
    review-log row (the RWKV-Curve reschedule never did). See
