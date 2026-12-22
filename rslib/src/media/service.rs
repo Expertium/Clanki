@@ -106,3 +106,79 @@ impl crate::services::MediaService for Collection {
             .into())
     }
 }
+
+#[allow(unused_must_use)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::MediaService;
+
+    #[test]
+    fn service_media_wrappers() -> error::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut builder = crate::collection::CollectionBuilder::default();
+        let media_folder = dir.path().join("media");
+        std::fs::create_dir_all(&media_folder)?;
+        builder.set_media_paths(media_folder, dir.path().join("media.db"));
+        let mut col = builder.build()?;
+        let check = MediaService::check_media(&mut col)?;
+        assert!(check.missing.is_empty());
+
+        let added = MediaService::add_media_file(
+            &mut col,
+            AddMediaFileRequest {
+                desired_name: "test.txt".into(),
+                data: b"hello".to_vec(),
+            },
+        )?;
+        assert_eq!(added.val, "test.txt");
+
+        let source_dir = tempfile::tempdir()?;
+        let source = source_dir.path().join("clanki-src-source.txt");
+        std::fs::write(&source, b"from path")?;
+        let from_path = MediaService::add_media_from_path(
+            &mut col,
+            AddMediaFromPathRequest {
+                path: source.to_string_lossy().into_owned(),
+            },
+        )?;
+        assert!(from_path.val.starts_with("clanki-src-"));
+
+        let ntid = anki_proto::notetypes::NotetypeId {
+            ntid: col.basic_notetype().id.0,
+        };
+        MediaService::extract_static_media_files(&mut col, ntid)?;
+        let refs = MediaService::extract_media_files(
+            &mut col,
+            generic::String {
+                val: "<img src=\"a.png\">".into(),
+            },
+        )?;
+        assert_eq!(refs.vals, vec!["a.png"]);
+        let abs = MediaService::get_absolute_media_path(
+            &mut col,
+            generic::String {
+                val: "test.txt".into(),
+            },
+        )?;
+        assert!(abs.val.ends_with("test.txt"));
+
+        MediaService::trash_media_files(
+            &mut col,
+            TrashMediaFilesRequest {
+                fnames: vec!["test.txt".into()],
+            },
+        )?;
+        let check = MediaService::check_media(&mut col)?;
+        assert!(check.have_trash);
+        MediaService::restore_trash(&mut col)?;
+        MediaService::trash_media_files(
+            &mut col,
+            TrashMediaFilesRequest {
+                fnames: vec!["test.txt".into()],
+            },
+        )?;
+        MediaService::empty_trash(&mut col)?;
+        Ok(())
+    }
+}

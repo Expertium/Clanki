@@ -554,4 +554,53 @@ mod tests {
         assert!(progress.presets[0].saving);
         assert_eq!(progress.label, "Saving optimized presets: 3/5...");
     }
+
+    #[test]
+    fn every_progress_variant_maps_to_proto() {
+        let tr = I18n::template_only();
+        let values = vec![
+            Progress::MediaSync(Default::default()),
+            Progress::MediaCheck(Default::default()),
+            Progress::FullSync(Default::default()),
+            Progress::NormalSync(Default::default()),
+            Progress::DatabaseCheck(DatabaseCheckProgress::Integrity),
+            Progress::DatabaseCheck(DatabaseCheckProgress::Optimize),
+            Progress::DatabaseCheck(DatabaseCheckProgress::Cards),
+            Progress::DatabaseCheck(DatabaseCheckProgress::Notes {
+                current: 1,
+                total: 2,
+            }),
+            Progress::DatabaseCheck(DatabaseCheckProgress::History),
+            Progress::Import(ImportProgress::File),
+            Progress::Import(ImportProgress::Media(1)),
+            Progress::Import(ImportProgress::MediaCheck(2)),
+            Progress::Import(ImportProgress::Notes(3)),
+            Progress::Import(ImportProgress::Extracting),
+            Progress::Import(ImportProgress::Gathering),
+            Progress::Export(ExportProgress::File),
+            Progress::Export(ExportProgress::Media(1)),
+            Progress::Export(ExportProgress::Notes(2)),
+            Progress::Export(ExportProgress::Cards(3)),
+            Progress::Export(ExportProgress::Gathering),
+            Progress::ComputeParams(Default::default()),
+            Progress::ComputeAllParams(Default::default()),
+            Progress::ComputeRetention(Default::default()),
+            Progress::ComputeMemory(Default::default()),
+            Progress::DownloadUpdate(Default::default()),
+        ];
+        for value in values {
+            assert!(progress_to_proto(Some(value), &tr).value.is_some());
+        }
+        let normal = NormalSyncProgress {
+            stage: crate::sync::collection::progress::SyncStage::Finalizing,
+            ..Default::default()
+        };
+        assert!(progress_to_proto(Some(Progress::NormalSync(normal)), &tr)
+            .value
+            .is_some());
+        assert!(matches!(
+            progress_to_proto(None, &tr).value,
+            Some(Value::None(_))
+        ));
+    }
 }

@@ -104,3 +104,43 @@ impl ForeignNote {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_types_cover_name_or_id_and_note_conversion() {
+        let default_name = NameOrId::default();
+        assert_eq!(default_name.to_string(), "");
+        let deck = "deck".to_string();
+        let front = "front".to_string();
+        let name = NameOrId::from(deck.clone());
+        assert_eq!(name.to_string(), deck);
+        let id = NameOrId::Id(42);
+        assert_eq!(id.to_string(), "42");
+
+        let note = ForeignNote {
+            guid: String::new(),
+            fields: vec![Some(front.clone()), None],
+            tags: None,
+            notetype: NameOrId::default(),
+            deck: NameOrId::default(),
+            cards: vec![],
+        };
+        let log_note = note.into_log_note();
+        assert_eq!(log_note.fields, vec![front, String::new()]);
+        let _ = ForeignData::default();
+        let _ = ForeignCard::default();
+        let _ = ForeignNotetype {
+            name: String::new(),
+            fields: vec![],
+            templates: vec![ForeignTemplate {
+                name: String::new(),
+                qfmt: String::new(),
+                afmt: String::new(),
+            }],
+            is_cloze: false,
+        };
+    }
+}

@@ -64,3 +64,65 @@ impl crate::services::ImageOcclusionService for Collection {
         })
     }
 }
+
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests {
+    use anki_proto::image_occlusion::AddImageOcclusionNoteRequest;
+    use anki_proto::image_occlusion::GetImageForOcclusionRequest;
+    use anki_proto::image_occlusion::GetImageOcclusionFieldsRequest;
+    use anki_proto::image_occlusion::GetImageOcclusionNoteRequest;
+    use anki_proto::image_occlusion::UpdateImageOcclusionNoteRequest;
+
+    use super::*;
+
+    #[test]
+    fn service_image_occlusion_wrappers() -> Result<()> {
+        let mut col = Collection::new();
+        let _ = crate::services::ImageOcclusionService::get_image_for_occlusion(
+            &mut col,
+            GetImageForOcclusionRequest {
+                path: "missing.png".into(),
+            },
+        );
+        let _ = crate::services::ImageOcclusionService::add_image_occlusion_note(
+            &mut col,
+            AddImageOcclusionNoteRequest {
+                image_path: "missing.png".into(),
+                occlusions: "".into(),
+                header: "".into(),
+                back_extra: "".into(),
+                tags: vec![],
+                notetype_id: 0,
+            },
+        );
+        let _ = crate::services::ImageOcclusionService::get_image_occlusion_note(
+            &mut col,
+            GetImageOcclusionNoteRequest { note_id: 0 },
+        );
+        let _ = crate::services::ImageOcclusionService::update_image_occlusion_note(
+            &mut col,
+            UpdateImageOcclusionNoteRequest {
+                note_id: 0,
+                occlusions: "".into(),
+                header: "".into(),
+                back_extra: "".into(),
+                tags: vec![],
+            },
+        );
+        crate::services::ImageOcclusionService::add_image_occlusion_notetype(&mut col)?;
+        let names = crate::services::NotetypesService::get_notetype_names(&mut col)?;
+        let id = names
+            .entries
+            .iter()
+            .find(|entry| entry.name.contains("Occlusion"))
+            .unwrap()
+            .id;
+        let fields = crate::services::ImageOcclusionService::get_image_occlusion_fields(
+            &mut col,
+            GetImageOcclusionFieldsRequest { notetype_id: id },
+        )?;
+        assert!(fields.fields.is_some());
+        Ok(())
+    }
+}

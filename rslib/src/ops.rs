@@ -301,4 +301,69 @@ mod test {
             assert!(!nothing.requires_study_queue_rebuild());
         }
     }
+
+    #[test]
+    fn every_operation_description_and_redraw_flag_is_exercised() {
+        let tr = anki_i18n::I18n::template_only();
+        for op in every_op() {
+            let _ = op.describe(&tr);
+        }
+
+        let nothing = OpChanges {
+            op: Op::Custom("none".into()),
+            changes: StateChanges {
+                mtime: true,
+                ..Default::default()
+            },
+        };
+        assert!(!nothing.requires_browser_table_redraw());
+        assert!(!nothing.requires_browser_sidebar_redraw());
+        assert!(!nothing.requires_note_text_redraw());
+        assert!(!nothing.requires_study_queue_rebuild());
+
+        let everything = OpChanges {
+            op: Op::UpdateConfig,
+            changes: StateChanges {
+                card: true,
+                note: true,
+                deck: true,
+                tag: true,
+                notetype: true,
+                config: true,
+                deck_config: true,
+                mtime: true,
+            },
+        };
+        assert!(everything.requires_browser_table_redraw());
+        assert!(everything.requires_browser_sidebar_redraw());
+        assert!(everything.requires_note_text_redraw());
+        assert!(everything.requires_study_queue_rebuild());
+
+        let add_note = OpChanges {
+            op: Op::AddNote,
+            changes: StateChanges {
+                note: true,
+                ..Default::default()
+            },
+        };
+        assert!(!add_note.requires_browser_table_redraw());
+        assert!(add_note.requires_note_text_redraw());
+
+        let set_flag = OpChanges {
+            op: Op::SetFlag,
+            changes: StateChanges {
+                card: true,
+                ..Default::default()
+            },
+        };
+        assert!(!set_flag.requires_study_queue_rebuild());
+        assert!(set_flag.requires_browser_table_redraw());
+
+        let mapped = OpOutput {
+            output: 1,
+            changes: nothing,
+        }
+        .map(|value| value + 1);
+        assert_eq!(mapped.output, 2);
+    }
 }

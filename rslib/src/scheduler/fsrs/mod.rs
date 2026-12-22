@@ -32,3 +32,15 @@ pub(crate) fn params_fingerprint(params: &[f32]) -> u64 {
 pub(crate) fn round_to_two_decimals(value: f32) -> f32 {
     (value * 100.0).round() / 100.0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn params_fingerprint_and_rounding_helpers() {
+        assert_eq!(round_to_two_decimals(1.234), 1.23);
+        assert_eq!(params_fingerprint(&[1.0]), params_fingerprint(&[1.0]));
+        assert_ne!(params_fingerprint(&[1.0]), params_fingerprint(&[2.0]));
+    }
+}
