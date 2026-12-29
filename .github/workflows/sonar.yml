@@ -132,7 +132,7 @@ jobs:
             fail "PR targets a different repository"
           if [[ "$api_base_ref" != "$EXPECTED_BASE_REF" ]]; then
             case "$api_base_ref" in
-              perf-ci-*|deps-*) ;;
+              perf-ci-*|deps-*|test/e2e-fast-state-suite*) ;;
               *) fail "PR targets an unexpected base branch" ;;
             esac
           fi

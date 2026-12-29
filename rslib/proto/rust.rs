@@ -100,7 +100,7 @@ fn restore_unchanged_output_mtimes(
         }
         let mtime = old_mtime.min(&reference).to_owned();
         let file = fs::OpenOptions::new().write(true).open(&path)?;
-        file.set_times(fs::FileTimes::new().set_modified(mtime))?;
+        file.set_modified(mtime)?;
     }
     Ok(())
 }

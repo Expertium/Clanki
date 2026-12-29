@@ -1,6 +1,13 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::time::SystemTime;
+
 use anyhow::bail;
 use anyhow::Context;
 use anyhow::Result;
@@ -21,18 +28,37 @@ pub struct RsyncArgs {
 }
 
 /// Copies the listed inputs from `prefix` into `output_dir`, preserving their
-/// relative paths. When `--delete` is passed and an input is a directory, any
-/// existing files in the corresponding destination directory are removed first.
-/// This replaces the external rsync dependency used on Windows.
+/// relative paths, symlinks and file mtimes. When `--delete` is passed and an
+/// input is a directory, stale entries in the corresponding destination
+/// directory are removed after the copy. This replaces the external rsync
+/// dependency used on Windows.
 pub fn rsync_files(args: RsyncArgs) -> Result<()> {
-    let prefix = Utf8Path::new(&args.prefix);
-    let output_dir = Utf8Path::new(&args.output_dir);
+    let prefix = Path::new(&args.prefix);
+    let output_dir = Path::new(&args.output_dir);
     let delete = args.extra_args.iter().any(|arg| arg == "--delete");
+    fs::create_dir_all(output_dir)
+        .with_context(|| format!("unable to create directory {}", output_dir.display()))?;
+    let canonical_prefix = fs::canonicalize(prefix)
+        .with_context(|| format!("unable to resolve build prefix {}", prefix.display()))?;
+    let canonical_output = fs::canonicalize(output_dir).with_context(|| {
+        format!(
+            "unable to resolve output directory {}",
+            output_dir.display()
+        )
+    })?;
 
     for input in &args.inputs {
         let relative = validated_relative(input)?;
         let source = prefix.join(relative);
-        let destination = output_dir.join(relative);
+        let canonical_source = fs::canonicalize(&source)
+            .with_context(|| format!("unable to resolve build input {source:?}"))?;
+        if !canonical_source.starts_with(&canonical_prefix) {
+            bail!("build input path must stay within the build tree: {input}");
+        }
+        let destination = canonical_output.join(relative);
+        if !destination.starts_with(&canonical_output) {
+            bail!("build output path must stay within the output directory: {input}");
+        }
         copy_entry(&source, &destination, delete)?;
     }
 
@@ -41,58 +67,224 @@ pub fn rsync_files(args: RsyncArgs) -> Result<()> {
 
 fn validated_relative(input: &str) -> Result<&Utf8Path> {
     let relative = Utf8Path::new(input);
-    if relative.is_absolute()
-        || relative.components().any(|component| {
-            matches!(
-                component,
-                Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::ParentDir
-            )
-        })
-    {
+    if input.is_empty() || relative.is_absolute() {
         bail!("build input path must be relative and stay within the build tree: {input}");
+    }
+    for component in relative.components() {
+        match component {
+            Utf8Component::CurDir => {}
+            Utf8Component::Normal(part) => {
+                if rejected_component(part) {
+                    bail!("build input path is not a valid relative path: {input}");
+                }
+            }
+            Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::ParentDir => {
+                bail!("build input path must be relative and stay within the build tree: {input}");
+            }
+        }
     }
     Ok(relative)
 }
 
-fn copy_entry(source: &Utf8Path, destination: &Utf8Path, delete: bool) -> Result<()> {
-    let metadata = std::fs::metadata(source)
-        .with_context(|| format!("unable to inspect build input {source}"))?;
-    if metadata.is_dir() {
-        if delete && destination.exists() {
-            std::fs::remove_dir_all(destination)
-                .with_context(|| format!("unable to remove {destination}"))?;
+fn rejected_component(part: &str) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = part;
+        false
+    }
+    #[cfg(windows)]
+    {
+        let trimmed = part.trim_end_matches([' ', '.']);
+        if trimmed.is_empty() || trimmed.len() != part.len() {
+            return true;
         }
-        std::fs::create_dir_all(destination)
-            .with_context(|| format!("unable to create directory {destination}"))?;
-        for entry in std::fs::read_dir(source)
-            .with_context(|| format!("unable to read directory {source}"))?
+        let stem = trimmed.split('.').next().unwrap_or(trimmed);
+        let upper = stem.to_ascii_uppercase();
+        if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+            return true;
+        }
+        for prefix in ["COM", "LPT"] {
+            if let Some(number) = upper.strip_prefix(prefix) {
+                if matches!(number, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+fn copy_entry(source: &Path, destination: &Path, delete: bool) -> Result<()> {
+    let metadata = fs::symlink_metadata(source)
+        .with_context(|| format!("unable to inspect build input {}", source.display()))?;
+    if metadata.file_type().is_symlink() {
+        copy_symlink(source, destination)
+    } else if metadata.is_dir() {
+        copy_dir(source, destination, delete)
+    } else {
+        copy_file(source, destination, metadata)
+    }
+}
+
+fn copy_dir(source: &Path, destination: &Path, delete: bool) -> Result<()> {
+    if let Ok(existing) = fs::symlink_metadata(destination) {
+        if existing.file_type().is_symlink() || !existing.is_dir() {
+            remove_path(destination)?;
+        }
+    }
+    fs::create_dir_all(destination)
+        .with_context(|| format!("unable to create directory {}", destination.display()))?;
+
+    let mut entries = Vec::new();
+    let mut names = BTreeSet::<OsString>::new();
+    for entry in fs::read_dir(source)
+        .with_context(|| format!("unable to read directory {}", source.display()))?
+    {
+        let entry = entry?;
+        let name = entry.file_name();
+        names.insert(name.clone());
+        entries.push((name, entry.path()));
+    }
+
+    if delete {
+        for entry in fs::read_dir(destination)
+            .with_context(|| format!("unable to read directory {}", destination.display()))?
         {
             let entry = entry?;
-            let relative_name = Utf8Path::from_path(&entry.path())
-                .context("build paths must be valid UTF-8")?
-                .file_name()
-                .context("build path has no file name")?
-                .to_owned();
-            copy_entry(
-                &source.join(&relative_name),
-                &destination.join(&relative_name),
-                false,
-            )?;
+            if !names.contains(&entry.file_name()) {
+                remove_path(&entry.path())?;
+            }
         }
-    } else {
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("unable to create directory {parent}"))?;
-        }
-        std::fs::copy(source, destination)
-            .with_context(|| format!("unable to copy {source} to {destination}"))?;
+    }
+
+    for (name, source_path) in entries {
+        copy_entry(&source_path, &destination.join(name), delete)?;
     }
     Ok(())
 }
 
+fn copy_file(source: &Path, destination: &Path, source_meta: fs::Metadata) -> Result<()> {
+    let source_mtime = source_meta
+        .modified()
+        .with_context(|| format!("unable to read mtime of {}", source.display()))?;
+    if let Ok(existing) = fs::symlink_metadata(destination) {
+        if existing.file_type().is_file() && existing.len() == source_meta.len() {
+            let existing_mtime = existing.modified().ok();
+            if existing_mtime == Some(source_mtime)
+                || files_identical(source, destination).unwrap_or(false)
+            {
+                return set_file_mtime(destination, source_mtime, existing_mtime);
+            }
+        }
+        remove_path(destination)?;
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("unable to create directory {}", parent.display()))?;
+    }
+    fs::copy(source, destination).with_context(|| {
+        format!(
+            "unable to copy {} to {}",
+            source.display(),
+            destination.display()
+        )
+    })?;
+    set_file_mtime(destination, source_mtime, None)
+}
+
+fn files_identical(left: &Path, right: &Path) -> Result<bool> {
+    let mut left_file =
+        fs::File::open(left).with_context(|| format!("unable to open {}", left.display()))?;
+    let mut right_file =
+        fs::File::open(right).with_context(|| format!("unable to open {}", right.display()))?;
+    let mut left_buf = [0u8; 8192];
+    let mut right_buf = [0u8; 8192];
+    loop {
+        let left_read = left_file.read(&mut left_buf)?;
+        let right_read = right_file.read(&mut right_buf)?;
+        if left_read != right_read {
+            return Ok(false);
+        }
+        if left_read == 0 {
+            return Ok(true);
+        }
+        if left_buf[..left_read] != right_buf[..right_read] {
+            return Ok(false);
+        }
+    }
+}
+
+fn set_file_mtime(path: &Path, mtime: SystemTime, current: Option<SystemTime>) -> Result<()> {
+    if current == Some(mtime) {
+        return Ok(());
+    }
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .with_context(|| format!("unable to open {} to set mtime", path.display()))?;
+    file.set_modified(mtime)
+        .with_context(|| format!("unable to set mtime of {}", path.display()))
+}
+
+fn copy_symlink(source: &Path, destination: &Path) -> Result<()> {
+    let target = fs::read_link(source)
+        .with_context(|| format!("unable to read symlink {}", source.display()))?;
+    if let Ok(existing) = fs::symlink_metadata(destination) {
+        if existing.file_type().is_symlink()
+            && fs::read_link(destination).ok().as_ref() == Some(&target)
+        {
+            return Ok(());
+        }
+        remove_path(destination)?;
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("unable to create directory {}", parent.display()))?;
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, destination)
+        .with_context(|| format!("unable to create symlink {}", destination.display()))?;
+    #[cfg(windows)]
+    {
+        let target_is_dir = fs::metadata(source)
+            .map(|meta| meta.is_dir())
+            .unwrap_or(false);
+        let result = if target_is_dir {
+            std::os::windows::fs::symlink_dir(&target, destination)
+        } else {
+            std::os::windows::fs::symlink_file(&target, destination)
+        };
+        result.with_context(|| format!("unable to create symlink {}", destination.display()))?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    bail!("symlinks are not supported on this platform");
+    Ok(())
+}
+
+fn remove_path(path: &Path) -> Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => {
+            return Err(err).with_context(|| format!("unable to inspect {}", path.display()));
+        }
+    };
+    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+        fs::remove_dir_all(path)
+            .with_context(|| format!("unable to remove directory {}", path.display()))
+    } else {
+        fs::remove_file(path).with_context(|| format!("unable to remove {}", path.display()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::time::Duration;
+    use std::time::SystemTime;
+
     use super::validated_relative;
+    use super::RsyncArgs;
 
     #[test]
     fn rejects_inputs_outside_build_tree() {
@@ -104,5 +296,66 @@ mod tests {
         for input in ["foo", "foo/bar", "./foo"] {
             assert!(validated_relative(input).is_ok(), "{input}");
         }
+        #[cfg(windows)]
+        for input in ["foo. ", "foo ", "dir/CON", "dir/NUL.txt", "dir/COM1"] {
+            assert!(validated_relative(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn syncs_directories_preserves_mtimes_and_deletes_stale_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "clanki-rsync-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let prefix = root.join("src");
+        let output = root.join("out");
+        fs::create_dir_all(prefix.join("sub")).unwrap();
+        fs::create_dir_all(output.join("sub")).unwrap();
+        let source_file = prefix.join("sub").join("keep.txt");
+        let destination_file = output.join("sub").join("keep.txt");
+        let stale_file = output.join("sub").join("stale.txt");
+        let untouched_file = output.join("other.txt");
+        fs::write(&source_file, "old").unwrap();
+        let first_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        set_mtime(&source_file, first_mtime);
+        fs::write(&destination_file, "different").unwrap();
+        fs::write(&stale_file, "stale").unwrap();
+        fs::write(&untouched_file, "outside input").unwrap();
+
+        let args = || RsyncArgs {
+            extra_args: vec!["--delete".into()],
+            prefix: prefix.to_string_lossy().into_owned(),
+            inputs: vec!["sub".into()],
+            output_dir: output.to_string_lossy().into_owned(),
+        };
+        super::rsync_files(args()).unwrap();
+        assert_eq!(fs::read_to_string(&destination_file).unwrap(), "old");
+        assert_eq!(
+            fs::metadata(&destination_file).unwrap().modified().unwrap(),
+            first_mtime
+        );
+        assert!(!stale_file.exists());
+        assert!(untouched_file.exists());
+
+        fs::write(&source_file, "new").unwrap();
+        let second_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000);
+        set_mtime(&source_file, second_mtime);
+        super::rsync_files(args()).unwrap();
+        assert_eq!(fs::read_to_string(&destination_file).unwrap(), "new");
+        assert_eq!(
+            fs::metadata(&destination_file).unwrap().modified().unwrap(),
+            second_mtime
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn set_mtime(path: &std::path::Path, time: SystemTime) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(time).unwrap();
     }
 }
