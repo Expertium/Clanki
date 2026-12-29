@@ -5,6 +5,9 @@ inputs:
   node-modules:
     description: Restore the cached node_modules directory.
     default: "true"
+  node-modules-on-fast-path:
+    description: Restore node_modules even when the runtime cache satisfies the job.
+    default: "true"
   rust-cov:
     description: Restore the cached Rust coverage target directory.
     default: "false"
@@ -17,8 +20,20 @@ inputs:
   save-submodules:
     description: Fetch and save the submodule cache when missing (one job should own writes).
     default: "false"
+  force-build-out:
+    description: Always restore the full build output cache instead of the runtime subset.
+    default: "false"
+  cargo-cache:
+    description: Restore the cached cargo registry and binaries.
+    default: "true"
 
 outputs:
+  runtime-cache-hit:
+    description: Whether the slim runtime output cache matched.
+    value: ${{ steps.runtime.outputs.cache-hit }}
+  outputs-changed:
+    description: Whether tracked files changed any cached build output inputs.
+    value: ${{ steps.classify.outputs.outputs-changed }}
   cargo-cache-hit:
     description: Whether the primary cargo cache key matched.
     value: ${{ steps.cargo_cache.outputs.cache-hit }}
@@ -33,7 +48,7 @@ outputs:
     value: ${{ steps.playwright_cache.outputs.cache-hit }}
   source-changed:
     description: Whether tracked files differ from the restored cache manifest.
-    value: ${{ steps.normalize.outputs.source-changed }}
+    value: ${{ steps.normalize.outputs.source-changed != '' && steps.normalize.outputs.source-changed || steps.classify.outputs.source-changed }}
 
 runs:
   using: composite
@@ -73,11 +88,27 @@ runs:
           .git/modules/ftl/qt-repo
         key: submodules-Windows-v1-${{ steps.submodule_versions.outputs.key }}
 
+    - name: Restore source-tree manifest cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: ci-manifest
+        key: manifest-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          manifest-Windows-${{ github.event.pull_request.number || 'main' }}-
+          manifest-Windows-main-
+          manifest-Windows-
+
+    - name: Classify source changes
+      id: classify
+      shell: pwsh
+      run: python tools/ci/normalize_mtimes.py --classify
+
     - name: Create build directories
       shell: bash
       run: mkdir -p /d/cargo-home /d/tmp
 
     - name: Restore cargo cache
+      if: inputs['cargo-cache'] == 'true'
       id: cargo_cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
@@ -89,8 +120,33 @@ runs:
         key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
         restore-keys: cargo-Windows-
 
+    - name: Restore runtime output cache
+      if: inputs['build-out'] == 'true' && inputs['force-build-out'] != 'true' && steps.classify.outputs.outputs-changed != 'true'
+      id: runtime
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: |
+          out/pylib
+          out/qt
+          out/ts
+          out/extracted
+          out/rslib
+          out/python-libs
+          out/uv-python
+          out/buildhash
+          out/sveltekit
+          out/sveltekit.marker
+          out/tests/mypy
+          ts/lib/generated
+          ts/.svelte-kit
+        key: runtime-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          runtime-Windows-${{ github.event.pull_request.number || 'main' }}-
+          runtime-Windows-main-
+          runtime-Windows-
+
     - name: Restore build output cache
-      if: inputs['build-out'] == 'true'
+      if: inputs['build-out'] == 'true' && (inputs['force-build-out'] == 'true' || steps.classify.outputs.outputs-changed == 'true' || steps.runtime.outputs.cache-hit != 'true')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
         path: out
@@ -167,7 +223,7 @@ runs:
         fi
 
     - name: Restore node_modules cache
-      if: inputs['node-modules'] == 'true'
+      if: inputs['node-modules'] == 'true' && (inputs['node-modules-on-fast-path'] == 'true' || steps.runtime.outputs.cache-hit != 'true')
       id: node_modules_cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
@@ -185,7 +241,7 @@ runs:
         restore-keys: playwright-Windows-
 
     - name: Link node_modules
-      if: inputs['node-modules'] == 'true'
+      if: inputs['node-modules'] == 'true' && (inputs['node-modules-on-fast-path'] == 'true' || steps.runtime.outputs.cache-hit != 'true')
       shell: pwsh
       run: |
         if (Test-Path node_modules) {
@@ -202,6 +258,7 @@ runs:
         }
 
     - name: Normalize cached file mtimes
+      if: steps.runtime.outputs.cache-hit != 'true'
       id: normalize
       shell: pwsh
       run: python tools/ci/normalize_mtimes.py

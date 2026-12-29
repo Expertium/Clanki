@@ -17,6 +17,9 @@ inputs:
   components:
     description: Extra Rust toolchain components
     default: "clippy,llvm-tools-preview"
+  rust:
+    description: Install the Rust toolchain
+    default: "true"
 
 runs:
   using: composite
@@ -83,6 +86,7 @@ runs:
     # action bundle on every job. If rustup is absent, bootstrap the pinned
     # rustup-init release and verify its published SHA-256 before running it.
     - name: Install Rust toolchain
+      if: inputs.rust == 'true'
       shell: bash
       run: |
         if ! command -v rustup >/dev/null 2>&1; then

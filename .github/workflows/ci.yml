@@ -510,24 +510,65 @@ jobs:
         uses: ./.github/actions/windows-env
         with:
           save-submodules: "true"
+          node-modules-on-fast-path: "false"
 
       - name: Setup build environment
         uses: ./.github/actions/setup-anki
         with:
-          msys2: "false"
-          components: "clippy"
+          msys2: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
+          rust: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
+          just: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
+          n2: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
+          components: clippy
 
       - name: Build
         id: build
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         run: just build
 
       - name: Lint
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         run: just lint
 
+      - name: Rebuild Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        shell: bash
+        env:
+          UV_PROJECT_ENVIRONMENT: out/pyenv
+          UV_PYTHON_INSTALL_DIR: out/uv-python
+        run: |
+          rm -rf out/pyenv
+          uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+
+      - name: Lint changed Python (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        shell: bash
+        run: |
+          out/pyenv/Scripts/mypy.exe
+          out/pyenv/Scripts/ruff.exe check qt/aqt ftl pylib/tools tools python
+
+      - name: Stage source-tree manifest (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.source-changed == 'true'
+        shell: bash
+        run: python tools/ci/normalize_mtimes.py --stage
+
       - name: Promote source-tree manifest
+        id: promote
         if: steps.env.outputs.source-changed == 'true'
         shell: bash
         run: python tools/ci/normalize_mtimes.py --promote
+
+      - name: Stage manifest cache
+        if: steps.promote.outcome == 'success'
+        shell: bash
+        run: mkdir -p ci-manifest && cp out/source-tree-manifest.json ci-manifest/source-tree-manifest.json
+
+      - name: Save source-tree manifest cache
+        if: steps.promote.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: ci-manifest
+          key: manifest-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save node_modules cache
         if: always() && steps.env.outputs.node-modules-hit != 'true' && hashFiles('node_modules/marker') != ''
@@ -559,8 +600,28 @@ jobs:
             D:\cargo-home\bin
           key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
 
+      - name: Save runtime output cache
+        if: success() && steps.env.outputs.runtime-cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: |
+            out/pylib
+            out/qt
+            out/ts
+            out/extracted
+            out/rslib
+            out/python-libs
+            out/uv-python
+            out/buildhash
+            out/sveltekit
+            out/sveltekit.marker
+            out/tests/mypy
+            ts/lib/generated
+            ts/.svelte-kit
+          key: runtime-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Save build output cache
-        if: success() && steps.build.outcome == 'success' && steps.env.outputs.source-changed == 'true'
+        if: success() && steps.env.outputs.outputs-changed == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: out
@@ -580,9 +641,11 @@ jobs:
           submodules: false
 
       - name: Prepare Windows environment
+        id: env
         uses: ./.github/actions/windows-env
 
       - name: Setup build environment
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: "false"
@@ -590,6 +653,7 @@ jobs:
           components: ""
 
       - name: Build TypeScript inputs
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         run: tools\ninja node_modules ts:generated
 
       - name: Run TypeScript coverage
@@ -606,7 +670,28 @@ jobs:
             out/coverage/typescript/coverage-summary.json
           retention-days: 1
 
+      - name: Setup Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          just: "false"
+          n2: "false"
+          rust: "false"
+          components: ""
+
+      - name: Rebuild Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        shell: bash
+        env:
+          UV_PROJECT_ENVIRONMENT: out/pyenv
+          UV_PYTHON_INSTALL_DIR: out/uv-python
+        run: |
+          rm -rf out/pyenv
+          uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+
       - name: Build pylib
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         run: tools\ninja pylib
 
       - name: Run pylib coverage
@@ -637,19 +722,42 @@ jobs:
           submodules: false
 
       - name: Prepare Windows environment
+        id: env
         uses: ./.github/actions/windows-env
 
       - name: Setup build environment
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: "false"
           just: "false"
           components: ""
 
+      - name: Setup Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          just: "false"
+          n2: "false"
+          rust: "false"
+          components: ""
+
+      - name: Rebuild Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        shell: bash
+        env:
+          UV_PROJECT_ENVIRONMENT: out/pyenv
+          UV_PYTHON_INSTALL_DIR: out/uv-python
+        run: |
+          rm -rf out/pyenv
+          uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+
       - name: Check out Windows installer template
         run: git submodule update --init --depth 1 qt/installer/windows-template
 
       - name: Build Qt tests
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         run: tools\ninja pylib qt
 
       - name: Run Qt coverage
@@ -727,12 +835,17 @@ jobs:
 
   check-windows-e2e:
     runs-on: windows-latest
-    name: check (windows, e2e)
+    name: check (windows, e2e ${{ matrix.shard }}/3)
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
       TMP: D:\tmp
+      PLAYWRIGHT_BROWSERS_PATH: out/playwright-browsers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
@@ -745,16 +858,48 @@ jobs:
           playwright: "true"
 
       - name: Setup build environment
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: "false"
           components: ""
 
+      - name: Build e2e inputs
+        if: steps.env.outputs.runtime-cache-hit != 'true'
+        run: tools\ninja node_modules pyenv ts:generated pylib qt
+
+      - name: Setup Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          just: "false"
+          n2: "false"
+          rust: "false"
+          components: ""
+
+      - name: Rebuild Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        shell: bash
+        env:
+          UV_PROJECT_ENVIRONMENT: out/pyenv
+          UV_PYTHON_INSTALL_DIR: out/uv-python
+        run: |
+          rm -rf out/pyenv
+          uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+
+      - name: Install Playwright Chromium
+        id: playwright
+        run: out\extracted\node\yarn.cmd playwright install chromium
+
       - name: Run e2e tests
-        run: just test-e2e
+        shell: pwsh
+        run: |
+          out\extracted\node\yarn.cmd svelte-kit:sync
+          out\extracted\node\yarn.cmd test:e2e --shard=${{ matrix.shard }}/3
 
       - name: Save Playwright browser cache
-        if: steps.env.outputs.playwright-cache-hit != 'true' && hashFiles('out/playwright-browsers/**') != ''
+        if: always() && matrix.shard == 1 && steps.env.outputs.playwright-cache-hit != 'true' && steps.playwright.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: out/playwright-browsers
@@ -764,43 +909,61 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
         with:
-          name: playwright-report-windows-e2e
+          name: playwright-report-windows-e2e-${{ matrix.shard }}
           path: out/e2e-report/
           retention-days: 7
 
   check-windows-e2e-state:
     runs-on: windows-latest
-    name: check (windows, e2e state)
+    name: check (windows, e2e state ${{ matrix.shard }}/3)
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
       TMP: D:\tmp
+      PLAYWRIGHT_BROWSERS_PATH: out/playwright-browsers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
           submodules: false
 
       - name: Prepare Windows environment
+        id: env
         uses: ./.github/actions/windows-env
         with:
           playwright: "true"
 
       - name: Setup build environment
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: "false"
           uv: "false"
           components: ""
 
-      - name: Run fast state e2e tests
-        run: just test-e2e-state
+      - name: Build state e2e inputs
+        if: steps.env.outputs.runtime-cache-hit != 'true'
+        run: tools\ninja node_modules sveltekit
+
+      - name: Install Playwright Chromium
+        id: playwright
+        run: out\extracted\node\yarn.cmd playwright install chromium
+
+      - name: Run state e2e tests
+        shell: pwsh
+        run: |
+          out\extracted\node\yarn.cmd svelte-kit:sync
+          out\extracted\node\yarn.cmd test:e2e:state --shard=${{ matrix.shard }}/3
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
         with:
-          name: playwright-report-windows-e2e-state
+          name: playwright-report-windows-e2e-state-${{ matrix.shard }}
           path: out/e2e-state-report/
           retention-days: 7
 
@@ -876,6 +1039,11 @@ jobs:
           name: coverage-rust-${{ matrix.shard.id }}
           path: out/coverage/rust/lcov.info
           retention-days: 1
+
+      - name: Promote source-tree manifest
+        if: matrix.shard.id == 2
+        shell: bash
+        run: python tools/ci/normalize_mtimes.py --promote
 
       - name: Bundle Rust coverage support files
         if: matrix.shard.id == 2
