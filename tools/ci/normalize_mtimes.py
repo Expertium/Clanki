@@ -157,11 +157,12 @@ def normalize_coverage_support(changed_paths: set[str]) -> None:
 
     buildhash = Path("out/buildhash")
     if buildhash.exists():
-        expected = git("rev-parse", "--short=8", "HEAD").decode().strip()
-        if buildhash.read_text().strip() == expected:
-            set_old_time(buildhash)
-        else:
-            buildhash.write_text(expected)
+        # Like the build runner on non-release builds, keep the cached hash so
+        # changing commit does not trigger a full rebuild of the anki crate.
+        set_old_time(buildhash)
+    else:
+        buildhash.parent.mkdir(parents=True, exist_ok=True)
+        buildhash.write_text(git("rev-parse", "--short=8", "HEAD").decode().strip())
 
     for directory in COVERAGE_SUPPORT_DIRS:
         if not directory.exists():
