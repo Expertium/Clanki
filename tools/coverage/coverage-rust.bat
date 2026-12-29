@@ -19,7 +19,7 @@ if "%CARGO_TARGET_DIR%"=="" set "CARGO_TARGET_DIR=out\rust"
 if "%CI%"=="true" (
   rem prebuilt binary shouldve been installed earlier
   set "CARGO_CMD=cargo"
-  set PROFILE=ci
+  set PROFILE=ci-cov
 ) else (
   if not exist %LLVMCOVPATH% mkdir %LLVMCOVPATH%
   if not exist %LLVMCOVPATH%\cargo-llvm-cov.exe (
@@ -34,10 +34,36 @@ if "%CI%"=="true" (
 
 set "PATH=%LLVMCOVPATH%;%PATH%"
 set "ANKI_TEST_MODE=1"
-"%CARGO_CMD%" llvm-cov nextest --workspace --locked ^
-    --cargo-profile %PROFILE% ^
-    --json --summary-only ^
-    --output-path %outdir%\coverage-summary.json --fail-under-lines 64 || exit /b 1
+
+rem cargo-llvm-cov normally cleans workspace artifacts before building, which
+rem throws away the cached fingerprints. Do that cleanup ourselves so
+rem --no-clean can keep the cached workspace builds.
+set "covtarget=%CARGO_TARGET_DIR%\llvm-cov-target"
+if exist "%covtarget%\" (
+    del /q "%covtarget%\*.profraw" 2>nul
+    del /q "%covtarget%\*.profdata" 2>nul
+    del /q "%covtarget%\*-profraw-list" 2>nul
+    if exist "%covtarget%\doctestbins" rmdir /s /q "%covtarget%\doctestbins"
+)
+
+if defined NEXTEST_ARGS (
+    "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
+        --cargo-profile %PROFILE% ^
+        %NEXTEST_ARGS% ^
+        --json --summary-only ^
+        --output-path %outdir%\coverage-summary.json || exit /b 1
+) else if defined COVERAGE_PARTITION (
+    "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
+        --cargo-profile %PROFILE% ^
+        --partition %COVERAGE_PARTITION% ^
+        --json --summary-only ^
+        --output-path %outdir%\coverage-summary.json || exit /b 1
+) else (
+    "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
+        --cargo-profile %PROFILE% ^
+        --json --summary-only ^
+        --output-path %outdir%\coverage-summary.json --fail-under-lines 64 || exit /b 1
+)
 "%CARGO_CMD%" llvm-cov report --profile %PROFILE% --lcov --output-path %outdir%\lcov.info || exit /b 1
 
 
