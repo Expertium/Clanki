@@ -12,12 +12,18 @@ fn main() {
     // On Windows, we need to be able to link with python3.lib
     if cfg!(windows) {
         use std::path::Path;
+        use std::path::PathBuf;
         use std::process::Command;
 
-        let python = Path::new("../../out/pyenv/scripts/python");
-        let lib_dir = if python.exists() {
+        let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out");
+        let python = if cfg!(windows) {
+            out.join("pyenv").join("Scripts").join("python.exe")
+        } else {
+            out.join("pyenv").join("bin").join("python")
+        };
+        let lib_dir = if python.is_file() {
             // Run Python to get sysconfig paths
-            let output = Command::new(python)
+            let output = Command::new(&python)
                 .args([
                     "-c",
                     "import sysconfig; print(sysconfig.get_paths()['stdlib'])",
@@ -30,16 +36,20 @@ fn main() {
                 .trim()
                 .to_string();
 
-            format!("{stdlib_path}s")
+            PathBuf::from(format!("{stdlib_path}s"))
         } else {
             // Coverage jobs do not restore the full build cache; their coverage
             // cache bundles the small set of Python link libraries instead.
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../out/python-libs")
-                .display()
-                .to_string()
+            let bundled = out.join("python-libs");
+            assert!(
+                bundled.is_dir(),
+                "neither {} nor {} exists",
+                python.display(),
+                bundled.display()
+            );
+            bundled
         };
 
-        println!("cargo:rustc-link-search={lib_dir}");
+        println!("cargo:rustc-link-search={}", lib_dir.display());
     }
 }

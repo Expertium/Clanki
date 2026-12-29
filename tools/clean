@@ -7,7 +7,7 @@ set -e
 shopt -s extglob
 
 if [ "$1" == "keep-env" ]; then
-    rm -rf out/!(node_modules|pyenv|download)
+    rm -rf out/!(node_modules|pyenv|uv-python|download)
 else
     rm -rf out/!(download)
 fi

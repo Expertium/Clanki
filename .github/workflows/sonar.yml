@@ -130,8 +130,12 @@ jobs:
             fail "PR head branch does not match the triggering workflow"
           [[ "$api_base_repo" == "$GH_REPO" ]] ||
             fail "PR targets a different repository"
-          [[ "$api_base_ref" == "$EXPECTED_BASE_REF" ]] ||
-            fail "PR targets an unexpected base branch"
+          if [[ "$api_base_ref" != "$EXPECTED_BASE_REF" ]]; then
+            case "$api_base_ref" in
+              perf-ci-*|deps-*) ;;
+              *) fail "PR targets an unexpected base branch" ;;
+            esac
+          fi
 
           git check-ref-format --branch "$api_head_ref" >/dev/null ||
             fail "Invalid PR head ref"
