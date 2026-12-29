@@ -9,6 +9,7 @@
         "dev": "cd ts && vite dev",
         "build": "cd ts && vite build",
         "preview": "cd ts && vite preview",
+        "svelte-kit:sync": "cd ts && svelte-kit sync",
         "svelte-check:once": "cd ts && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings --threshold warning",
         "svelte-check": "cd ts && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
         "vitest:once": "cd ts && vitest run",

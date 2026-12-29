@@ -93,12 +93,14 @@ test-ts coverage='' html='':
 [arg("ui", long="ui", value="--ui")]
 test-e2e ui='': _install-playwright-browsers
     {{ ninja }} pyenv ts:generated pylib qt
+    {{ yarn }} svelte-kit:sync
     {{ playwright_env }} {{ yarn }} test:e2e {{ ui }}
 
 # Run the ultrafast mocked-state end-to-end tests. No Anki process is started.
 [arg("ui", long="ui", value="--ui")]
 test-e2e-state ui='': _install-playwright-browsers
     {{ ninja }} sveltekit
+    {{ yarn }} svelte-kit:sync
     {{ playwright_env }} {{ yarn }} test:e2e:state {{ ui }}
 
 [private]
@@ -240,7 +242,7 @@ clean *args:
 
 ninja := if os() == "windows" { "tools\\ninja" } else { "./ninja" }
 run_script := if os() == "windows" { ".\\run.bat" } else { "./run" }
-playwright_env := if os() == "windows" { "set PLAYWRIGHT_BROWSERS_PATH=out\\playwright-browsers&&" } else { "PLAYWRIGHT_BROWSERS_PATH=out/playwright-browsers" }
+playwright_env := if os() == "windows" { "$env:PLAYWRIGHT_BROWSERS_PATH='out\\playwright-browsers';" } else { "PLAYWRIGHT_BROWSERS_PATH=out/playwright-browsers" }
 yarn := if os() == "windows" { "out\\extracted\\node\\yarn.cmd" } else { "out/extracted/node/bin/yarn" }
 uv := env("UV_BINARY", if os() == "windows" { "out\\extracted\\uv\\uv" } else { "out/extracted/uv/uv" })
 python := if os() == "windows" { ".\\out\\pyenv\\Scripts\\python.exe" } else { "out/pyenv/bin/python" }

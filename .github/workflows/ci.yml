@@ -73,6 +73,13 @@ jobs:
         env:
           CONTRIBUTORS_BYPASS_EMAILS: ${{ vars.CONTRIBUTORS_BYPASS_EMAILS }}
 
+      - name: Upload coverage tooling
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-tools
+          path: tools/coverage/*.py
+          retention-days: 1
+
   # Lightweight formatting checks (no build outputs needed).
   # Uses individual tool installs instead of setup-anki to stay fast.
   format:
@@ -445,10 +452,12 @@ jobs:
           path: out
           key: build-macOS-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
 
-  # Default PR check: Windows runs on every PR, push, and manual dispatch.
-  check-windows:
+  # Default PR checks: Windows work is split across parallel jobs so the whole
+  # CI workflow stays fast while running the same tests and coverage checks.
+  check-windows-build:
     runs-on: windows-latest
-    name: check (windows)
+    name: check (windows, build)
+    timeout-minutes: 30
     # Colocate CARGO_HOME and TEMP on D: to keep all I/O on the same fast
     # local disk.
     env:
@@ -460,70 +469,183 @@ jobs:
         with:
           submodules: true
 
-      - name: Prepare D:\ directories
-        shell: bash
-        run: mkdir -p /d/cargo-home /d/tmp
+      - name: Prepare Windows environment
+        id: env
+        uses: ./.github/actions/windows-env
 
-      - name: Restore cargo cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      - name: Setup build environment
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          components: "clippy"
+
+      - name: Build
+        id: build
+        run: just build
+
+      - name: Lint
+        run: just lint
+
+      # Also remove node_modules on Windows — file-locking corrupts the cache.
+      - name: Clean non-cacheable state
+        if: always()
+        shell: bash
+        run: |
+          rm -rf out/node_modules
+          rm -rf out/rust/llvm-cov-target
+          rm -rf out/coverage
+          find out/rust/ci -name '*.pdb' -delete 2>/dev/null || true
+
+      - name: Save cargo cache
+        if: always() && steps.env.outputs.cargo-cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: |
             D:\cargo-home\registry\index
             D:\cargo-home\registry\cache
             D:\cargo-home\git\db
-          key: cargo-Windows-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-Windows-
+            D:\cargo-home\bin
+          key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
 
-      - name: Restore build output cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      - name: Save node_modules cache
+        if: always() && steps.env.outputs.node-modules-hit != 'true' && hashFiles('node_modules/marker') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-Windows-v3-${{ hashFiles('yarn.lock', 'package.json', '.yarnrc.yml') }}
+
+      - name: Save build output cache
+        if: steps.build.outcome == 'success' && steps.env.outputs.source-changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: out
           key: build-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
-          restore-keys: |
-            build-Windows-${{ github.event.pull_request.number || 'main' }}-
-            build-Windows-main-
-            build-Windows-
+
+  check-windows-unit:
+    runs-on: windows-latest
+    name: check (windows, unit coverage)
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: true
+
+      - name: Prepare Windows environment
+        uses: ./.github/actions/windows-env
 
       - name: Setup build environment
         uses: ./.github/actions/setup-anki
-
-      - name: Install cargo-llvm-cov, cargo-nextest and cargo-deny
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
         with:
-          tool: |
-            cargo-llvm-cov@0.8.4
-            cargo-nextest@0.9.99
-            cargo-deny@0.20.2
+          msys2: "false"
+          just: "false"
+          components: ""
 
-      - name: Restore coverage baseline
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-        with:
-          path: out/coverage
-          key: coverage-baseline-windows-${{ github.sha }}
-          restore-keys: coverage-baseline-windows-
+      - name: Build TypeScript inputs
+        run: tools\ninja node_modules ts:generated
 
-      # The build output cache carries out/ from this pull request's previous
-      # run, and that run may already have moved a baseline to
-      # out/coverage-baseline. Moving into an existing directory nests the new
-      # baseline inside it instead of replacing it, and the regression check
-      # then reads a stale or partial baseline. Remove the old one first.
-      - name: Move restored baseline aside
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          rm -rf out/coverage-baseline
-          test -d out/coverage && mv out/coverage out/coverage-baseline || true
-
-      - name: Build
-        run: just build
-
-      - name: Lint and test
+      - name: Run TypeScript coverage
         env:
           ONLINE_TESTS: "1"
-        run: |
-          just lint
-          just test --coverage
+        run: tools\coverage\coverage-ts.bat
+
+      - name: Upload TypeScript coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-typescript
+          path: |
+            out/coverage/typescript/lcov.info
+            out/coverage/typescript/coverage-summary.json
+          retention-days: 1
+
+      - name: Build pylib
+        run: tools\ninja pylib
+
+      - name: Run pylib coverage
+        env:
+          ONLINE_TESTS: "1"
+        run: tools\coverage\coverage-py.bat pylib
+
+      - name: Upload pylib coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-python-pylib
+          path: |
+            out/coverage/python-pylib/coverage.xml
+            out/coverage/python-pylib/coverage-summary.json
+          retention-days: 1
+
+  check-windows-qt:
+    runs-on: windows-latest
+    name: check (windows, qt coverage)
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: true
+
+      - name: Prepare Windows environment
+        uses: ./.github/actions/windows-env
+
+      - name: Setup build environment
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          just: "false"
+          components: ""
+
+      - name: Build Qt tests
+        run: tools\ninja pylib qt
+
+      - name: Run Qt coverage
+        env:
+          ONLINE_TESTS: "1"
+        run: tools\coverage\coverage-py.bat qt
+
+      - name: Upload Qt coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-python-qt
+          path: |
+            out/coverage/python-qt/coverage.xml
+            out/coverage/python-qt/coverage-summary.json
+          retention-days: 1
+
+  check-windows-static:
+    runs-on: windows-latest
+    name: check (windows, static checks)
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: true
+
+      - name: Prepare Windows environment
+        uses: ./.github/actions/windows-env
+        with:
+          node-modules: "false"
+
+      - name: Setup build environment
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          components: ""
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        with:
+          tool: cargo-deny@0.20.2
 
       - name: Run complexipy diff
         id: complexipy
@@ -544,41 +666,6 @@ jobs:
           sarif_file: out/complexipy/complexipy-results.sarif
           category: complexipy
 
-      - name: Cache coverage baseline
-        if: github.ref_name == 'main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-        with:
-          path: out/coverage
-          key: coverage-baseline-windows-${{ github.sha }}
-
-      - name: Check coverage regression
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          COVERAGE_BASELINE_BOOTSTRAP: ${{ contains(github.event.pull_request.labels.*.name, 'coverage-baseline-bootstrap') }}
-        run: |
-          args=()
-          if [ "$COVERAGE_BASELINE_BOOTSTRAP" = "true" ]; then
-            args+=(--allow-missing-baseline)
-          fi
-          out/pyenv/Scripts/python.exe tools/coverage/check-coverage-regression.py "${args[@]}" out/coverage-baseline out/coverage
-
-      - name: Run e2e tests
-        run: just test-e2e
-
-      - name: Run fast state e2e tests
-        run: just test-e2e-state
-
-      - name: Upload Playwright report
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
-        with:
-          name: playwright-report-windows
-          path: |
-            out/e2e-report/
-            out/e2e-state-report/
-          retention-days: 7
-
       - name: Check Rust dependencies
         if: github.event_name == 'pull_request'
         id: rust-deps
@@ -594,6 +681,260 @@ jobs:
         shell: bash
         run: cargo deny check
 
+  check-windows-e2e:
+    runs-on: windows-latest
+    name: check (windows, e2e)
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: true
+
+      - name: Prepare Windows environment
+        id: env
+        uses: ./.github/actions/windows-env
+        with:
+          playwright: "true"
+
+      - name: Setup build environment
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          components: ""
+
+      - name: Run e2e tests
+        run: just test-e2e
+
+      - name: Save Playwright browser cache
+        if: steps.env.outputs.playwright-cache-hit != 'true' && hashFiles('out/playwright-browsers/**') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/playwright-browsers
+          key: playwright-Windows-${{ hashFiles('yarn.lock', 'package.json') }}
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: playwright-report-windows-e2e
+          path: out/e2e-report/
+          retention-days: 7
+
+  check-windows-e2e-state:
+    runs-on: windows-latest
+    name: check (windows, e2e state)
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: true
+
+      - name: Prepare Windows environment
+        uses: ./.github/actions/windows-env
+        with:
+          playwright: "true"
+
+      - name: Setup build environment
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          uv: "false"
+          components: ""
+
+      - name: Run fast state e2e tests
+        run: just test-e2e-state
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: playwright-report-windows-e2e-state
+          path: out/e2e-state-report/
+          retention-days: 7
+
+  check-windows-rust-coverage:
+    runs-on: windows-latest
+    name: check (windows, rust coverage ${{ matrix.shard.id }}/4)
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - id: 1
+            nextest-args: '-E "test(lazy_state_reads_match_resident_predictions)"'
+          - id: 2
+            nextest-args: '--partition hash:1/3 -E "not test(lazy_state_reads_match_resident_predictions)"'
+          - id: 3
+            nextest-args: '--partition hash:2/3 -E "not test(lazy_state_reads_match_resident_predictions)"'
+          - id: 4
+            nextest-args: '--partition hash:3/3 -E "not test(lazy_state_reads_match_resident_predictions)"'
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: true
+
+      - name: Prepare Windows environment
+        id: env
+        uses: ./.github/actions/windows-env
+        with:
+          build-out: "false"
+          node-modules: "false"
+          rust-cov: "true"
+
+      - name: Setup Rust environment
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          uv: "false"
+          just: "false"
+          n2: "false"
+          components: "llvm-tools-preview"
+
+      - name: Install coverage tools
+        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        with:
+          tool: |
+            cargo-llvm-cov@0.8.4
+            cargo-nextest@0.9.99
+
+      - name: Run Rust coverage shard
+        id: rust-coverage
+        env:
+          NEXTEST_ARGS: ${{ matrix.shard.nextest-args }}
+          ONLINE_TESTS: "1"
+          RAYON_NUM_THREADS: ${{ matrix.shard.id == 1 && '1' || '2' }}
+        run: tools\coverage\coverage-rust.bat
+
+      - name: Upload Rust coverage shard
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-rust-${{ matrix.shard.id }}
+          path: out/coverage/rust/lcov.info
+          retention-days: 1
+
+      - name: Bundle Rust coverage support files
+        if: matrix.shard.id == 2
+        shell: bash
+        run: |
+          support=out/rust/llvm-cov-target/cov-support
+          mkdir -p "$support"
+          cp -p out/buildhash "$support/buildhash"
+          cp -p out/rslib/proto/descriptors.bin "$support/descriptors.bin"
+          cp -p out/source-tree-manifest.json "$support/manifest.json"
+          rm -rf "$support/protoc"
+          cp -a out/extracted/protoc "$support/protoc"
+          if [ ! -d "$support/python-libs" ]; then
+            python_bin=out/pyenv/Scripts/python
+            if [ ! -x "$python_bin" ]; then python_bin=python; fi
+            python_libs="$("$python_bin" -c "import sysconfig; print(sysconfig.get_paths()['stdlib'].replace(chr(92), '/') + 's')")"
+            mkdir -p "$support/python-libs"
+            cp "$python_libs"/python3* "$support/python-libs/"
+          fi
+          rm -rf "$support/generated"
+          for path in out/ts/lib/generated/ftl.ts out/ts/lib/generated/backend.ts out/pylib/anki/_fluent.py out/pylib/anki/_backend_generated.py; do
+            if [ -f "$path" ]; then
+              mkdir -p "$support/generated/$(dirname "$path")"
+              cp -p "$path" "$support/generated/$path"
+            fi
+          done
+          find out/rust/llvm-cov-target -name '*.pdb' -delete 2>/dev/null || true
+
+      - name: Save Rust coverage cache
+        if: matrix.shard.id == 2 && steps.rust-coverage.outcome == 'success' && steps.env.outputs.source-changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: |
+            out/rust/llvm-cov-target
+            out/.source-tree-manifest.json
+          key: rustcov2-Windows-v6-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  check-windows-coverage:
+    name: check (windows, coverage reports)
+    needs:
+      - check-windows-unit
+      - check-windows-qt
+      - check-windows-rust-coverage
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Restore coverage baseline
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/coverage
+          key: coverage-baseline-windows-${{ github.sha }}
+          restore-keys: coverage-baseline-windows-
+
+      # The restored baseline must not be nested inside an existing directory
+      # from a previous run in this workflow.
+      - name: Move restored baseline aside
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          rm -rf out/coverage-baseline
+          test -d out/coverage && mv out/coverage out/coverage-baseline || true
+
+      - name: Download coverage tooling
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c #v8.0.1
+        with:
+          name: coverage-tools
+          path: tools/coverage
+
+      - name: Download coverage artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c #v8.0.1
+        with:
+          path: out/coverage-downloads
+
+      - name: Arrange downloaded coverage
+        shell: bash
+        run: |
+          mkdir -p out/coverage/rust
+          mv out/coverage-downloads/coverage-typescript out/coverage/typescript
+          mv out/coverage-downloads/coverage-python-pylib out/coverage/python-pylib
+          mv out/coverage-downloads/coverage-python-qt out/coverage/python-qt
+          for shard in 1 2 3 4; do
+            mv "out/coverage-downloads/coverage-rust-$shard" "out/coverage/rust/shard-$shard"
+          done
+
+      - name: Merge Rust coverage
+        shell: bash
+        run: >
+          python tools/coverage/merge-rust-lcov.py
+          out/coverage/rust
+          out/coverage/rust/shard-*/lcov.info
+          --fail-under-lines 64
+
+      - name: Check coverage regression
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          COVERAGE_BASELINE_BOOTSTRAP: ${{ contains(github.event.pull_request.labels.*.name, 'coverage-baseline-bootstrap') }}
+        run: |
+          args=()
+          if [ "$COVERAGE_BASELINE_BOOTSTRAP" = "true" ]; then
+            args+=(--allow-missing-baseline)
+          fi
+          python tools/coverage/check-coverage-regression.py "${args[@]}" out/coverage-baseline out/coverage
+
+      - name: Cache coverage baseline
+        if: github.ref_name == 'main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/coverage
+          key: coverage-baseline-windows-${{ github.sha }}
+
       - name: Upload coverage for SonarCloud
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
@@ -605,21 +946,6 @@ jobs:
             out/coverage/typescript/lcov.info
             out/coverage/rust/lcov.info
           retention-days: 1
-
-      # Also remove node_modules on Windows — file-locking corrupts the cache.
-      - name: Clean non-cacheable state
-        if: always()
-        shell: bash
-        run: |
-          rm -rf out/pyenv out/node_modules
-          rm -f out/build.ninja
-
-      - name: Save build output cache
-        if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-        with:
-          path: out
-          key: build-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
 
   # ARM Windows. Runs on pushes to release branches, manual dispatch, or on
   # PRs with the check:windows label (not on every push to main).

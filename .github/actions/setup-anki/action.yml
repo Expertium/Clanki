@@ -1,6 +1,23 @@
 name: Setup Anki Build Environment
 description: Install system dependencies, Rust toolchain, uv, just, and n2
 
+inputs:
+  msys2:
+    description: Install MSYS2 rsync on Windows
+    default: "true"
+  uv:
+    description: Install uv and configure its shared cache
+    default: "true"
+  just:
+    description: Install just
+    default: "true"
+  n2:
+    description: Install n2
+    default: "true"
+  components:
+    description: Extra Rust toolchain components
+    default: "clippy,llvm-tools-preview"
+
 runs:
   using: composite
   steps:
@@ -49,7 +66,7 @@ runs:
           zstd
 
     - name: Install rsync (Windows)
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.msys2 == 'true'
       id: setup-msys2
       uses: msys2/setup-msys2@e9898307ac31d1a803454791be09ab9973336e1c #v2
       with:
@@ -57,20 +74,44 @@ runs:
         install: rsync
 
     - name: Add MSYS2 usr/bin to PATH (Windows)
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.msys2 == 'true'
       shell: pwsh
       run: |
         "${{ steps.setup-msys2.outputs.msys2-location }}\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-    # Reads toolchain version from rust-toolchain.toml automatically.
-    - name: Install Rust toolchain
-      uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6 #v1
+    - name: Cache Rust toolchain
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
-        components: clippy, llvm-tools-preview
-        cache: false # ci.yml manages its own cargo cache
-        rustflags: "" # don't inject -D warnings; the build system handles this
+        path: ~/.rustup/toolchains
+        key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ inputs.components }}
+
+    # Reads toolchain version from rust-toolchain.toml without downloading an
+    # extra action bundle on every job.
+    - name: Install Rust toolchain
+      shell: bash
+      run: |
+        if ! command -v rustup >/dev/null 2>&1; then
+          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL https://sh.rustup.rs | sh -s -- --default-toolchain none -y
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        if [[ ! -v CARGO_INCREMENTAL ]]; then
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+        fi
+        channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+        if ! rustup toolchain list | grep -q "^${channel}"; then
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+        fi
+        installed=$(rustup component list --installed --toolchain "$channel" 2>/dev/null || true)
+        for component in ${components//,/ }; do
+          if ! grep -q "^${component%-preview}" <<< "$installed"; then
+            rustup component add "$component" --toolchain "$channel"
+          fi
+        done
+      env:
+        components: ${{ inputs.components }}
 
     - name: Install uv
+      if: inputs.uv == 'true'
       id: setup-uv
       uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 #v7
       with:
@@ -83,6 +124,7 @@ runs:
     # Set UV_CACHE_DIR so both setup-uv's binary and the build system's
     # downloaded uv share the same dependency cache for faster builds.
     - name: Configure uv cache
+      if: inputs.uv == 'true'
       shell: bash
       run: |
         CACHE_DIR="${{ steps.setup-uv.outputs.cache-dir }}"
@@ -92,7 +134,7 @@ runs:
 
     # UV_BINARY tells the build system to use our uv instead of downloading its own
     - name: Set UV_BINARY
-      if: runner.os != 'Windows'
+      if: runner.os != 'Windows' && inputs.uv == 'true'
       shell: bash
       run: echo "UV_BINARY=${{ steps.setup-uv.outputs.uv-path }}" >> "$GITHUB_ENV"
 
@@ -102,9 +144,11 @@ runs:
       run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
 
     - name: Install just
+      if: inputs.just == 'true'
       uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 #v4
 
     - name: Install n2
+      if: inputs.n2 == 'true'
       shell: bash
       run: |
         if ! command -v n2 &>/dev/null; then

@@ -1,0 +1,142 @@
+name: Prepare Windows CI environment
+description: Restore build caches, normalize file mtimes, and link node_modules.
+
+inputs:
+  node-modules:
+    description: Restore the cached node_modules directory.
+    default: "true"
+  rust-cov:
+    description: Restore the cached Rust coverage target directory.
+    default: "false"
+  build-out:
+    description: Restore the cached out build directory.
+    default: "true"
+  playwright:
+    description: Restore the cached Playwright browsers directory.
+    default: "false"
+
+outputs:
+  cargo-cache-hit:
+    description: Whether the primary cargo cache key matched.
+    value: ${{ steps.cargo_cache.outputs.cache-hit }}
+  node-modules-hit:
+    description: Whether the node_modules cache matched.
+    value: ${{ steps.node_modules_cache.outputs.cache-hit }}
+  rustcov-cache-hit:
+    description: Whether the primary Rust coverage cache key matched.
+    value: ${{ steps.rustcov_cache.outputs.cache-hit }}
+  playwright-cache-hit:
+    description: Whether the Playwright browser cache matched.
+    value: ${{ steps.playwright_cache.outputs.cache-hit }}
+  source-changed:
+    description: Whether tracked files differ from the restored cache manifest.
+    value: ${{ steps.normalize.outputs.source-changed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Create build directories
+      shell: bash
+      run: mkdir -p /d/cargo-home /d/tmp
+
+    - name: Restore cargo cache
+      id: cargo_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: |
+          D:\cargo-home\registry\index
+          D:\cargo-home\registry\cache
+          D:\cargo-home\git\db
+          D:\cargo-home\bin
+        key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
+        restore-keys: cargo-Windows-
+
+    - name: Restore build output cache
+      if: inputs['build-out'] == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: out
+        key: build-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
+        restore-keys: |
+          build-Windows-${{ github.event.pull_request.number || 'main' }}-
+          build-Windows-main-
+          build-Windows-
+
+    - name: Prune non-cacheable build outputs
+      shell: bash
+      run: |
+        rm -rf out/rust/llvm-cov-target
+        rm -rf out/coverage
+
+    - name: Restore Rust coverage cache
+      if: inputs['rust-cov'] == 'true'
+      id: rustcov_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: |
+          out/rust/llvm-cov-target
+          out/.source-tree-manifest.json
+        key: rustcov2-Windows-v6-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          rustcov2-Windows-v6-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-
+          rustcov2-Windows-v6-
+          rustcov2-Windows-
+
+    - name: Restore Rust coverage support files
+      if: inputs['rust-cov'] == 'true'
+      shell: bash
+      run: |
+        support=out/rust/llvm-cov-target/cov-support
+        if [ -f "$support/buildhash" ]; then cp -p "$support/buildhash" out/buildhash; fi
+        if [ -f "$support/descriptors.bin" ]; then mkdir -p out/rslib/proto; cp -p "$support/descriptors.bin" out/rslib/proto/descriptors.bin; fi
+        if [ -d "$support/protoc" ] && [ ! -d out/extracted/protoc ]; then mkdir -p out/extracted; cp -a "$support/protoc" out/extracted/protoc; fi
+        if [ ! -d out/extracted/protoc ]; then
+          mkdir -p out/download out/extracted
+          curl -fsSL -o out/download/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v31.1/protoc-31.1-win64.zip
+          powershell -NoProfile -Command "Expand-Archive -LiteralPath 'out/download/protoc.zip' -DestinationPath 'out/extracted/protoc' -Force"
+        fi
+        if [ -f "$support/manifest.json" ]; then cp -p "$support/manifest.json" out/source-tree-manifest.json; cp -p "$support/manifest.json" out/.source-tree-manifest.json; fi
+        if [ -d "$support/python-libs" ]; then mkdir -p out/python-libs; cp -a "$support/python-libs/." out/python-libs/; fi
+        if [ -d "$support/generated" ]; then cp -a "$support/generated/." .; fi
+
+    - name: Restore node_modules cache
+      if: inputs['node-modules'] == 'true'
+      id: node_modules_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: node_modules
+        key: node-modules-Windows-v3-${{ hashFiles('yarn.lock', 'package.json', '.yarnrc.yml') }}
+        restore-keys: node-modules-Windows-v3-
+
+    - name: Restore Playwright browser cache
+      if: inputs['playwright'] == 'true'
+      id: playwright_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: out/playwright-browsers
+        key: playwright-Windows-${{ hashFiles('yarn.lock', 'package.json') }}
+        restore-keys: playwright-Windows-
+
+    - name: Normalize cached file mtimes
+      id: normalize
+      shell: pwsh
+      run: python tools/ci/normalize_mtimes.py
+
+    - name: Link node_modules
+      if: inputs['node-modules'] == 'true'
+      shell: pwsh
+      run: |
+        if (Test-Path node_modules) {
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          if (Test-Path out/node_modules) {
+            $existing = Get-Item out/node_modules -Force
+            if ($existing.LinkType -eq 'Junction') {
+              cmd /c rmdir out\node_modules | Out-Null
+            } else {
+              Remove-Item -Recurse -Force out/node_modules
+            }
+          }
+          cmd /c mklink /J out\node_modules "$PWD\node_modules" | Out-Null
+        }
+
+
