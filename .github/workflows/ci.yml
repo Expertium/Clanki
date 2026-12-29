@@ -73,13 +73,7 @@ jobs:
         env:
           CONTRIBUTORS_BYPASS_EMAILS: ${{ vars.CONTRIBUTORS_BYPASS_EMAILS }}
 
-      - name: Upload coverage tooling
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
-        with:
-          name: coverage-tools
-          path: tools/coverage/*.py
-          retention-days: 1
+      
 
   # Lightweight formatting checks (no build outputs needed).
   # Uses individual tool installs instead of setup-anki to stay fast.
@@ -487,14 +481,23 @@ jobs:
       - name: Lint
         run: just lint
 
+      - name: Save node_modules cache
+        if: always() && steps.env.outputs.node-modules-hit != 'true' && hashFiles('node_modules/marker') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-Windows-v3-${{ hashFiles('yarn.lock', 'package.json', '.yarnrc.yml') }}
+
       # Also remove node_modules on Windows — file-locking corrupts the cache.
       - name: Clean non-cacheable state
         if: always()
         shell: bash
         run: |
-          rm -rf out/node_modules
+          powershell -NoProfile -Command 'if (Test-Path "out/node_modules") { $existing = Get-Item "out/node_modules" -Force; if ($existing.LinkType -eq "Junction") { cmd /c rmdir out\node_modules | Out-Null } else { Remove-Item -Recurse -Force "out/node_modules" } }'
           rm -rf out/rust/llvm-cov-target
           rm -rf out/coverage
+          rm -rf out/pyenv
+          rm -f out/build.ninja
           find out/rust/ci -name '*.pdb' -delete 2>/dev/null || true
 
       - name: Save cargo cache
@@ -507,13 +510,6 @@ jobs:
             D:\cargo-home\git\db
             D:\cargo-home\bin
           key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
-
-      - name: Save node_modules cache
-        if: always() && steps.env.outputs.node-modules-hit != 'true' && hashFiles('node_modules/marker') != ''
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-        with:
-          path: node_modules
-          key: node-modules-Windows-v3-${{ hashFiles('yarn.lock', 'package.json', '.yarnrc.yml') }}
 
       - name: Save build output cache
         if: steps.build.outcome == 'success' && steps.env.outputs.source-changed == 'true'
@@ -881,10 +877,13 @@ jobs:
       - check-windows-unit
       - check-windows-qt
       - check-windows-rust-coverage
-      - minilints
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          sparse-checkout: tools/coverage
+
       - name: Restore coverage baseline
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
@@ -901,12 +900,6 @@ jobs:
         run: |
           rm -rf out/coverage-baseline
           test -d out/coverage && mv out/coverage out/coverage-baseline || true
-
-      - name: Download coverage tooling
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c #v8.0.1
-        with:
-          name: coverage-tools
-          path: tools/coverage
 
       - name: Download coverage artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c #v8.0.1
