@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use anyhow::bail;
@@ -59,10 +60,59 @@ pub fn rsync_files(args: RsyncArgs) -> Result<()> {
         if !destination.starts_with(&canonical_output) {
             bail!("build output path must stay within the output directory: {input}");
         }
+        ensure_destination_ancestors_safe(&canonical_output, relative, input)?;
         copy_entry(&source, &destination, delete)?;
     }
 
     Ok(())
+}
+
+fn ensure_destination_ancestors_safe(
+    canonical_output: &Path,
+    relative: &Utf8Path,
+    input: &str,
+) -> Result<()> {
+    let normal_parts: Vec<&str> = relative
+        .components()
+        .filter_map(|component| match component {
+            Utf8Component::Normal(part) => Some(part),
+            _ => None,
+        })
+        .collect();
+    let mut current = PathBuf::from(canonical_output);
+    for part in &normal_parts[..normal_parts.len().saturating_sub(1)] {
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                if is_link_like(&metadata) {
+                    bail!("build output path must not traverse a symlink or junction: {input}");
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("unable to inspect build output path {}", current.display())
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_link_like(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn validated_relative(input: &str) -> Result<&Utf8Path> {
@@ -132,7 +182,7 @@ fn copy_dir(source: &Path, destination: &Path, delete: bool) -> Result<()> {
         .modified()
         .with_context(|| format!("unable to read mtime of {}", source.display()))?;
     if let Ok(existing) = fs::symlink_metadata(destination) {
-        if existing.file_type().is_symlink() || !existing.is_dir() {
+        if is_link_like(&existing) || !existing.is_dir() {
             remove_path(destination)?;
         }
     }
@@ -269,11 +319,27 @@ fn remove_path(path: &Path) -> Result<()> {
             return Err(err).with_context(|| format!("unable to inspect {}", path.display()));
         }
     };
-    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+    if is_directory_link(&metadata) {
+        fs::remove_dir(path)
+            .with_context(|| format!("unable to remove directory link {}", path.display()))
+    } else if metadata.is_dir() {
         fs::remove_dir_all(path)
             .with_context(|| format!("unable to remove directory {}", path.display()))
     } else {
         fs::remove_file(path).with_context(|| format!("unable to remove {}", path.display()))
+    }
+}
+
+fn is_directory_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        metadata.file_type().is_symlink_dir() || (metadata.is_dir() && is_link_like(metadata))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
     }
 }
 
@@ -368,6 +434,89 @@ mod tests {
             second_mtime
         );
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_destination_ancestor_that_is_a_link() {
+        let root = unique_temp_root("ancestor-link");
+        let prefix = root.join("src");
+        let output = root.join("out");
+        let escaped = root.join("escaped");
+        fs::create_dir_all(prefix.join("sub").join("nested")).unwrap();
+        fs::write(prefix.join("sub").join("nested").join("leak.txt"), "leak").unwrap();
+        fs::create_dir_all(&output).unwrap();
+        fs::create_dir_all(&escaped).unwrap();
+        create_directory_link(&escaped, &output.join("sub"));
+
+        let error = super::rsync_files(RsyncArgs {
+            extra_args: Vec::new(),
+            prefix: prefix.to_string_lossy().into_owned(),
+            inputs: vec!["sub/nested".into()],
+            output_dir: output.to_string_lossy().into_owned(),
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("symlink or junction"), "{error}");
+        assert!(!escaped.join("nested").join("leak.txt").exists());
+        remove_directory_link(&output.join("sub"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn replaces_linked_destination_root_without_following_it() {
+        let root = unique_temp_root("root-link");
+        let prefix = root.join("src");
+        let output = root.join("out");
+        let escaped = root.join("escaped");
+        fs::create_dir_all(prefix.join("sub")).unwrap();
+        fs::write(prefix.join("sub").join("kept.txt"), "kept").unwrap();
+        fs::create_dir_all(&output).unwrap();
+        fs::create_dir_all(&escaped).unwrap();
+        create_directory_link(&escaped, &output.join("sub"));
+
+        super::rsync_files(RsyncArgs {
+            extra_args: Vec::new(),
+            prefix: prefix.to_string_lossy().into_owned(),
+            inputs: vec!["sub".into()],
+            output_dir: output.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+        assert!(!escaped.join("kept.txt").exists());
+        assert!(output.join("sub").is_dir());
+        assert!(!output.join("sub").is_symlink());
+        assert_eq!(
+            fs::read_to_string(output.join("sub").join("kept.txt")).unwrap(),
+            "kept"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn unique_temp_root(label: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "clanki-rsync-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn create_directory_link(target: &std::path::Path, link: &std::path::Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        junction::create(target, link).unwrap();
+        #[cfg(not(any(unix, windows)))]
+        panic!("directory links are not supported on this platform");
+    }
+
+    fn remove_directory_link(link: &std::path::Path) {
+        #[cfg(unix)]
+        fs::remove_file(link).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(link).unwrap();
     }
 
     fn set_mtime(path: &std::path::Path, time: SystemTime) {
