@@ -508,6 +508,8 @@ jobs:
       - name: Prepare Windows environment
         id: env
         uses: ./.github/actions/windows-env
+        with:
+          save-submodules: "true"
 
       - name: Setup build environment
         uses: ./.github/actions/setup-anki

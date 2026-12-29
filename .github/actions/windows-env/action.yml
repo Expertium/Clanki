@@ -14,6 +14,9 @@ inputs:
   playwright:
     description: Restore the cached Playwright browsers directory.
     default: "false"
+  save-submodules:
+    description: Fetch and save the submodule cache when missing (one job should own writes).
+    default: "false"
 
 outputs:
   cargo-cache-hit:
@@ -49,23 +52,25 @@ runs:
         path: |
           ftl/core-repo
           ftl/qt-repo
+          .git/modules/ftl/core-repo
+          .git/modules/ftl/qt-repo
         key: submodules-Windows-v1-${{ steps.submodule_versions.outputs.key }}
         restore-keys: submodules-Windows-v1-
 
     - name: Fetch submodules on cache miss
       if: steps.submodule_cache.outputs.cache-hit != 'true'
       shell: bash
-      run: |
-        git submodule update --init --depth 1 ftl/core-repo ftl/qt-repo
-        rm -f ftl/core-repo/.git ftl/qt-repo/.git
+      run: git submodule update --init --depth 1 ftl/core-repo ftl/qt-repo
 
     - name: Save submodule content cache
-      if: steps.submodule_cache.outputs.cache-hit != 'true'
+      if: inputs.save-submodules == 'true' && steps.submodule_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
         path: |
           ftl/core-repo
           ftl/qt-repo
+          .git/modules/ftl/core-repo
+          .git/modules/ftl/qt-repo
         key: submodules-Windows-v1-${{ steps.submodule_versions.outputs.key }}
 
     - name: Create build directories
