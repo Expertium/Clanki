@@ -87,17 +87,46 @@ runs:
       shell: bash
       run: |
         support=out/rust/llvm-cov-target/cov-support
+        protoc_sha=70381b116ab0d71cb6a5177d9b17c7c13415866603a0fd40d513dafe32d56c35
         if [ -f "$support/buildhash" ]; then cp -p "$support/buildhash" out/buildhash; fi
-        if [ -f "$support/descriptors.bin" ]; then mkdir -p out/rslib/proto; cp -p "$support/descriptors.bin" out/rslib/proto/descriptors.bin; fi
-        if [ -d "$support/protoc" ] && [ ! -d out/extracted/protoc ]; then mkdir -p out/extracted; cp -a "$support/protoc" out/extracted/protoc; fi
+        if [ -f "$support/descriptors.bin" ]; then
+          mkdir -p out/rslib/proto
+          cp -p "$support/descriptors.bin" out/rslib/proto/descriptors.bin
+        fi
+        if [ -d "$support/protoc" ] && [ ! -d out/extracted/protoc ]; then
+          mkdir -p out/extracted
+          cp -a "$support/protoc" out/extracted/protoc
+        fi
         if [ ! -d out/extracted/protoc ]; then
           mkdir -p out/download out/extracted
           curl -fsSL -o out/download/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v31.1/protoc-31.1-win64.zip
+          actual=$(powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath 'out/download/protoc.zip').Hash")
+          if [ "${actual,,}" != "$protoc_sha" ]; then
+            echo "protoc archive checksum mismatch: $actual" >&2
+            exit 1
+          fi
           powershell -NoProfile -Command "Expand-Archive -LiteralPath 'out/download/protoc.zip' -DestinationPath 'out/extracted/protoc' -Force"
         fi
-        if [ -f "$support/manifest.json" ]; then cp -p "$support/manifest.json" out/source-tree-manifest.json; cp -p "$support/manifest.json" out/.source-tree-manifest.json; fi
-        if [ -d "$support/python-libs" ]; then mkdir -p out/python-libs; cp -a "$support/python-libs/." out/python-libs/; fi
+        if [ -f "$support/manifest.json" ]; then
+          cp -p "$support/manifest.json" out/source-tree-manifest.json
+          cp -p "$support/manifest.json" out/.source-tree-manifest.json
+        fi
+        if [ -d "$support/python-libs" ]; then
+          mkdir -p out/python-libs
+          cp -a "$support/python-libs/." out/python-libs/
+        fi
         if [ -d "$support/generated" ]; then cp -a "$support/generated/." .; fi
+        if [ ! -f out/buildhash ]; then
+          mkdir -p out
+          printf '%s' "$(git rev-parse --short=8 HEAD)" > out/buildhash
+        fi
+        if [ ! -d out/python-libs ]; then
+          python_bin=out/pyenv/Scripts/python.exe
+          if [ ! -x "$python_bin" ]; then python_bin=python; fi
+          python_libs="$("$python_bin" -c "import sysconfig; print(sysconfig.get_paths()['stdlib'].replace(chr(92), '/') + 's')")"
+          mkdir -p out/python-libs
+          cp "$python_libs"/python3* out/python-libs/
+        fi
 
     - name: Restore node_modules cache
       if: inputs['node-modules'] == 'true'
@@ -117,11 +146,6 @@ runs:
         key: playwright-Windows-${{ hashFiles('yarn.lock', 'package.json') }}
         restore-keys: playwright-Windows-
 
-    - name: Normalize cached file mtimes
-      id: normalize
-      shell: pwsh
-      run: python tools/ci/normalize_mtimes.py
-
     - name: Link node_modules
       if: inputs['node-modules'] == 'true'
       shell: pwsh
@@ -138,5 +162,10 @@ runs:
           }
           cmd /c mklink /J out\node_modules "$PWD\node_modules" | Out-Null
         }
+
+    - name: Normalize cached file mtimes
+      id: normalize
+      shell: pwsh
+      run: python tools/ci/normalize_mtimes.py
 
 

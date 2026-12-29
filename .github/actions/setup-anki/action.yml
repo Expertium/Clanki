@@ -79,20 +79,37 @@ runs:
       run: |
         "${{ steps.setup-msys2.outputs.msys2-location }}\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-    - name: Cache Rust toolchain
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-      with:
-        path: ~/.rustup/toolchains
-        key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ inputs.components }}
-
-    # Reads toolchain version from rust-toolchain.toml without downloading an
-    # extra action bundle on every job.
+    # Install Rust from rust-toolchain.toml without downloading an extra
+    # action bundle on every job. If rustup is absent, bootstrap the pinned
+    # rustup-init release and verify its published SHA-256 before running it.
     - name: Install Rust toolchain
       shell: bash
       run: |
         if ! command -v rustup >/dev/null 2>&1; then
-          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL https://sh.rustup.rs | sh -s -- --default-toolchain none -y
-          export PATH="$HOME/.cargo/bin:$PATH"
+          case "${RUNNER_OS}-${RUNNER_ARCH}" in
+            Linux-X64) target=x86_64-unknown-linux-gnu; sha=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;;
+            Linux-ARM64) target=aarch64-unknown-linux-gnu; sha=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;;
+            macOS-X64) target=x86_64-apple-darwin; sha=f97e49b1b02ec47930267463c8f1167971e1cef8b664ef98eabb891cdd420d40 ;;
+            macOS-ARM64) target=aarch64-apple-darwin; sha=217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8 ;;
+            Windows-X64) target=x86_64-pc-windows-msvc; sha=0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b ;;
+            Windows-ARM64) target=aarch64-pc-windows-msvc; sha=0d1c9c7694cc96d5d578fbc014b0dad3ee9672759a8647e2db36198ba9fa8297 ;;
+            *) echo "Unsupported runner for rustup bootstrap: ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
+          esac
+          temp_dir="${RUNNER_TEMP//\\//}"
+          case "$target" in
+            *windows*) installer="$temp_dir/rustup-init.exe" ;;
+            *) installer="$temp_dir/rustup-init" ;;
+          esac
+          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL \
+            "https://static.rust-lang.org/rustup/archive/1.29.4/$target/$(basename "$installer")" -o "$installer"
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf '%s  %s\n' "$sha" "$installer" | sha256sum -c -
+          else
+            printf '%s  %s\n' "$sha" "$installer" | shasum -a 256 -c -
+          fi
+          chmod +x "$installer" 2>/dev/null || true
+          "$installer" --default-toolchain none --no-modify-path -y
+          export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
         fi
         if [[ ! -v CARGO_INCREMENTAL ]]; then
           echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"

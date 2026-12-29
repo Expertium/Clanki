@@ -74,6 +74,7 @@ jobs:
           CONTRIBUTORS_BYPASS_EMAILS: ${{ vars.CONTRIBUTORS_BYPASS_EMAILS }}
 
       - name: Upload coverage tooling
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
         with:
           name: coverage-tools
@@ -802,6 +803,14 @@ jobs:
           n2: "false"
           components: "llvm-tools-preview"
 
+      - name: Bootstrap cold Rust coverage inputs
+        shell: bash
+        run: |
+          if [ ! -f out/rslib/proto/descriptors.bin ]; then
+            CARGO_TARGET_DIR=out/rust/cold-bootstrap cargo build --locked -p anki_proto --profile ci-cov
+            rm -rf out/rust/cold-bootstrap
+          fi
+
       - name: Install coverage tools
         uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
         with:
@@ -830,17 +839,23 @@ jobs:
         run: |
           support=out/rust/llvm-cov-target/cov-support
           mkdir -p "$support"
-          cp -p out/buildhash "$support/buildhash"
-          cp -p out/rslib/proto/descriptors.bin "$support/descriptors.bin"
-          cp -p out/source-tree-manifest.json "$support/manifest.json"
-          rm -rf "$support/protoc"
-          cp -a out/extracted/protoc "$support/protoc"
+          if [ -f out/buildhash ]; then cp -p out/buildhash "$support/buildhash"; fi
+          if [ -f out/rslib/proto/descriptors.bin ]; then cp -p out/rslib/proto/descriptors.bin "$support/descriptors.bin"; fi
+          if [ -f out/source-tree-manifest.json ]; then cp -p out/source-tree-manifest.json "$support/manifest.json"; fi
+          if [ -d out/extracted/protoc ]; then
+            rm -rf "$support/protoc"
+            cp -a out/extracted/protoc "$support/protoc"
+          fi
           if [ ! -d "$support/python-libs" ]; then
-            python_bin=out/pyenv/Scripts/python
-            if [ ! -x "$python_bin" ]; then python_bin=python; fi
-            python_libs="$("$python_bin" -c "import sysconfig; print(sysconfig.get_paths()['stdlib'].replace(chr(92), '/') + 's')")"
             mkdir -p "$support/python-libs"
-            cp "$python_libs"/python3* "$support/python-libs/"
+            if [ -d out/python-libs ]; then
+              cp -a out/python-libs/. "$support/python-libs/"
+            else
+              python_bin=out/pyenv/Scripts/python.exe
+              if [ ! -x "$python_bin" ]; then python_bin=python; fi
+              python_libs="$("$python_bin" -c "import sysconfig; print(sysconfig.get_paths()['stdlib'].replace(chr(92), '/') + 's')")"
+              cp "$python_libs"/python3* "$support/python-libs/"
+            fi
           fi
           rm -rf "$support/generated"
           for path in out/ts/lib/generated/ftl.ts out/ts/lib/generated/backend.ts out/pylib/anki/_fluent.py out/pylib/anki/_backend_generated.py; do
@@ -866,6 +881,7 @@ jobs:
       - check-windows-unit
       - check-windows-qt
       - check-windows-rust-coverage
+      - minilints
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
