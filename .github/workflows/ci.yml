@@ -48,6 +48,22 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      - name: Restore cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Restore minilints target cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: target
+          key: minilints-${{ runner.os }}-${{ hashFiles('tools/minilints/**', 'Cargo.lock', 'Cargo.toml') }}
+
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f #v2.0.0
 
@@ -93,8 +109,33 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Restore runner build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: |
+            out/rust
+            out/extracted/node
+          key: runner-Linux-${{ hashFiles('build/runner/**', 'build/ninja_gen/**', 'Cargo.lock', 'Cargo.toml') }}
+
+      - name: Restore node_modules cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/node_modules
+          key: node-modules-Linux-${{ hashFiles('yarn.lock', 'package.json', '.yarnrc.yml') }}
+
+      - name: Restore n2 cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: ~/.cargo/bin/n2
+          key: n2-Linux-53ec691df749277104d1d4201a344fe4243d6d0a
+
+      - name: Link node_modules
+        run: |
+          ln -sfn out/node_modules node_modules
+          test ! -f out/node_modules/marker || touch out/node_modules/marker
+
       - name: Install n2
-        run: tools/install-n2
+        run: test -x "$HOME/.cargo/bin/n2" || tools/install-n2
         env:
           CARGO_BUILD_WARNINGS: allow
           RUSTFLAGS: "--cap-lints warn"
@@ -462,7 +503,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
-          submodules: true
+          submodules: false
 
       - name: Prepare Windows environment
         id: env
@@ -529,7 +570,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
-          submodules: true
+          submodules: false
 
       - name: Prepare Windows environment
         uses: ./.github/actions/windows-env
@@ -586,7 +627,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
-          submodules: true
+          submodules: false
 
       - name: Prepare Windows environment
         uses: ./.github/actions/windows-env
@@ -597,6 +638,9 @@ jobs:
           msys2: "false"
           just: "false"
           components: ""
+
+      - name: Check out Windows installer template
+        run: git submodule update --init --depth 1 qt/installer/windows-template
 
       - name: Build Qt tests
         run: tools\ninja pylib qt
@@ -616,41 +660,31 @@ jobs:
           retention-days: 1
 
   check-windows-static:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     name: check (windows, static checks)
     timeout-minutes: 30
-    env:
-      CARGO_HOME: D:\cargo-home
-      TEMP: D:\tmp
-      TMP: D:\tmp
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
-          submodules: true
+          submodules: false
 
-      - name: Prepare Windows environment
-        uses: ./.github/actions/windows-env
+      - name: Setup uv
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 #v7
         with:
-          node-modules: "false"
-
-      - name: Setup build environment
-        uses: ./.github/actions/setup-anki
-        with:
-          msys2: "false"
-          components: ""
-
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
-        with:
-          tool: cargo-deny@0.20.2
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          cache-python: false
 
       - name: Run complexipy diff
         id: complexipy
         shell: bash
         continue-on-error: true
         run: |
-          git fetch origin main:main 2>/dev/null || true
-          just complexipy-diff
+          git fetch --depth=1 origin main:main 2>/dev/null || true
+          version=$(awk '/^name = "complexipy"$/{getline; gsub(/version = "|"/,""); print; exit}' uv.lock)
+          uv tool run --from "complexipy==$version" complexipy qt \
+            --suggest-refactors --diff main --max-complexity-allowed 20
 
       - name: Upload SARIF results for complexipy
         if: steps.complexipy.outcome == 'failure'
@@ -673,6 +707,12 @@ jobs:
             **/Cargo.toml
             .deny.toml
 
+      - name: Install cargo-deny
+        if: github.event_name != 'pull_request' || steps.rust-deps.outputs.any_changed == 'true'
+        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        with:
+          tool: cargo-deny@0.20.2
+
       - name: Run cargo-deny check
         if: github.event_name != 'pull_request' || steps.rust-deps.outputs.any_changed == 'true'
         shell: bash
@@ -689,7 +729,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
-          submodules: true
+          submodules: false
 
       - name: Prepare Windows environment
         id: env
@@ -732,7 +772,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
-          submodules: true
+          submodules: false
 
       - name: Prepare Windows environment
         uses: ./.github/actions/windows-env
@@ -780,7 +820,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
-          submodules: true
+          submodules: false
 
       - name: Prepare Windows environment
         id: env

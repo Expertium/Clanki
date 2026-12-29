@@ -35,6 +35,39 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Resolve submodule revisions
+      id: submodule_versions
+      shell: bash
+      run: |
+        key=$(git ls-tree HEAD ftl/core-repo ftl/qt-repo | git hash-object --stdin)
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+
+    - name: Restore submodule content cache
+      id: submodule_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: |
+          ftl/core-repo
+          ftl/qt-repo
+        key: submodules-Windows-v1-${{ steps.submodule_versions.outputs.key }}
+        restore-keys: submodules-Windows-v1-
+
+    - name: Fetch submodules on cache miss
+      if: steps.submodule_cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        git submodule update --init --depth 1 ftl/core-repo ftl/qt-repo
+        rm -f ftl/core-repo/.git ftl/qt-repo/.git
+
+    - name: Save submodule content cache
+      if: steps.submodule_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: |
+          ftl/core-repo
+          ftl/qt-repo
+        key: submodules-Windows-v1-${{ steps.submodule_versions.outputs.key }}
+
     - name: Create build directories
       shell: bash
       run: mkdir -p /d/cargo-home /d/tmp
