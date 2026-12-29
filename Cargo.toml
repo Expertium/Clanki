@@ -180,5 +180,21 @@ lto = true
 
 [profile.ci]
 inherits = "dev"
+debug = 0
 # TODO: consider setting once caching issues are fixed (#5318)
 # incremental = false
+
+[profile.ci.package.fsrs]
+opt-level = 3
+
+# Rust coverage runs the RWKV tests, whose hot loops are slow without
+# optimization. Keep this profile separate so ordinary CI builds stay fast
+# to compile.
+[profile.ci-cov]
+inherits = "ci"
+
+[profile.ci-cov.package.anki]
+opt-level = 2
+
+[profile.ci-cov.package.fsrs]
+opt-level = 3

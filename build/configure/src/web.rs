@@ -42,7 +42,7 @@ fn build_sveltekit(build: &mut Build) -> Result<()> {
             output_folder: inputs!["sveltekit"],
             deps: inputs![
                 "ts/tsconfig.json",
-                glob!["ts/**", "ts/.svelte-kit/**"],
+                glob!["ts/**", "{ts/.svelte-kit/**,ts/tests/**}"],
                 ":ts:lib"
             ],
         },

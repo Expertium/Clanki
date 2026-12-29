@@ -86,7 +86,7 @@ impl BuildAction for YarnInstall<'_> {
     fn files(&mut self, build: &mut impl build::FilesHandle) {
         build.add_inputs("", &self.package_json_and_lock);
         build.add_inputs("yarn", inputs![":yarn:bin"]);
-        build.add_outputs("out", vec!["node_modules/.marker"]);
+        build.add_outputs("out", vec!["node_modules/marker"]);
         for (key, value) in &self.exports {
             let outputs: Vec<_> = value.iter().map(|o| format!("node_modules/{o}")).collect();
             build.add_outputs_ext(*key, outputs, true);

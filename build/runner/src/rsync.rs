@@ -1,13 +1,10 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-use std::process::Command;
-
+use anyhow::Context;
+use anyhow::Result;
 use camino::Utf8Path;
 use clap::Args;
-
-use crate::paths::absolute_msys_path;
-use crate::run::run_command;
 
 #[derive(Args)]
 pub struct RsyncArgs {
@@ -21,20 +18,57 @@ pub struct RsyncArgs {
     output_dir: String,
 }
 
-pub fn rsync_files(args: RsyncArgs) {
-    let output_dir = absolute_msys_path(Utf8Path::new(&args.output_dir));
-    run_command(
-        Command::new("rsync")
-            .current_dir(&args.prefix)
-            .arg("--relative")
-            .args(args.extra_args)
-            .args(args.inputs.iter().map(|i| {
-                if cfg!(windows) {
-                    i.replace('\\', "/")
-                } else {
-                    i.clone()
-                }
-            }))
-            .arg(output_dir),
-    );
+/// Copies the listed inputs from `prefix` into `output_dir`, preserving their
+/// relative paths. When `--delete` is passed and an input is a directory, any
+/// existing files in the corresponding destination directory are removed first.
+/// This replaces the external rsync dependency used on Windows.
+pub fn rsync_files(args: RsyncArgs) -> Result<()> {
+    let prefix = Utf8Path::new(&args.prefix);
+    let output_dir = Utf8Path::new(&args.output_dir);
+    let delete = args.extra_args.iter().any(|arg| arg == "--delete");
+
+    for input in &args.inputs {
+        let relative = Utf8Path::new(input);
+        let source = prefix.join(relative);
+        let destination = output_dir.join(relative);
+        copy_entry(&source, &destination, delete)?;
+    }
+
+    Ok(())
+}
+
+fn copy_entry(source: &Utf8Path, destination: &Utf8Path, delete: bool) -> Result<()> {
+    let metadata = std::fs::metadata(source)
+        .with_context(|| format!("unable to inspect build input {source}"))?;
+    if metadata.is_dir() {
+        if delete && destination.exists() {
+            std::fs::remove_dir_all(destination)
+                .with_context(|| format!("unable to remove {destination}"))?;
+        }
+        std::fs::create_dir_all(destination)
+            .with_context(|| format!("unable to create directory {destination}"))?;
+        for entry in std::fs::read_dir(source)
+            .with_context(|| format!("unable to read directory {source}"))?
+        {
+            let entry = entry?;
+            let relative_name = Utf8Path::from_path(&entry.path())
+                .context("build paths must be valid UTF-8")?
+                .file_name()
+                .context("build path has no file name")?
+                .to_owned();
+            copy_entry(
+                &source.join(&relative_name),
+                &destination.join(&relative_name),
+                false,
+            )?;
+        }
+    } else {
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("unable to create directory {parent}"))?;
+        }
+        std::fs::copy(source, destination)
+            .with_context(|| format!("unable to copy {source} to {destination}"))?;
+    }
+    Ok(())
 }

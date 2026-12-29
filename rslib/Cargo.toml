@@ -20,7 +20,8 @@ harness = false
 required-features = ["bench"]
 
 [[bench]]
-name = "fsrs"
+name = "fsrs_bench"
+path = "benches/fsrs.rs"
 harness = false
 required-features = ["bench"]
 
