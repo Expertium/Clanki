@@ -522,6 +522,11 @@ jobs:
       - name: Lint
         run: just lint
 
+      - name: Promote source-tree manifest
+        if: steps.env.outputs.source-changed == 'true'
+        shell: bash
+        run: python tools/ci/normalize_mtimes.py --promote
+
       - name: Save node_modules cache
         if: always() && steps.env.outputs.node-modules-hit != 'true' && hashFiles('node_modules/marker') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
@@ -553,7 +558,7 @@ jobs:
           key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
 
       - name: Save build output cache
-        if: steps.build.outcome == 'success' && steps.env.outputs.source-changed == 'true'
+        if: success() && steps.build.outcome == 'success' && steps.env.outputs.source-changed == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: out
@@ -817,6 +822,7 @@ jobs:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
       TMP: D:\tmp
+      COVERAGE_MERGE_GATE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
