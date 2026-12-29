@@ -67,6 +67,20 @@ def tracked_tree() -> dict[str, str]:
 
 
 YARN_INPUTS = {"package.json", "yarn.lock", ".yarnrc.yml"}
+PROTO_GENERATED = (
+    Path("out/rslib/proto/descriptors.bin"),
+    Path("out/pylib/anki/_backend_generated.py"),
+    Path("out/ts/lib/generated/backend.ts"),
+)
+FTL_GENERATED = (
+    Path("out/pylib/anki/_fluent.py"),
+    Path("out/ts/lib/generated/ftl.ts"),
+)
+COVERAGE_SUPPORT_DIRS = (
+    Path("out/python-libs"),
+    Path("out/extracted/protoc"),
+    Path("out/rust/llvm-cov-target/cov-support"),
+)
 
 
 def set_time(path: Path, when: int) -> None:
@@ -123,6 +137,40 @@ def pin_node_modules_outputs() -> None:
                 set_time(entry, when)
 
 
+def normalize_coverage_support(changed_paths: set[str]) -> None:
+    """Validate or pin restored coverage support files against tracked inputs."""
+    proto_changed = any(
+        path.startswith(("proto/", "rslib/proto/")) for path in changed_paths
+    )
+    ftl_changed = any(
+        path.startswith(("ftl/", "rslib/i18n/")) for path in changed_paths
+    )
+    for paths, changed in (
+        (PROTO_GENERATED, proto_changed),
+        (FTL_GENERATED, ftl_changed),
+    ):
+        for path in paths:
+            if changed:
+                path.unlink(missing_ok=True)
+            elif path.exists():
+                set_old_time(path)
+
+    buildhash = Path("out/buildhash")
+    if buildhash.exists():
+        expected = git("rev-parse", "--short=8", "HEAD").decode().strip()
+        if buildhash.read_text().strip() == expected:
+            set_old_time(buildhash)
+        else:
+            buildhash.write_text(expected)
+
+    for directory in COVERAGE_SUPPORT_DIRS:
+        if not directory.exists():
+            continue
+        for path in directory.rglob("*"):
+            if path.is_file():
+                set_old_time(path)
+
+
 def main() -> None:
     current = tracked_tree()
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
@@ -158,6 +206,7 @@ def main() -> None:
         else:
             pin_node_modules_outputs()
         removed = set(previous) - set(current)
+        normalize_coverage_support(changed_paths | removed)
         source_changed = bool(changed_paths or removed)
         print(
             f"normalize_mtimes: {source} manifest, "

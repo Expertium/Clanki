@@ -14,7 +14,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-out/rust}"
 if [[ "${CI:-}" == "true" ]]; then
     # prebuilt binary shouldve been installed
     cargo_cmd="cargo"
-    profile=ci
+    profile=ci-cov
 else
     cargo_cmd="$LLVMCOVPATH/cargo-llvm-cov"
     test -x "$cargo_cmd" || cargo install cargo-llvm-cov --version 0.8.4 --locked --root out
