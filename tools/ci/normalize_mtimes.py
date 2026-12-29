@@ -10,19 +10,24 @@ older timestamp than any restored cache output, and leave files whose git blob
 differs from the cached tree at their checkout time.
 
 The manifest of the tree that produced the build cache is kept inside out/,
-which is the directory saved by actions/cache. The legacy hidden name is also
-written so older cache keys that list it still restore and save cleanly.
+which is the directory saved by actions/cache. It is written to a pending file
+until `--promote` runs after a successful build, so a failed build can never
+save a manifest that describes artifacts which were never produced. The legacy
+hidden name is also written so older cache keys that list it still restore and
+save cleanly.
 """
 
 import hashlib
 import json
 import os
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MANIFEST = Path("out/source-tree-manifest.json")
 LEGACY_MANIFEST = Path("out/.source-tree-manifest.json")
+PENDING_MANIFEST = Path("out/source-tree-manifest.pending.json")
 # Older than any restored cache output, but not before 1980: zip files (created
 # by the installer tests) reject timestamps before the DOS epoch.
 OLD_TIME = 315619200  # 1980-01-02 UTC
@@ -117,12 +122,23 @@ def set_old_time(path: Path) -> None:
     set_time(path, OLD_TIME)
 
 
+BUILD_DIR = Path("out")
+NODE_MODULES = BUILD_DIR / "node_modules"
+NODE_MODULES_MARKERS = (NODE_MODULES / ".marker", NODE_MODULES / "marker")
+
+
 def node_modules_time() -> int:
     # YarnInstall lists the restored runner and yarn launcher as inputs, so the
     # restored node_modules outputs must be newer than them, while staying older
     # than the downstream build outputs saved in the same out cache.
-    tools = list(Path("out/rust").glob("*/runner.exe"))
-    tools.append(Path("out/extracted/node/yarn.cmd"))
+    rust_dir = BUILD_DIR / "rust"
+    tools = list(rust_dir.glob("*/runner.exe")) + list(rust_dir.glob("*/runner"))
+    for relative in (
+        "extracted/node/yarn.cmd",
+        "extracted/node/yarn",
+        "extracted/node/bin/yarn",
+    ):
+        tools.append(BUILD_DIR / relative)
     times = [tool.stat().st_mtime for tool in tools if tool.exists()]
     if not times:
         return OLD_TIME + 30
@@ -131,29 +147,33 @@ def node_modules_time() -> int:
 
 def invalidate_node_modules_marker() -> None:
     """Force ninja to reinstall when package.json or the lockfile changed."""
-    for marker in (Path("node_modules/marker"), Path("node_modules/.marker")):
+    for marker in NODE_MODULES_MARKERS:
         marker.unlink(missing_ok=True)
 
 
 def pin_node_modules_outputs() -> None:
     """Make restored node_modules outputs older than downstream cached outputs."""
     when = node_modules_time()
-    build_ninja = Path("out/build.ninja")
+    build_ninja = BUILD_DIR / "build.ninja"
     if build_ninja.exists():
         for line in build_ninja.read_text(errors="ignore").splitlines():
             if ": YarnInstall" not in line:
                 continue
             for token in line.split():
                 token = token.rstrip(":")
-                if token.startswith("$builddir\\node_modules\\"):
-                    rel = token.removeprefix("$builddir\\").replace("\\", "/")
-                    path = Path(rel)
-                    if path.is_file():
-                        set_time(path, when)
-    for marker in (Path("node_modules/marker"), Path("node_modules/.marker")):
+                for separator in ("\\", "/"):
+                    prefix = f"$builddir{separator}"
+                    if not token.startswith(prefix):
+                        continue
+                    rel = token.removeprefix(prefix).replace("\\", "/")
+                    if rel.startswith("node_modules/"):
+                        path = BUILD_DIR / rel
+                        if path.is_file():
+                            set_time(path, when)
+    for marker in NODE_MODULES_MARKERS:
         if marker.exists():
             set_time(marker, when)
-    bin_dir = Path("node_modules/.bin")
+    bin_dir = NODE_MODULES / ".bin"
     if bin_dir.is_dir():
         for entry in bin_dir.iterdir():
             if entry.is_file():
@@ -193,6 +213,16 @@ def normalize_coverage_support(changed_paths: set[str]) -> None:
         for path in directory.rglob("*"):
             if path.is_file():
                 set_old_time(path)
+
+
+def promote_manifest() -> None:
+    if not PENDING_MANIFEST.exists():
+        print("normalize_mtimes: no pending manifest to promote")
+        return
+    serialized = PENDING_MANIFEST.read_text()
+    MANIFEST.write_text(serialized)
+    LEGACY_MANIFEST.write_text(serialized)
+    PENDING_MANIFEST.unlink()
 
 
 def main() -> None:
@@ -242,9 +272,11 @@ def main() -> None:
         with open(output_file, "a", encoding="utf-8") as handle:
             handle.write(f"source-changed={str(source_changed).lower()}\n")
     serialized = json.dumps(current, separators=(",", ":"))
-    MANIFEST.write_text(serialized)
-    LEGACY_MANIFEST.write_text(serialized)
+    PENDING_MANIFEST.write_text(serialized)
 
 
 if __name__ == "__main__":
-    main()
+    if "--promote" in sys.argv[1:]:
+        promote_manifest()
+    else:
+        main()

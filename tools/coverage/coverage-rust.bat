@@ -47,12 +47,20 @@ if exist "%covtarget%\" (
 )
 
 if defined NEXTEST_ARGS (
+    if not "%COVERAGE_MERGE_GATE%"=="1" (
+        echo Sharded Rust coverage requires a merge job that enforces the 64%% line threshold. 1>&2
+        exit /b 1
+    )
     "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
         --cargo-profile %PROFILE% ^
         %NEXTEST_ARGS% ^
         --json --summary-only ^
         --output-path %outdir%\coverage-summary.json || exit /b 1
 ) else if defined COVERAGE_PARTITION (
+    if not "%COVERAGE_MERGE_GATE%"=="1" (
+        echo Sharded Rust coverage requires a merge job that enforces the 64%% line threshold. 1>&2
+        exit /b 1
+    )
     "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
         --cargo-profile %PROFILE% ^
         --partition %COVERAGE_PARTITION% ^
@@ -65,6 +73,8 @@ if defined NEXTEST_ARGS (
         --output-path %outdir%\coverage-summary.json --fail-under-lines 64 || exit /b 1
 )
 "%CARGO_CMD%" llvm-cov report --profile %PROFILE% --lcov --output-path %outdir%\lcov.info || exit /b 1
+if not exist %outdir%\lcov.info exit /b 1
+for %%F in (%outdir%\lcov.info) do if %%~zF==0 exit /b 1
 
 
 if "%1"=="--html" (
