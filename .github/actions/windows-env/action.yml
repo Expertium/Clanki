@@ -30,7 +30,7 @@ inputs:
 outputs:
   runtime-cache-hit:
     description: Whether the slim runtime output cache matched.
-    value: ${{ steps.runtime.outputs.cache-hit }}
+    value: ${{ steps.runtime.outputs.cache-matched-key != '' }}
   outputs-changed:
     description: Whether tracked files changed any cached build output inputs.
     value: ${{ steps.classify.outputs.outputs-changed }}
@@ -146,7 +146,7 @@ runs:
           runtime-Windows-
 
     - name: Restore build output cache
-      if: inputs['build-out'] == 'true' && (inputs['force-build-out'] == 'true' || steps.classify.outputs.outputs-changed == 'true' || steps.runtime.outputs.cache-hit != 'true')
+      if: inputs['build-out'] == 'true' && (inputs['force-build-out'] == 'true' || steps.classify.outputs.outputs-changed == 'true' || steps.runtime.outputs.cache-matched-key == '')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
         path: out
@@ -223,7 +223,7 @@ runs:
         fi
 
     - name: Restore node_modules cache
-      if: inputs['node-modules'] == 'true' && (inputs['node-modules-on-fast-path'] == 'true' || steps.runtime.outputs.cache-hit != 'true')
+      if: inputs['node-modules'] == 'true' && (inputs['node-modules-on-fast-path'] == 'true' || steps.runtime.outputs.cache-matched-key == '')
       id: node_modules_cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
@@ -241,7 +241,7 @@ runs:
         restore-keys: playwright-Windows-
 
     - name: Link node_modules
-      if: inputs['node-modules'] == 'true' && (inputs['node-modules-on-fast-path'] == 'true' || steps.runtime.outputs.cache-hit != 'true')
+      if: inputs['node-modules'] == 'true' && (inputs['node-modules-on-fast-path'] == 'true' || steps.runtime.outputs.cache-matched-key == '')
       shell: pwsh
       run: |
         if (Test-Path node_modules) {
@@ -258,7 +258,7 @@ runs:
         }
 
     - name: Normalize cached file mtimes
-      if: steps.runtime.outputs.cache-hit != 'true'
+      if: steps.runtime.outputs.cache-matched-key == ''
       id: normalize
       shell: pwsh
       run: python tools/ci/normalize_mtimes.py
