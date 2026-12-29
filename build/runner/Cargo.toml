@@ -13,6 +13,7 @@ anki_process.workspace = true
 anyhow.workspace = true
 camino.workspace = true
 clap.workspace = true
+filetime.workspace = true
 flate2.workspace = true
 hex.workspace = true
 junction.workspace = true

@@ -3786,6 +3786,7 @@ dependencies = [
  "anyhow",
  "camino",
  "clap",
+ "filetime",
  "flate2",
  "hex",
  "junction",

@@ -127,6 +127,10 @@ fn copy_entry(source: &Path, destination: &Path, delete: bool) -> Result<()> {
 }
 
 fn copy_dir(source: &Path, destination: &Path, delete: bool) -> Result<()> {
+    let source_mtime = fs::metadata(source)
+        .with_context(|| format!("unable to read metadata of {}", source.display()))?
+        .modified()
+        .with_context(|| format!("unable to read mtime of {}", source.display()))?;
     if let Ok(existing) = fs::symlink_metadata(destination) {
         if existing.file_type().is_symlink() || !existing.is_dir() {
             remove_path(destination)?;
@@ -160,7 +164,7 @@ fn copy_dir(source: &Path, destination: &Path, delete: bool) -> Result<()> {
     for (name, source_path) in entries {
         copy_entry(&source_path, &destination.join(name), delete)?;
     }
-    Ok(())
+    set_file_mtime(destination, source_mtime, None)
 }
 
 fn copy_file(source: &Path, destination: &Path, source_meta: fs::Metadata) -> Result<()> {
@@ -218,11 +222,7 @@ fn set_file_mtime(path: &Path, mtime: SystemTime, current: Option<SystemTime>) -
     if current == Some(mtime) {
         return Ok(());
     }
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .with_context(|| format!("unable to open {} to set mtime", path.display()))?;
-    file.set_modified(mtime)
+    filetime::set_file_mtime(path, filetime::FileTime::from_system_time(mtime))
         .with_context(|| format!("unable to set mtime of {}", path.display()))
 }
 
@@ -314,7 +314,7 @@ mod tests {
         ));
         let prefix = root.join("src");
         let output = root.join("out");
-        fs::create_dir_all(prefix.join("sub")).unwrap();
+        fs::create_dir_all(prefix.join("sub").join("nested")).unwrap();
         fs::create_dir_all(output.join("sub")).unwrap();
         let source_file = prefix.join("sub").join("keep.txt");
         let destination_file = output.join("sub").join("keep.txt");
@@ -323,6 +323,8 @@ mod tests {
         fs::write(&source_file, "old").unwrap();
         let first_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         set_mtime(&source_file, first_mtime);
+        set_mtime(&prefix.join("sub").join("nested"), first_mtime);
+        set_mtime(&prefix.join("sub"), first_mtime);
         fs::write(&destination_file, "different").unwrap();
         fs::write(&stale_file, "stale").unwrap();
         fs::write(&untouched_file, "outside input").unwrap();
@@ -337,6 +339,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&destination_file).unwrap(), "old");
         assert_eq!(
             fs::metadata(&destination_file).unwrap().modified().unwrap(),
+            first_mtime
+        );
+        assert_eq!(
+            fs::metadata(output.join("sub").join("nested"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            first_mtime
+        );
+        assert_eq!(
+            fs::metadata(output.join("sub"))
+                .unwrap()
+                .modified()
+                .unwrap(),
             first_mtime
         );
         assert!(!stale_file.exists());
@@ -355,7 +371,6 @@ mod tests {
     }
 
     fn set_mtime(path: &std::path::Path, time: SystemTime) {
-        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
-        file.set_modified(time).unwrap();
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(time)).unwrap();
     }
 }
