@@ -14,6 +14,7 @@ which is the directory saved by actions/cache. The legacy hidden name is also
 written so older cache keys that list it still restore and save cleanly.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -53,17 +54,39 @@ def tracked_tree() -> dict[str, str]:
     ).stdout
     for line in paths.decode().splitlines():
         submodule = line.rsplit(None, 1)[1]
-        if not (Path(submodule) / ".git").exists():
-            continue
-        output = git("ls-tree", "-r", "-z", "HEAD", cwd=submodule)
-        for record in output.split(b"\0"):
-            if not record:
-                continue
-            meta, path = record.split(b"\t", 1)
-            mode, kind, sha = meta.decode().split()
-            if kind == "blob":
-                tree[f"{submodule}/{path.decode()}"] = sha
+        if (Path(submodule) / ".git").exists():
+            output = git("ls-tree", "-r", "-z", "HEAD", cwd=submodule)
+            for record in output.split(b"\0"):
+                if not record:
+                    continue
+                meta, path = record.split(b"\t", 1)
+                mode, kind, sha = meta.decode().split()
+                if kind == "blob":
+                    tree[f"{submodule}/{path.decode()}"] = sha
+        else:
+            hash_plain_directory(tree, submodule)
     return tree
+
+
+def hash_plain_directory(tree: dict[str, str], submodule: str) -> None:
+    base = Path(submodule)
+    if not base.is_dir():
+        return
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [name for name in dirnames if name != ".git"]
+        for filename in filenames:
+            if filename == ".git":
+                continue
+            path = Path(dirpath) / filename
+            if path.is_symlink():
+                data = os.readlink(path).encode()
+            else:
+                data = path.read_bytes()
+            sha = hashlib.sha1(
+                b"blob " + str(len(data)).encode() + b"\0" + data
+            ).hexdigest()
+            relative = path.relative_to(base).as_posix()
+            tree[f"{submodule}/{relative}"] = sha
 
 
 YARN_INPUTS = {"package.json", "yarn.lock", ".yarnrc.yml"}
