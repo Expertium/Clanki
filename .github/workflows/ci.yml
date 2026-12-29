@@ -582,7 +582,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          pwsh -NoProfile -Command 'if (Test-Path "out/node_modules") { $existing = Get-Item "out/node_modules" -Force; if ($existing.LinkType -eq "Junction") { cmd /c rmdir out\node_modules | Out-Null } else { Remove-Item -Recurse -Force "out/node_modules" } }'
+          pwsh -NoProfile -Command 'if (Test-Path "out/node_modules") { $existing = Get-Item "out/node_modules" -Force; if ($existing.LinkType -eq "Junction") { cmd.exe /c rmdir out\node_modules | Out-Null } else { Remove-Item -Recurse -Force "out/node_modules" } }'
           rm -rf out/rust/llvm-cov-target
           rm -rf out/coverage
           rm -rf out/pyenv
