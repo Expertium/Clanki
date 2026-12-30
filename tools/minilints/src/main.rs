@@ -226,9 +226,18 @@ fn sveltekit_temp_file(path: &str) -> bool {
 }
 
 fn check_cargo_deny() -> Result<()> {
-    Command::run("cargo install cargo-deny@0.20.2")?;
+    if !tool_installed("cargo-deny") {
+        Command::run("cargo install cargo-deny@0.20.2")?;
+    }
     Command::run("cargo deny check")?;
     Ok(())
+}
+
+fn tool_installed(name: &str) -> bool {
+    Command::new(name)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
 }
 
 fn head_of_file(path: &Utf8Path) -> Result<String> {
@@ -279,7 +288,9 @@ fn check_for_unstaged_changes() {
 }
 
 fn generate_licences() -> Result<String> {
-    Command::run("cargo install cargo-license@0.7.0")?;
+    if !tool_installed("cargo-license") {
+        Command::run("cargo install cargo-license@0.7.0")?;
+    }
     let output = Command::run_with_output([
         "cargo-license",
         "--features",
