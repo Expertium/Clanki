@@ -235,7 +235,7 @@ fn check_cargo_deny() -> Result<()> {
 
 fn tool_installed(name: &str) -> bool {
     Command::new(name)
-        .arg("--version")
+        .arg("--help")
         .output()
         .is_ok_and(|output| output.status.success())
 }
