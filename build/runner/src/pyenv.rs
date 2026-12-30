@@ -32,12 +32,21 @@ pub fn setup_pyenv(args: PyenvArgs) {
 
     let mut command = Command::new(args.uv_bin);
 
-    // remove UV_* environment variables to avoid interference
+    // Remove UV_* environment variables (except the cache directory) to avoid
+    // interference.
     for (key, _) in std::env::vars() {
-        if key.starts_with("UV_") || key == "VIRTUAL_ENV" {
+        if key != "UV_CACHE_DIR" && (key.starts_with("UV_") || key == "VIRTUAL_ENV") {
             command.env_remove(key);
         }
     }
+
+    // Keep Python inside the build directory so it travels with the cached
+    // pyenv instead of referring to a runner-local installation.
+    let uv_python_dir = pyenv_folder
+        .parent()
+        .unwrap_or(pyenv_folder)
+        .join("uv-python");
+    command.env("UV_PYTHON_INSTALL_DIR", uv_python_dir);
 
     // Never use `--no-config` here: `[tool.uv] exclude-newer` must be read so
     // the lockfile cutoff matches `uv sync --locked`. UV_* env vars are

@@ -7,7 +7,6 @@
 
 mod archive;
 mod build;
-mod paths;
 mod pyenv;
 mod rsync;
 mod run;
@@ -50,7 +49,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Pyenv(args) => setup_pyenv(args),
         Command::Run(args) => run_commands(args)?,
-        Command::Rsync(args) => rsync_files(args),
+        Command::Rsync(args) => rsync_files(args)?,
         Command::Yarn(args) => setup_yarn(args),
         Command::Build(args) => run_build(args),
         Command::Archive(args) => archive_command(args)?,

@@ -76,7 +76,8 @@ runs:
       with:
         version: "0.11.8"
         enable-cache: true
-        cache-python: true
+        cache-dependency-glob: "uv.lock"
+        cache-python: false
         prune-cache: ${{ runner.os != 'Windows' }} # Windows file-locking breaks cache pruning
 
     # Set UV_CACHE_DIR so both setup-uv's binary and the build system's

@@ -11,22 +11,43 @@ fn main() {
 
     // On Windows, we need to be able to link with python3.lib
     if cfg!(windows) {
+        use std::path::Path;
+        use std::path::PathBuf;
         use std::process::Command;
 
+        let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out");
+        let python = if cfg!(windows) {
+            out.join("pyenv").join("Scripts").join("python.exe")
+        } else {
+            out.join("pyenv").join("bin").join("python")
+        };
+        assert!(
+            python.is_file(),
+            "Python environment not found at {}",
+            python.display()
+        );
+
         // Run Python to get sysconfig paths
-        let output = Command::new("../../out/pyenv/scripts/python")
+        let output = Command::new(&python)
             .args([
                 "-c",
                 "import sysconfig; print(sysconfig.get_paths()['stdlib'])",
             ])
             .output()
             .expect("Failed to execute Python");
+        assert!(
+            output.status.success(),
+            "Python at {} failed: {}",
+            python.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
 
         let stdlib_path = String::from_utf8(output.stdout)
             .expect("Failed to parse Python output")
             .trim()
             .to_string();
+        let lib_dir = PathBuf::from(format!("{stdlib_path}s"));
 
-        println!("cargo:rustc-link-search={stdlib_path}s");
+        println!("cargo:rustc-link-search={}", lib_dir.display());
     }
 }
