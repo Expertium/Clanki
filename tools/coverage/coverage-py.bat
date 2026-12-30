@@ -19,6 +19,7 @@ if "%1"=="pylib" (
 )
 
 set "ANKI_TEST_MODE=1"
+set "COVERAGE_CORE=sysmon"
 set "exclude="
 if defined COVERAGE_EXCLUDE_TEST set "exclude=--exclude-test=%COVERAGE_EXCLUDE_TEST%"
 if not exist %outdir% mkdir %outdir%
@@ -27,9 +28,7 @@ if "%1"=="qt" (
 ) else (
     out\pyenv\Scripts\python -m coverage run --source=%source% --data-file=%outdir%\.coverage -m pytest -p no:cacheprovider %tests% || exit /b 1
 )
-out\pyenv\Scripts\python -m coverage json --data-file=%outdir%\.coverage -o %outdir%\coverage-summary.json || exit /b 1
-out\pyenv\Scripts\python -m coverage xml --data-file=%outdir%\.coverage -o %outdir%\coverage.xml || exit /b 1
-out\pyenv\Scripts\python -m coverage report --data-file=%outdir%\.coverage --fail-under=%threshold% || exit /b 1
+out\pyenv\Scripts\python tools\coverage\report-coverage.py %outdir%\.coverage %outdir% %threshold% || exit /b 1
 
 if "%2"=="--html" (
     out\pyenv\Scripts\python -m coverage html --data-file=%outdir%\.coverage -d %outdir%\html --fail-under=%threshold% || exit /b 1
