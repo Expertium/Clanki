@@ -61,7 +61,7 @@ pub fn rsync_files(args: RsyncArgs) -> Result<()> {
             bail!("build output path must stay within the output directory: {input}");
         }
         ensure_destination_ancestors_safe(&canonical_output, relative, input)?;
-        copy_entry(&source, &destination, delete)?;
+        copy_entry(&source, &destination, &canonical_prefix, delete)?;
     }
 
     Ok(())
@@ -164,19 +164,19 @@ fn rejected_component(part: &str) -> bool {
     }
 }
 
-fn copy_entry(source: &Path, destination: &Path, delete: bool) -> Result<()> {
+fn copy_entry(source: &Path, destination: &Path, source_root: &Path, delete: bool) -> Result<()> {
     let metadata = fs::symlink_metadata(source)
         .with_context(|| format!("unable to inspect build input {}", source.display()))?;
-    if metadata.file_type().is_symlink() {
-        copy_symlink(source, destination)
+    if is_link_like(&metadata) {
+        copy_symlink(source, destination, source_root, delete)
     } else if metadata.is_dir() {
-        copy_dir(source, destination, delete)
+        copy_dir(source, destination, source_root, delete)
     } else {
         copy_file(source, destination, metadata)
     }
 }
 
-fn copy_dir(source: &Path, destination: &Path, delete: bool) -> Result<()> {
+fn copy_dir(source: &Path, destination: &Path, source_root: &Path, delete: bool) -> Result<()> {
     let source_mtime = fs::metadata(source)
         .with_context(|| format!("unable to read metadata of {}", source.display()))?
         .modified()
@@ -212,7 +212,7 @@ fn copy_dir(source: &Path, destination: &Path, delete: bool) -> Result<()> {
     }
 
     for (name, source_path) in entries {
-        copy_entry(&source_path, &destination.join(name), delete)?;
+        copy_entry(&source_path, &destination.join(name), source_root, delete)?;
     }
     set_file_mtime(destination, source_mtime, None)
 }
@@ -276,13 +276,34 @@ fn set_file_mtime(path: &Path, mtime: SystemTime, current: Option<SystemTime>) -
         .with_context(|| format!("unable to set mtime of {}", path.display()))
 }
 
-fn copy_symlink(source: &Path, destination: &Path) -> Result<()> {
+fn copy_symlink(source: &Path, destination: &Path, source_root: &Path, delete: bool) -> Result<()> {
+    let metadata = fs::symlink_metadata(source)
+        .with_context(|| format!("unable to inspect link {}", source.display()))?;
     let target = fs::read_link(source)
         .with_context(|| format!("unable to read symlink {}", source.display()))?;
+    let resolved_target = if target.is_absolute() {
+        target.clone()
+    } else {
+        source
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(&target)
+    };
+    let canonical_target = fs::canonicalize(&resolved_target).with_context(|| {
+        format!(
+            "unable to resolve link target {} of {}",
+            resolved_target.display(),
+            source.display()
+        )
+    })?;
+    if !canonical_target.starts_with(source_root) {
+        bail!(
+            "build input symlink target must stay within the build tree: {}",
+            source.display()
+        );
+    }
     if let Ok(existing) = fs::symlink_metadata(destination) {
-        if existing.file_type().is_symlink()
-            && fs::read_link(destination).ok().as_ref() == Some(&target)
-        {
+        if is_link_like(&existing) && fs::read_link(destination).ok().as_ref() == Some(&target) {
             return Ok(());
         }
         remove_path(destination)?;
@@ -292,22 +313,48 @@ fn copy_symlink(source: &Path, destination: &Path) -> Result<()> {
             .with_context(|| format!("unable to create directory {}", parent.display()))?;
     }
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&target, destination)
-        .with_context(|| format!("unable to create symlink {}", destination.display()))?;
+    {
+        let _ = (&metadata, delete);
+        std::os::unix::fs::symlink(&target, destination)
+            .with_context(|| format!("unable to create symlink {}", destination.display()))?;
+    }
     #[cfg(windows)]
     {
-        let target_is_dir = fs::metadata(source)
-            .map(|meta| meta.is_dir())
-            .unwrap_or(false);
-        let result = if target_is_dir {
-            std::os::windows::fs::symlink_dir(&target, destination)
+        use std::io::ErrorKind;
+        use std::os::windows::fs::FileTypeExt;
+
+        let target_is_dir =
+            metadata.file_type().is_symlink_dir() || (metadata.is_dir() && is_link_like(&metadata));
+        let result = if metadata.file_type().is_symlink() {
+            if target_is_dir {
+                std::os::windows::fs::symlink_dir(&target, destination)
+            } else {
+                std::os::windows::fs::symlink_file(&target, destination)
+            }
         } else {
-            std::os::windows::fs::symlink_file(&target, destination)
+            // A junction can be recreated without symlink privileges.
+            junction::create(&target, destination)
         };
-        result.with_context(|| format!("unable to create symlink {}", destination.display()))?;
+        if let Err(err) = result {
+            if err.kind() != ErrorKind::PermissionDenied {
+                return Err(err).with_context(|| {
+                    format!("unable to create symlink {}", destination.display())
+                });
+            }
+            if target_is_dir {
+                return copy_dir(source, destination, source_root, delete);
+            }
+            let followed = fs::metadata(source).with_context(|| {
+                format!("unable to inspect symlink target {}", source.display())
+            })?;
+            return copy_file(source, destination, followed);
+        }
     }
     #[cfg(not(any(unix, windows)))]
-    bail!("symlinks are not supported on this platform");
+    {
+        let _ = (&metadata, delete);
+        bail!("symlinks are not supported on this platform");
+    }
     Ok(())
 }
 
@@ -487,6 +534,90 @@ mod tests {
             fs::read_to_string(output.join("sub").join("kept.txt")).unwrap(),
             "kept"
         );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn preserves_source_directory_links() {
+        let root = unique_temp_root("source-link");
+        let prefix = root.join("src");
+        let output = root.join("out");
+        let shared = prefix.join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("marker.txt"), "shared").unwrap();
+        fs::create_dir_all(prefix.join("sub")).unwrap();
+        create_directory_link(&shared, &prefix.join("sub").join("link"));
+
+        super::rsync_files(RsyncArgs {
+            extra_args: Vec::new(),
+            prefix: prefix.to_string_lossy().into_owned(),
+            inputs: vec!["sub".into()],
+            output_dir: output.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+
+        let copied_link = output.join("sub").join("link");
+        let metadata = fs::symlink_metadata(&copied_link).unwrap();
+        assert!(super::is_link_like(&metadata));
+        assert_eq!(
+            fs::read_to_string(copied_link.join("marker.txt")).unwrap(),
+            "shared"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_source_link_escaping_build_tree() {
+        let root = unique_temp_root("escaping-link");
+        let prefix = root.join("src");
+        let output = root.join("out");
+        let escaped = root.join("escaped");
+        fs::create_dir_all(&escaped).unwrap();
+        fs::write(escaped.join("secret.txt"), "secret").unwrap();
+        fs::create_dir_all(prefix.join("sub")).unwrap();
+        create_directory_link(&escaped, &prefix.join("sub").join("link"));
+
+        let error = super::rsync_files(RsyncArgs {
+            extra_args: Vec::new(),
+            prefix: prefix.to_string_lossy().into_owned(),
+            inputs: vec!["sub".into()],
+            output_dir: output.to_string_lossy().into_owned(),
+        })
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("symlink target must stay within the build tree"),
+            "{error}"
+        );
+        assert!(!output.join("sub").join("link").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_source_file_symlinks() {
+        let root = unique_temp_root("file-link");
+        let prefix = root.join("src");
+        let output = root.join("out");
+        fs::create_dir_all(prefix.join("sub")).unwrap();
+        fs::write(prefix.join("sub").join("target.txt"), "target").unwrap();
+        std::os::unix::fs::symlink("target.txt", prefix.join("sub").join("link.txt")).unwrap();
+
+        super::rsync_files(RsyncArgs {
+            extra_args: Vec::new(),
+            prefix: prefix.to_string_lossy().into_owned(),
+            inputs: vec!["sub".into()],
+            output_dir: output.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+
+        let copied_link = output.join("sub").join("link.txt");
+        assert!(fs::symlink_metadata(&copied_link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_to_string(&copied_link).unwrap(), "target");
         fs::remove_dir_all(&root).unwrap();
     }
 
