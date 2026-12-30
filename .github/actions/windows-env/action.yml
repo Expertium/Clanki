@@ -107,19 +107,6 @@ runs:
       shell: bash
       run: mkdir -p /d/cargo-home /d/tmp
 
-    - name: Restore cargo cache
-      if: inputs['cargo-cache'] == 'true'
-      id: cargo_cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-      with:
-        path: |
-          D:\cargo-home\registry\index
-          D:\cargo-home\registry\cache
-          D:\cargo-home\git\db
-          D:\cargo-home\bin
-        key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
-        restore-keys: cargo-Windows-
-
     - name: Restore runtime output cache
       if: inputs['build-out'] == 'true' && inputs['force-build-out'] != 'true' && steps.classify.outputs.outputs-changed != 'true'
       id: runtime
@@ -144,6 +131,19 @@ runs:
           runtime-Windows-${{ github.event.pull_request.number || 'main' }}-
           runtime-Windows-main-
           runtime-Windows-
+
+    - name: Restore cargo cache
+      if: inputs['cargo-cache'] == 'true' && steps.runtime.outputs.cache-matched-key == ''
+      id: cargo_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: |
+          D:\cargo-home\registry\index
+          D:\cargo-home\registry\cache
+          D:\cargo-home\git\db
+          D:\cargo-home\bin
+        key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
+        restore-keys: cargo-Windows-
 
     - name: Restore build output cache
       if: inputs['build-out'] == 'true' && (inputs['force-build-out'] == 'true' || steps.classify.outputs.outputs-changed == 'true' || steps.runtime.outputs.cache-matched-key == '')

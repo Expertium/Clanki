@@ -179,3 +179,25 @@ def test_merge_rust_lcov_enforces_threshold(
     assert (tmp_path / "out/coverage-summary.json").exists()
     if expected_code:
         assert "below" in result.stderr
+
+
+def test_briefcase_seed_is_cloned_and_updated(tmp_path: Path) -> None:
+    seed = tmp_path / "seed"
+    (seed / "stub").mkdir(parents=True)
+    (seed / "stub/stub.zip").write_text("cached", encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+
+    coverage_parallel.clone_briefcase_seed(seed, home)
+    assert (home / "stub/stub.zip").read_text(encoding="utf-8") == "cached"
+    (home / "support").mkdir()
+    (home / "support/new.zip").write_text("new", encoding="utf-8")
+    coverage_parallel.merge_briefcase_seed(home, seed)
+    assert (seed / "support/new.zip").read_text(encoding="utf-8") == "new"
+
+
+def test_briefcase_seed_missing_directory_is_ignored(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    coverage_parallel.clone_briefcase_seed(tmp_path / "missing", home)
+    assert list(home.iterdir()) == []

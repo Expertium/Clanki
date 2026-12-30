@@ -520,6 +520,7 @@ jobs:
           just: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
           n2: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
           components: clippy
+          save-rustup: "true"
 
       - name: Build
         id: build
@@ -590,7 +591,7 @@ jobs:
           find out/rust/ci -name '*.pdb' -delete 2>/dev/null || true
 
       - name: Save cargo cache
-        if: always() && steps.env.outputs.cargo-cache-hit != 'true'
+        if: always() && steps.env.outputs.cargo-cache-hit != 'true' && steps.env.outputs.runtime-cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: |
@@ -652,24 +653,6 @@ jobs:
           just: "false"
           components: ""
 
-      - name: Build TypeScript inputs
-        if: steps.env.outputs.runtime-cache-hit != 'true'
-        run: tools\ninja node_modules ts:generated
-
-      - name: Run TypeScript coverage
-        env:
-          ONLINE_TESTS: "1"
-        run: tools\coverage\coverage-ts.bat
-
-      - name: Upload TypeScript coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
-        with:
-          name: coverage-typescript
-          path: |
-            out/coverage/typescript/lcov.info
-            out/coverage/typescript/coverage-summary.json
-          retention-days: 1
-
       - name: Setup Python environment (fast path)
         if: steps.env.outputs.runtime-cache-hit == 'true'
         uses: ./.github/actions/setup-anki
@@ -708,6 +691,49 @@ jobs:
             out/coverage/python-pylib/coverage-summary.json
           retention-days: 1
 
+  check-windows-ts:
+    runs-on: windows-latest
+    name: check (windows, TypeScript coverage)
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: false
+
+      - name: Prepare Windows environment
+        id: env
+        uses: ./.github/actions/windows-env
+
+      - name: Setup build environment
+        if: steps.env.outputs.runtime-cache-hit != 'true'
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          just: "false"
+          components: ""
+
+      - name: Build TypeScript inputs
+        if: steps.env.outputs.runtime-cache-hit != 'true'
+        run: tools\ninja node_modules ts:generated
+
+      - name: Run TypeScript coverage
+        env:
+          ONLINE_TESTS: "1"
+        run: tools\coverage\coverage-ts.bat
+
+      - name: Upload TypeScript coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-typescript
+          path: |
+            out/coverage/typescript/lcov.info
+            out/coverage/typescript/coverage-summary.json
+          retention-days: 1
+
   check-windows-qt:
     runs-on: windows-latest
     name: check (windows, qt coverage)
@@ -724,6 +750,8 @@ jobs:
       - name: Prepare Windows environment
         id: env
         uses: ./.github/actions/windows-env
+        with:
+          node-modules-on-fast-path: "false"
 
       - name: Setup build environment
         if: steps.env.outputs.runtime-cache-hit != 'true'
@@ -752,9 +780,19 @@ jobs:
         run: |
           rm -rf out/pyenv
           uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+          out/pyenv/Scripts/python.exe qt/tools/install_mingw_mpv.py out/extracted/mpv_mingw/mpv.exe out/pyenv/mpv_mingw.stamp
 
       - name: Check out Windows installer template
         run: git submodule update --init --depth 1 qt/installer/windows-template
+
+      - name: Restore Briefcase cache
+        id: briefcase_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/briefcase-cache
+          key: briefcase-cache-Windows-${{ hashFiles('qt/tools/build_installer.py', 'qt/installer/windows-template/**') }}
+          restore-keys: |
+            briefcase-cache-Windows-
 
       - name: Build Qt tests
         if: steps.env.outputs.runtime-cache-hit != 'true'
@@ -763,7 +801,15 @@ jobs:
       - name: Run Qt coverage
         env:
           ONLINE_TESTS: "1"
+          BRIEFCASE_CACHE_SEED: out/briefcase-cache
         run: tools\coverage\coverage-py.bat qt
+
+      - name: Save Briefcase cache
+        if: always() && steps.briefcase_cache.outputs.cache-hit != 'true' && hashFiles('out/briefcase-cache/**') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/briefcase-cache
+          key: briefcase-cache-Windows-${{ hashFiles('qt/tools/build_installer.py', 'qt/installer/windows-template/**') }}
 
       - name: Upload Qt coverage
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
@@ -835,12 +881,12 @@ jobs:
 
   check-windows-e2e:
     runs-on: windows-latest
-    name: check (windows, e2e ${{ matrix.shard }}/3)
+    name: check (windows, e2e ${{ matrix.shard }}/6)
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
@@ -887,16 +933,18 @@ jobs:
         run: |
           rm -rf out/pyenv
           uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+          out/pyenv/Scripts/python.exe qt/tools/install_mingw_mpv.py out/extracted/mpv_mingw/mpv.exe out/pyenv/mpv_mingw.stamp
 
       - name: Install Playwright Chromium
         id: playwright
+        if: steps.env.outputs.playwright-cache-hit != 'true'
         run: out\extracted\node\yarn.cmd playwright install chromium
 
       - name: Run e2e tests
         shell: pwsh
         run: |
           out\extracted\node\yarn.cmd svelte-kit:sync
-          out\extracted\node\yarn.cmd test:e2e --shard=${{ matrix.shard }}/3
+          out\extracted\node\yarn.cmd test:e2e --shard=${{ matrix.shard }}/6
 
       - name: Save Playwright browser cache
         if: always() && matrix.shard == 1 && steps.env.outputs.playwright-cache-hit != 'true' && steps.playwright.outcome == 'success'
@@ -915,12 +963,12 @@ jobs:
 
   check-windows-e2e-state:
     runs-on: windows-latest
-    name: check (windows, e2e state ${{ matrix.shard }}/3)
+    name: check (windows, e2e state ${{ matrix.shard }}/2)
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
@@ -951,13 +999,14 @@ jobs:
 
       - name: Install Playwright Chromium
         id: playwright
+        if: steps.env.outputs.playwright-cache-hit != 'true'
         run: out\extracted\node\yarn.cmd playwright install chromium
 
       - name: Run state e2e tests
         shell: pwsh
         run: |
           out\extracted\node\yarn.cmd svelte-kit:sync
-          out\extracted\node\yarn.cmd test:e2e:state --shard=${{ matrix.shard }}/3
+          out\extracted\node\yarn.cmd test:e2e:state --shard=${{ matrix.shard }}/2
 
       - name: Upload Playwright report
         if: failure()
@@ -1091,6 +1140,7 @@ jobs:
     name: check (windows, coverage reports)
     needs:
       - check-windows-unit
+      - check-windows-ts
       - check-windows-qt
       - check-windows-rust-coverage
     runs-on: windows-latest

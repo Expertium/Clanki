@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,17 @@ from pathlib import Path
 from typing import TextIO
 
 HELPER = Path(__file__).with_name("coverage_pytest.py")
+
+
+def clone_briefcase_seed(seed: Path, home: Path) -> None:
+    if seed.is_dir():
+        shutil.copytree(seed, home, dirs_exist_ok=True)
+
+
+def merge_briefcase_seed(home: Path, seed: Path) -> None:
+    if home.is_dir() and any(home.rglob("*")):
+        shutil.copytree(home, seed, dirs_exist_ok=True)
+
 
 # Relative costs of tests that build or package a real installer with
 # briefcase. A normal test takes roughly 0.1s, so these get a larger weight to
@@ -143,7 +155,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory(dir=base.parent) as tmp:
         tmp_path = Path(tmp)
         handles: list[TextIO] = []
-        processes: list[tuple[int, list[str], subprocess.Popen[str], Path]] = []
+        processes: list[tuple[int, list[str], subprocess.Popen[str], Path, Path]] = []
+        seed_env = os.environ.get("BRIEFCASE_CACHE_SEED")
+        briefcase_seed = Path(seed_env).resolve() if seed_env else None
         for worker, group in enumerate(groups, start=1):
             payload = tmp_path / f"worker-{worker}.json"
             output_path = tmp_path / f"worker-{worker}.log"
@@ -151,9 +165,12 @@ def main() -> int:
             handles.append(output_handle)
             # Briefcase downloads tools and support packages into its home
             # directory. Give each worker its own so parallel installer tests
-            # do not race on a shared download.
+            # do not race on a shared download, seeded from the restored CI
+            # cache when available.
             briefcase_home = tmp_path / f"briefcase-{worker}"
             briefcase_home.mkdir()
+            if briefcase_seed is not None:
+                clone_briefcase_seed(briefcase_seed, briefcase_home)
             env = base_env.copy()
             env["BRIEFCASE_HOME"] = str(briefcase_home)
             command = worker_command(group, payload, args.source, base)
@@ -166,10 +183,10 @@ def main() -> int:
                 errors="replace",
                 env=env,
             )
-            processes.append((worker, group, process, output_path))
+            processes.append((worker, group, process, output_path, briefcase_home))
 
         failed = False
-        for worker, group, process, output_path in processes:
+        for worker, group, process, output_path, briefcase_home in processes:
             returncode = process.wait()
             output = output_path.read_text(encoding="utf-8", errors="replace")
             if returncode != 0:
@@ -180,6 +197,8 @@ def main() -> int:
                 print(
                     f"worker {worker} ({len(group)} tests): {output.strip().splitlines()[-1]}"
                 )
+            if briefcase_seed is not None and returncode == 0:
+                merge_briefcase_seed(briefcase_home, briefcase_seed)
         for handle in handles:
             handle.close()
         if failed:
