@@ -36,7 +36,14 @@ pub struct RsyncArgs {
 pub fn rsync_files(args: RsyncArgs) -> Result<()> {
     let prefix = Path::new(&args.prefix);
     let output_dir = Path::new(&args.output_dir);
-    let delete = args.extra_args.iter().any(|arg| arg == "--delete");
+    let mut delete = false;
+    for arg in &args.extra_args {
+        match arg.as_str() {
+            "-a" => {}
+            "--delete" => delete = true,
+            other => bail!("unsupported rsync option: {other}"),
+        }
+    }
     fs::create_dir_all(output_dir)
         .with_context(|| format!("unable to create directory {}", output_dir.display()))?;
     let canonical_prefix = fs::canonicalize(prefix)
@@ -222,15 +229,19 @@ fn copy_file(source: &Path, destination: &Path, source_meta: fs::Metadata) -> Re
         .modified()
         .with_context(|| format!("unable to read mtime of {}", source.display()))?;
     if let Ok(existing) = fs::symlink_metadata(destination) {
-        if existing.file_type().is_file() && existing.len() == source_meta.len() {
+        if is_link_like(&existing) {
+            remove_path(destination)?;
+        } else if existing.file_type().is_file() && existing.len() == source_meta.len() {
             let existing_mtime = existing.modified().ok();
             if existing_mtime == Some(source_mtime)
                 || files_identical(source, destination).unwrap_or(false)
             {
                 return set_file_mtime(destination, source_mtime, existing_mtime);
             }
+            remove_path(destination)?;
+        } else {
+            remove_path(destination)?;
         }
-        remove_path(destination)?;
     }
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
@@ -443,7 +454,7 @@ mod tests {
         fs::write(&untouched_file, "outside input").unwrap();
 
         let args = || RsyncArgs {
-            extra_args: vec!["--delete".into()],
+            extra_args: vec!["-a".into(), "--delete".into()],
             prefix: prefix.to_string_lossy().into_owned(),
             inputs: vec!["sub".into()],
             output_dir: output.to_string_lossy().into_owned(),
@@ -594,6 +605,59 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[test]
+    fn rejects_unknown_extra_args() {
+        let error = super::rsync_files(RsyncArgs {
+            extra_args: vec!["--exclude".into()],
+            prefix: "prefix".into(),
+            inputs: Vec::new(),
+            output_dir: "out".into(),
+        })
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("unsupported rsync option"),
+            "{error}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replaces_same_size_same_mtime_file_link_without_following_it() {
+        let root = unique_temp_root("file-link-same");
+        let prefix = root.join("src");
+        let output = root.join("out");
+        let escaped = root.join("escaped.txt");
+        let source = prefix.join("sub").join("same.txt");
+        let destination = output.join("sub").join("same.txt");
+        fs::create_dir_all(prefix.join("sub")).unwrap();
+        fs::create_dir_all(output.join("sub")).unwrap();
+        fs::write(&source, "same content").unwrap();
+        fs::write(&escaped, "same content").unwrap();
+        let mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000);
+        set_mtime(&source, mtime);
+        set_mtime(&escaped, mtime);
+        create_file_link(&escaped, &destination);
+
+        super::rsync_files(RsyncArgs {
+            extra_args: Vec::new(),
+            prefix: prefix.to_string_lossy().into_owned(),
+            inputs: vec!["sub/same.txt".into()],
+            output_dir: output.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+
+        let metadata = fs::symlink_metadata(&destination).unwrap();
+        assert!(!super::is_link_like(&metadata));
+        assert!(metadata.file_type().is_file());
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "same content");
+        assert_eq!(
+            fs::symlink_metadata(&escaped).unwrap().modified().unwrap(),
+            mtime
+        );
+        assert_eq!(fs::read_to_string(&escaped).unwrap(), "same content");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn preserves_source_file_symlinks() {
@@ -641,6 +705,15 @@ mod tests {
         junction::create(target, link).unwrap();
         #[cfg(not(any(unix, windows)))]
         panic!("directory links are not supported on this platform");
+    }
+
+    fn create_file_link(target: &std::path::Path, link: &std::path::Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+        #[cfg(not(any(unix, windows)))]
+        panic!("file links are not supported on this platform");
     }
 
     fn remove_directory_link(link: &std::path::Path) {

@@ -21,34 +21,32 @@ fn main() {
         } else {
             out.join("pyenv").join("bin").join("python")
         };
-        let lib_dir = if python.is_file() {
-            // Run Python to get sysconfig paths
-            let output = Command::new(&python)
-                .args([
-                    "-c",
-                    "import sysconfig; print(sysconfig.get_paths()['stdlib'])",
-                ])
-                .output()
-                .expect("Failed to execute Python");
+        assert!(
+            python.is_file(),
+            "Python environment not found at {}",
+            python.display()
+        );
 
-            let stdlib_path = String::from_utf8(output.stdout)
-                .expect("Failed to parse Python output")
-                .trim()
-                .to_string();
+        // Run Python to get sysconfig paths
+        let output = Command::new(&python)
+            .args([
+                "-c",
+                "import sysconfig; print(sysconfig.get_paths()['stdlib'])",
+            ])
+            .output()
+            .expect("Failed to execute Python");
+        assert!(
+            output.status.success(),
+            "Python at {} failed: {}",
+            python.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
 
-            PathBuf::from(format!("{stdlib_path}s"))
-        } else {
-            // Coverage jobs do not restore the full build cache; their coverage
-            // cache bundles the small set of Python link libraries instead.
-            let bundled = out.join("python-libs");
-            assert!(
-                bundled.is_dir(),
-                "neither {} nor {} exists",
-                python.display(),
-                bundled.display()
-            );
-            bundled
-        };
+        let stdlib_path = String::from_utf8(output.stdout)
+            .expect("Failed to parse Python output")
+            .trim()
+            .to_string();
+        let lib_dir = PathBuf::from(format!("{stdlib_path}s"));
 
         println!("cargo:rustc-link-search={}", lib_dir.display());
     }
