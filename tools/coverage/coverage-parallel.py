@@ -40,7 +40,7 @@ def merge_briefcase_seed(home: Path, seed: Path) -> None:
 SLOW_TEST_WEIGHTS = {
     "test_build_and_package": 1450,
     "test_compile_fails_loudly": 30,
-    "test_the_backends_replay_runs_the_day_loop_as_pythons_does[instant]": 650,
+    "test_the_backends_replay_runs_the_day_loop_as_pythons_does[instant]": 70,
 }
 DEFAULT_TEST_WEIGHT = 1
 

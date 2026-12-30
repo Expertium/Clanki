@@ -926,14 +926,16 @@ jobs:
       matrix:
         group:
           - name: heavy
-            shards: "1/3"
+            shards: "1/4,2/4"
           - name: light
-            shards: "2/3,3/3"
+            shards: "3/4,4/4"
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
       TMP: D:\tmp
       PLAYWRIGHT_BROWSERS_PATH: out/playwright-browsers
+      # Four shards cut at file boundaries: 11, 17, 16, 13 tests.
+      PWTEST_SHARD_WEIGHTS: "11:17:16:13"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
