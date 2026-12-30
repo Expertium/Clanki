@@ -520,7 +520,7 @@ jobs:
           just: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
           n2: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
           components: clippy
-          save-rustup: "true"
+          
 
       - name: Build
         id: build
@@ -1018,7 +1018,7 @@ jobs:
 
   check-windows-rust-coverage:
     runs-on: windows-latest
-    name: check (windows, rust coverage ${{ matrix.shard.id }}/4)
+    name: check (windows, rust coverage ${{ matrix.shard.id }}/5)
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1027,11 +1027,13 @@ jobs:
           - id: 1
             nextest-args: '-E "test(lazy_state_reads_match_resident_predictions)"'
           - id: 2
-            nextest-args: '--partition hash:1/3 -E "not test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '--partition hash:1/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
           - id: 3
-            nextest-args: '--partition hash:2/3 -E "not test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '--partition hash:2/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
           - id: 4
-            nextest-args: '--partition hash:3/3 -E "not test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '--partition hash:3/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
+          - id: 5
+            nextest-args: '--partition hash:4/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
@@ -1058,6 +1060,7 @@ jobs:
           just: "false"
           n2: "false"
           components: "llvm-tools-preview"
+          save-rustup: ${{ matrix.shard.id == 1 }}
 
       - name: Bootstrap cold Rust coverage inputs
         shell: bash
@@ -1128,7 +1131,7 @@ jobs:
           find out/rust/llvm-cov-target -name '*.pdb' -delete 2>/dev/null || true
 
       - name: Save Rust coverage cache
-        if: matrix.shard.id == 2 && steps.rust-coverage.outcome == 'success' && steps.env.outputs.source-changed == 'true'
+        if: matrix.shard.id == 2 && steps.rust-coverage.outcome == 'success' && steps.env.outputs.outputs-changed == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: |
@@ -1179,7 +1182,7 @@ jobs:
           mv out/coverage-downloads/coverage-typescript out/coverage/typescript
           mv out/coverage-downloads/coverage-python-pylib out/coverage/python-pylib
           mv out/coverage-downloads/coverage-python-qt out/coverage/python-qt
-          for shard in 1 2 3 4; do
+          for shard in 1 2 3 4 5; do
             mv "out/coverage-downloads/coverage-rust-$shard" "out/coverage/rust/shard-$shard"
           done
 

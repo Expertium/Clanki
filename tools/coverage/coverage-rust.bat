@@ -51,21 +51,17 @@ if defined NEXTEST_ARGS (
         echo Sharded Rust coverage requires a merge job that enforces the 64%% line threshold. 1>&2
         exit /b 1
     )
-    "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
+    "%CARGO_CMD%" llvm-cov --no-clean --no-report nextest --workspace --locked ^
         --cargo-profile %PROFILE% ^
-        %NEXTEST_ARGS% ^
-        --json --summary-only ^
-        --output-path %outdir%\coverage-summary.json || exit /b 1
+        %NEXTEST_ARGS% || exit /b 1
 ) else if defined COVERAGE_PARTITION (
     if not "%COVERAGE_MERGE_GATE%"=="1" (
         echo Sharded Rust coverage requires a merge job that enforces the 64%% line threshold. 1>&2
         exit /b 1
     )
-    "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
+    "%CARGO_CMD%" llvm-cov --no-clean --no-report nextest --workspace --locked ^
         --cargo-profile %PROFILE% ^
-        --partition %COVERAGE_PARTITION% ^
-        --json --summary-only ^
-        --output-path %outdir%\coverage-summary.json || exit /b 1
+        --partition %COVERAGE_PARTITION% || exit /b 1
 ) else (
     "%CARGO_CMD%" llvm-cov --no-clean nextest --workspace --locked ^
         --cargo-profile %PROFILE% ^
