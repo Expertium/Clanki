@@ -89,7 +89,7 @@ jobs:
         env:
           CONTRIBUTORS_BYPASS_EMAILS: ${{ vars.CONTRIBUTORS_BYPASS_EMAILS }}
 
-      
+
 
   # Lightweight formatting checks (no build outputs needed).
   # Uses individual tool installs instead of setup-anki to stay fast.
@@ -511,8 +511,10 @@ jobs:
         with:
           save-submodules: "true"
           node-modules-on-fast-path: "false"
+          pyenv-cache: "true"
 
       - name: Setup build environment
+        if: steps.env.outputs.runtime-cache-hit != 'true' || steps.env.outputs.pyenv-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
@@ -520,7 +522,7 @@ jobs:
           just: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
           n2: ${{ steps.env.outputs.runtime-cache-hit != 'true' && 'true' || 'false' }}
           components: clippy
-          
+
 
       - name: Build
         id: build
@@ -532,7 +534,8 @@ jobs:
         run: just lint
 
       - name: Rebuild Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true'
+        id: fast_pyenv
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
         shell: bash
         env:
           UV_PROJECT_ENVIRONMENT: out/pyenv
@@ -540,6 +543,7 @@ jobs:
         run: |
           rm -rf out/pyenv
           uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+          out/pyenv/Scripts/python.exe qt/tools/install_mingw_mpv.py out/extracted/mpv_mingw/mpv.exe out/pyenv/mpv_mingw.stamp
 
       - name: Lint changed Python (fast path)
         if: steps.env.outputs.runtime-cache-hit == 'true'
@@ -578,6 +582,13 @@ jobs:
           path: node_modules
           key: node-modules-Windows-v3-${{ hashFiles('yarn.lock', 'package.json', '.yarnrc.yml') }}
 
+      - name: Save Python environment cache
+        if: (steps.build.outcome == 'success' || steps.fast_pyenv.outcome == 'success') && hashFiles('out/pyenv/pyvenv.cfg') != '' && steps.env.outputs.pyenv-cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/pyenv
+          key: pyenv-Windows-v1-${{ hashFiles('uv.lock', '.python-version', 'pyproject.toml', 'pylib/pyproject.toml', 'qt/pyproject.toml', 'qt/audio/pyproject.toml', 'qt/installer/app/pyproject.toml', 'qt/installer/briefcase_plugins/pyproject.toml', 'qt/mac/pyproject.toml', 'qt/tools/install_mingw_mpv.py') }}
+
       # Also remove node_modules on Windows — file-locking corrupts the cache.
       - name: Clean non-cacheable state
         if: always()
@@ -589,17 +600,6 @@ jobs:
           rm -rf out/pyenv
           rm -f out/build.ninja
           find out/rust/ci -name '*.pdb' -delete 2>/dev/null || true
-
-      - name: Save cargo cache
-        if: always() && steps.env.outputs.cargo-cache-hit != 'true' && steps.env.outputs.runtime-cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-        with:
-          path: |
-            D:\cargo-home\registry\index
-            D:\cargo-home\registry\cache
-            D:\cargo-home\git\db
-            D:\cargo-home\bin
-          key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
 
       - name: Save runtime output cache
         if: success() && steps.env.outputs.runtime-cache-hit != 'true'
@@ -644,6 +644,8 @@ jobs:
       - name: Prepare Windows environment
         id: env
         uses: ./.github/actions/windows-env
+        with:
+          pyenv-cache: "true"
 
       - name: Setup build environment
         if: steps.env.outputs.runtime-cache-hit != 'true'
@@ -654,7 +656,7 @@ jobs:
           components: ""
 
       - name: Setup Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true'
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: "false"
@@ -664,7 +666,7 @@ jobs:
           components: ""
 
       - name: Rebuild Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true'
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
         shell: bash
         env:
           UV_PROJECT_ENVIRONMENT: out/pyenv
@@ -752,6 +754,7 @@ jobs:
         uses: ./.github/actions/windows-env
         with:
           node-modules-on-fast-path: "false"
+          pyenv-cache: "true"
 
       - name: Setup build environment
         if: steps.env.outputs.runtime-cache-hit != 'true'
@@ -762,7 +765,7 @@ jobs:
           components: ""
 
       - name: Setup Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true'
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: "false"
@@ -772,7 +775,7 @@ jobs:
           components: ""
 
       - name: Rebuild Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true'
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
         shell: bash
         env:
           UV_PROJECT_ENVIRONMENT: out/pyenv
@@ -783,9 +786,11 @@ jobs:
           out/pyenv/Scripts/python.exe qt/tools/install_mingw_mpv.py out/extracted/mpv_mingw/mpv.exe out/pyenv/mpv_mingw.stamp
 
       - name: Check out Windows installer template
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         run: git submodule update --init --depth 1 qt/installer/windows-template
 
       - name: Restore Briefcase cache
+        if: steps.env.outputs.runtime-cache-hit != 'true'
         id: briefcase_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
@@ -802,10 +807,11 @@ jobs:
         env:
           ONLINE_TESTS: "1"
           BRIEFCASE_CACHE_SEED: out/briefcase-cache
+          COVERAGE_EXCLUDE_TEST: ${{ steps.env.outputs.runtime-cache-hit == 'true' && 'test_build_and_package' || '' }}
         run: tools\coverage\coverage-py.bat qt
 
       - name: Save Briefcase cache
-        if: always() && steps.briefcase_cache.outputs.cache-hit != 'true' && hashFiles('out/briefcase-cache/**') != ''
+        if: always() && steps.env.outputs.runtime-cache-hit != 'true' && steps.briefcase_cache.outputs.cache-hit != 'true' && hashFiles('out/briefcase-cache/**') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: out/briefcase-cache
@@ -819,6 +825,79 @@ jobs:
             out/coverage/python-qt/coverage.xml
             out/coverage/python-qt/coverage-summary.json
           retention-days: 1
+
+  check-windows-installer:
+    runs-on: windows-latest
+    name: check (windows, installer test)
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: D:\cargo-home
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
+        with:
+          submodules: false
+
+      - name: Prepare Windows environment
+        id: env
+        uses: ./.github/actions/windows-env
+        with:
+          node-modules: "false"
+          pyenv-cache: "true"
+          fast-only: "true"
+
+      - name: Setup Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
+        uses: ./.github/actions/setup-anki
+        with:
+          msys2: "false"
+          just: "false"
+          n2: "false"
+          rust: "false"
+          components: ""
+
+      - name: Rebuild Python environment (fast path)
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
+        shell: bash
+        env:
+          UV_PROJECT_ENVIRONMENT: out/pyenv
+          UV_PYTHON_INSTALL_DIR: out/uv-python
+        run: |
+          rm -rf out/pyenv
+          uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
+          out/pyenv/Scripts/python.exe qt/tools/install_mingw_mpv.py out/extracted/mpv_mingw/mpv.exe out/pyenv/mpv_mingw.stamp
+
+      - name: Check out Windows installer template
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        run: git submodule update --init --depth 1 qt/installer/windows-template
+
+      - name: Restore Briefcase cache
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        id: briefcase_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/briefcase-cache
+          key: briefcase-cache-Windows-${{ hashFiles('qt/tools/build_installer.py', 'qt/installer/windows-template/**') }}
+          restore-keys: |
+            briefcase-cache-Windows-
+
+      - name: Run installer test
+        if: steps.env.outputs.runtime-cache-hit == 'true'
+        shell: cmd
+        env:
+          ANKI_TEST_MODE: "1"
+          ONLINE_TESTS: "1"
+          PYTHONPATH: pylib;out/pylib;out/qt;qt/tools
+          BRIEFCASE_HOME: ${{ github.workspace }}/out/briefcase-cache
+        run: out\pyenv\Scripts\python.exe -m pytest -p no:cacheprovider qt\tests\test_installer.py -k test_build_and_package -q
+
+      - name: Save Briefcase cache
+        if: always() && steps.env.outputs.runtime-cache-hit == 'true' && steps.briefcase_cache.outputs.cache-hit != 'true' && hashFiles('out/briefcase-cache/**') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: out/briefcase-cache
+          key: briefcase-cache-Windows-${{ hashFiles('qt/tools/build_installer.py', 'qt/installer/windows-template/**') }}
 
   check-windows-static:
     runs-on: ubuntu-latest
@@ -881,12 +960,12 @@ jobs:
 
   check-windows-e2e:
     runs-on: windows-latest
-    name: check (windows, e2e ${{ matrix.shard }}/6)
+    name: check (windows, e2e ${{ matrix.shard }}/3)
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3]
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
@@ -902,6 +981,7 @@ jobs:
         uses: ./.github/actions/windows-env
         with:
           playwright: "true"
+          pyenv-cache: "true"
 
       - name: Setup build environment
         if: steps.env.outputs.runtime-cache-hit != 'true'
@@ -915,7 +995,7 @@ jobs:
         run: tools\ninja node_modules pyenv ts:generated pylib qt
 
       - name: Setup Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true'
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
         uses: ./.github/actions/setup-anki
         with:
           msys2: "false"
@@ -925,7 +1005,7 @@ jobs:
           components: ""
 
       - name: Rebuild Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true'
+        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
         shell: bash
         env:
           UV_PROJECT_ENVIRONMENT: out/pyenv
@@ -944,7 +1024,7 @@ jobs:
         shell: pwsh
         run: |
           out\extracted\node\yarn.cmd svelte-kit:sync
-          out\extracted\node\yarn.cmd test:e2e --shard=${{ matrix.shard }}/6
+          out\extracted\node\yarn.cmd test:e2e --shard=${{ matrix.shard }}/3
 
       - name: Save Playwright browser cache
         if: always() && matrix.shard == 1 && steps.env.outputs.playwright-cache-hit != 'true' && steps.playwright.outcome == 'success'
@@ -963,12 +1043,8 @@ jobs:
 
   check-windows-e2e-state:
     runs-on: windows-latest
-    name: check (windows, e2e state ${{ matrix.shard }}/2)
+    name: check (windows, e2e state)
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
@@ -1006,34 +1082,36 @@ jobs:
         shell: pwsh
         run: |
           out\extracted\node\yarn.cmd svelte-kit:sync
-          out\extracted\node\yarn.cmd test:e2e:state --shard=${{ matrix.shard }}/2
+          out\extracted\node\yarn.cmd test:e2e:state
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
         with:
-          name: playwright-report-windows-e2e-state-${{ matrix.shard }}
+          name: playwright-report-windows-e2e-state
           path: out/e2e-state-report/
           retention-days: 7
 
   check-windows-rust-coverage:
     runs-on: windows-latest
-    name: check (windows, rust coverage ${{ matrix.shard.id }}/5)
+    name: check (windows, rust coverage ${{ matrix.shard.id }}/6)
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         shard:
           - id: 1
-            nextest-args: '-E "test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '-E "test(/retention_workload_wrapper_returns_costs/)"'
           - id: 2
-            nextest-args: '--partition hash:1/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '-E "test(/lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential/)"'
           - id: 3
-            nextest-args: '--partition hash:2/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '-E "test(/a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many/)"'
           - id: 4
-            nextest-args: '--partition hash:3/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '-E "test(/bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves/)"'
           - id: 5
-            nextest-args: '--partition hash:4/4 -E "not test(lazy_state_reads_match_resident_predictions)"'
+            nextest-args: '--partition hash:1/2 -E "not test(/retention_workload_wrapper_returns_costs|lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential|a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many|bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves/)"'
+          - id: 6
+            nextest-args: '--partition hash:2/2 -E "not test(/retention_workload_wrapper_returns_costs|lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential|a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many|bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves/)"'
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
@@ -1060,7 +1138,7 @@ jobs:
           just: "false"
           n2: "false"
           components: "llvm-tools-preview"
-          save-rustup: ${{ matrix.shard.id == 1 }}
+
 
       - name: Bootstrap cold Rust coverage inputs
         shell: bash
@@ -1082,7 +1160,7 @@ jobs:
         env:
           NEXTEST_ARGS: ${{ matrix.shard.nextest-args }}
           ONLINE_TESTS: "1"
-          RAYON_NUM_THREADS: ${{ matrix.shard.id == 1 && '1' || '2' }}
+          RAYON_NUM_THREADS: "4"
         run: tools\coverage\coverage-rust.bat
 
       - name: Upload Rust coverage shard
@@ -1091,6 +1169,17 @@ jobs:
           name: coverage-rust-${{ matrix.shard.id }}
           path: out/coverage/rust/lcov.info
           retention-days: 1
+
+      - name: Save cargo cache
+        if: always() && matrix.shard.id == 1 && steps.env.outputs.cargo-cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: |
+            D:\cargo-home\registry\index
+            D:\cargo-home\registry\cache
+            D:\cargo-home\git\db
+            D:\cargo-home\bin
+          key: cargo-Windows-v3-${{ hashFiles('Cargo.lock') }}
 
       - name: Promote source-tree manifest
         if: matrix.shard.id == 2
@@ -1182,7 +1271,7 @@ jobs:
           mv out/coverage-downloads/coverage-typescript out/coverage/typescript
           mv out/coverage-downloads/coverage-python-pylib out/coverage/python-pylib
           mv out/coverage-downloads/coverage-python-qt out/coverage/python-qt
-          for shard in 1 2 3 4 5; do
+          for shard in 1 2 3 4 5 6; do
             mv "out/coverage-downloads/coverage-rust-$shard" "out/coverage/rust/shard-$shard"
           done
 

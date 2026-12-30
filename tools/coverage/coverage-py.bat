@@ -19,9 +19,11 @@ if "%1"=="pylib" (
 )
 
 set "ANKI_TEST_MODE=1"
+set "exclude="
+if defined COVERAGE_EXCLUDE_TEST set "exclude=--exclude-test=%COVERAGE_EXCLUDE_TEST%"
 if not exist %outdir% mkdir %outdir%
 if "%1"=="qt" (
-    out\pyenv\Scripts\python tools\coverage\coverage-parallel.py --tests=%tests% --source=%source% --data-file=%outdir%\.coverage || exit /b 1
+    out\pyenv\Scripts\python tools\coverage\coverage-parallel.py --tests=%tests% --source=%source% --data-file=%outdir%\.coverage %exclude% || exit /b 1
 ) else (
     out\pyenv\Scripts\python -m coverage run --source=%source% --data-file=%outdir%\.coverage -m pytest -p no:cacheprovider %tests% || exit /b 1
 )

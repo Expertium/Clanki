@@ -39,7 +39,7 @@ def merge_briefcase_seed(home: Path, seed: Path) -> None:
 # keep one worker from dominating the run.
 SLOW_TEST_WEIGHTS = {
     "test_build_and_package": 1450,
-    "test_compile_fails_loudly": 1220,
+    "test_compile_fails_loudly": 30,
     "test_the_backends_replay_runs_the_day_loop_as_pythons_does[instant]": 650,
 }
 DEFAULT_TEST_WEIGHT = 1
@@ -78,6 +78,15 @@ def collect_node_ids(tests: Path) -> list[str]:
         sys.stderr.write(result.stderr)
         raise SystemExit("pytest collected no tests")
     return node_ids
+
+
+def exclude_tests(node_ids: list[str], excluded: list[str]) -> list[str]:
+    excluded_names = set(excluded)
+    return [
+        node_id
+        for node_id in node_ids
+        if node_id.rsplit("::", 1)[-1].split("[", 1)[0] not in excluded_names
+    ]
 
 
 def test_weight(node_id: str) -> int:
@@ -137,6 +146,7 @@ def main() -> int:
     parser.add_argument("--source", required=True)
     parser.add_argument("--data-file", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--exclude-test", action="append", default=[])
     args = parser.parse_args()
 
     base = args.data_file
@@ -145,7 +155,7 @@ def main() -> int:
         if stale.is_file():
             stale.unlink()
 
-    node_ids = collect_node_ids(args.tests)
+    node_ids = exclude_tests(collect_node_ids(args.tests), args.exclude_test)
     groups = partition(node_ids, args.jobs)
     base_env = os.environ.copy()
     base_env["PYTHONPATH"] = os.pathsep.join(

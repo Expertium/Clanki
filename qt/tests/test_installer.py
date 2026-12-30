@@ -301,6 +301,7 @@ def test_portable_briefcase_config(cmd_args: argparse.Namespace) -> None:
 def test_compile_fails_loudly(
     mocker, out_dir: Path, cmd_args: argparse.Namespace
 ) -> None:
+    mocker.patch("subprocess.check_call")
     mocker.patch("compileall.compile_dir", return_value=False)
     with pytest.raises(RuntimeError):
         build(cmd_args)

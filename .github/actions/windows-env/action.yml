@@ -26,6 +26,12 @@ inputs:
   cargo-cache:
     description: Restore the cached cargo registry and binaries.
     default: "true"
+  pyenv-cache:
+    description: Restore the cached Python virtual environment on the fast path.
+    default: "false"
+  fast-only:
+    description: Only restore the runtime output cache and skip the full build path.
+    default: "false"
 
 outputs:
   runtime-cache-hit:
@@ -43,6 +49,9 @@ outputs:
   rustcov-cache-hit:
     description: Whether the primary Rust coverage cache key matched.
     value: ${{ steps.rustcov_cache.outputs.cache-hit }}
+  pyenv-cache-hit:
+    description: Whether the Python environment cache matched.
+    value: ${{ steps.pyenv_cache.outputs.cache-matched-key != '' }}
   playwright-cache-hit:
     description: Whether the Playwright browser cache matched.
     value: ${{ steps.playwright_cache.outputs.cache-hit }}
@@ -133,7 +142,7 @@ runs:
           runtime-Windows-
 
     - name: Restore cargo cache
-      if: inputs['cargo-cache'] == 'true' && steps.runtime.outputs.cache-matched-key == ''
+      if: inputs['fast-only'] != 'true' && inputs['cargo-cache'] == 'true' && steps.runtime.outputs.cache-matched-key == ''
       id: cargo_cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
@@ -142,11 +151,11 @@ runs:
           D:\cargo-home\registry\cache
           D:\cargo-home\git\db
           D:\cargo-home\bin
-        key: cargo-Windows-v2-${{ hashFiles('Cargo.lock') }}
+        key: cargo-Windows-v3-${{ hashFiles('Cargo.lock') }}
         restore-keys: cargo-Windows-
 
     - name: Restore build output cache
-      if: inputs['build-out'] == 'true' && (inputs['force-build-out'] == 'true' || steps.classify.outputs.outputs-changed == 'true' || steps.runtime.outputs.cache-matched-key == '')
+      if: inputs['fast-only'] != 'true' && inputs['build-out'] == 'true' && (inputs['force-build-out'] == 'true' || steps.classify.outputs.outputs-changed == 'true' || steps.runtime.outputs.cache-matched-key == '')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
         path: out
@@ -155,6 +164,14 @@ runs:
           build-Windows-${{ github.event.pull_request.number || 'main' }}-
           build-Windows-main-
           build-Windows-
+
+    - name: Restore Python environment cache
+      if: inputs['pyenv-cache'] == 'true' && steps.runtime.outputs.cache-matched-key != ''
+      id: pyenv_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+      with:
+        path: out/pyenv
+        key: pyenv-Windows-v1-${{ hashFiles('uv.lock', '.python-version', 'pyproject.toml', 'pylib/pyproject.toml', 'qt/pyproject.toml', 'qt/audio/pyproject.toml', 'qt/installer/app/pyproject.toml', 'qt/installer/briefcase_plugins/pyproject.toml', 'qt/mac/pyproject.toml', 'qt/tools/install_mingw_mpv.py') }}
 
     - name: Prune non-cacheable build outputs
       shell: bash
@@ -258,7 +275,7 @@ runs:
         }
 
     - name: Normalize cached file mtimes
-      if: steps.runtime.outputs.cache-matched-key == ''
+      if: inputs['fast-only'] != 'true' && steps.runtime.outputs.cache-matched-key == ''
       id: normalize
       shell: pwsh
       run: python tools/ci/normalize_mtimes.py

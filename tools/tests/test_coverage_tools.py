@@ -62,8 +62,19 @@ def test_partition_balances_slow_tests() -> None:
     assert len(groups_with_heavy) == 3
     assert len(set(groups_with_heavy)) == 3
     assert coverage_parallel.test_weight(heavy_tests[0]) == 1450
-    assert coverage_parallel.test_weight(heavy_tests[1]) == 1220
+    assert coverage_parallel.test_weight(heavy_tests[1]) == 30
     assert coverage_parallel.test_weight(light_tests[0]) == 1
+
+
+def test_exclude_tests_removes_parameterized_match() -> None:
+    node_ids = [
+        "qt/tests/test_a.py::test_keep",
+        "qt/tests/test_installer.py::test_build_and_package",
+        "qt/tests/test_a.py::test_build_and_package[slow]",
+    ]
+    assert coverage_parallel.exclude_tests(node_ids, ["test_build_and_package"]) == [
+        "qt/tests/test_a.py::test_keep"
+    ]
 
 
 def test_collect_node_ids_filters_pytest_output(
