@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright: Ankitects Pty Ltd and contributors
+# License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """Focused tests for tools/nav.py (run: python3 tools/tests/test_nav.py)."""
 
 from __future__ import annotations
