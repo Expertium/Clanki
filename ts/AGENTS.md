@@ -4,8 +4,10 @@ Svelte/TypeScript web UI served inside the Qt app.
 
 - `routes/` — pages and dialogs (deck options, editor, graphs, preferences,
   card info, import pages).
-- `lib/` — shared components and DOM/Svelte helpers; `lib/generated/` is
-  generated backend code, never edit it by hand.
+- `lib/` — shared components and DOM/Svelte helpers. `lib/generated/` holds
+  hand-written helpers (`lib/generated/ftl-helpers.ts`, `lib/generated/post.ts`);
+  the generated backend lives in `out/ts/lib/generated/` and must never be
+  edited by hand.
 - `reviewer/` — reviewer UI; `src/` — shared TS entry code.
 - `tests/` — Vitest unit tests; `tests/e2e/` — Playwright specs;
   `tests/e2e/state/` — mocked-state Playwright suite (no Anki process).

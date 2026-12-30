@@ -25,8 +25,8 @@ and symbol lookup without a committed index that goes stale:
 - `python tools/nav.py symbol <name>` — definition sites of a symbol.
 - `python tools/nav.py callers <name>` — call sites (excluding declarations).
 - `python tools/nav.py check-agents` — validates path references in the nested
-  `AGENTS.md` guides; a 24h watchdog runs this and wakes the Clanki agent when a
-  guide points at a removed or renamed file.
+  `AGENTS.md` guides (run it after moving files or guides; a local external
+  watcher may also run it daily).
 
 The hand-written recipes below add intent that a generated map cannot know;
 run `nav.py map` for exact current paths and counts.
@@ -76,9 +76,9 @@ then read the nearest nested `AGENTS.md` if there is one.
   collection schema is observable behavior.
 - **Protobuf RPC / backend methods:** edit `proto/anki/*.proto` first, then
   rebuild (`./ninja` on this machine; never edit generated code under `out/`).
-  Implement in `rslib/src/backend/`, expose via `pylib/rsbridge/` and
-  `ts/lib/generated/backend` (generated). `proto/anki/backend.proto` holds the
-  RPC service surface.
+  Implement in `rslib/src/backend/`, expose via `pylib/rsbridge/` and the
+  generated `out/ts/lib/generated/backend.ts`. `proto/anki/backend.proto` holds
+  the RPC service surface.
 - **Translations:** add strings to `ftl/core/` (shared) or `ftl/qt/`
   (Qt-only); `rslib/i18n/` generates the typed Rust/TS/Python APIs. Do not
   edit generated i18n bindings.

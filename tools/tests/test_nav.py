@@ -279,6 +279,27 @@ class NavTests(unittest.TestCase):
         self.assertTrue({("let", "count"), ("function", "inc")} <= found)
         self.assertFalse(any(name == "button" for _, name in found))
 
+    def test_svelte_outline_reads_every_script_block(self) -> None:
+        source = [
+            '<script context="module" lang="ts">',
+            "    export const shared = 1;",
+            "</script>",
+            '<script lang="ts">',
+            "    function second() {}",
+            "</script>",
+        ]
+        found = self.symbols("a.svelte", source)
+        self.assertIn(("const", "shared"), found)
+        self.assertIn(("function", "second"), found)
+
+    def test_ts_outline_handles_regex_character_classes(self) -> None:
+        self.assertEqual(nav.skip_regex_literal("/[a-z]+/", 1), 8)
+        source = ["const re = /[/]/;", "function afterRegex() {}", ""]
+        self.assertIn(("function", "afterRegex"), self.symbols("a.ts", source))
+
+    def test_skip_braced_expression_handles_nested_template_literal(self) -> None:
+        self.assertEqual(nav.skip_braced_expression("{`a ${b}`}", 1), 10)
+
     def test_repo_map_lists_source_directories(self) -> None:
         self.write("rslib/src/lib.rs", "pub fn one() {}\n")
         self.write("rslib/src/scheduler/mod.rs", "pub fn two() {}\n")
