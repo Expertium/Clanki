@@ -107,6 +107,7 @@ def test_coverage_pytest_reads_json_payload(
     imported: list[str] = []
     recorded: list[list[str]] = []
     monkeypatch.setattr(coverage_pytest.importlib, "import_module", imported.append)
+
     def record_pytest_args(args: list[str]) -> int:
         recorded.append(args)
         return 3
