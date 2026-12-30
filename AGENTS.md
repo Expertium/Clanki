@@ -12,6 +12,25 @@ Clanki = **Anki + clanker**: a fork of Anki in which every change is made by AI.
 - `origin` points at the Clanki repo. The JSchoreels fork is the `upstream`
   remote. Never push to `upstream`.
 
+## Navigation helper
+
+`tools/nav.py` (stdlib only, works in any checkout) gives a fresh, on-demand map
+and symbol lookup without a committed index that goes stale:
+
+- `python tools/nav.py map` — generated source-directory map with file counts
+  and line counts (`--depth N`; default 3). Use this before exploring a folder.
+- `python tools/nav.py outline <path>` — definitions (`fn`, `def`, `class`,
+  `let`/`const`, methods) for Rust/Python/TS/Svelte files or a directory
+  (`--count` for files and symbol counts).
+- `python tools/nav.py symbol <name>` — definition sites of a symbol.
+- `python tools/nav.py callers <name>` — call sites (excluding declarations).
+- `python tools/nav.py check-agents` — validates path references in the nested
+  `AGENTS.md` guides; a 24h watchdog runs this and wakes the Clanki agent when a
+  guide points at a removed or renamed file.
+
+The hand-written recipes below add intent that a generated map cannot know;
+run `nav.py map` for exact current paths and counts.
+
 ## Repository map
 
 The minimum map for finding code:
@@ -28,7 +47,7 @@ The minimum map for finding code:
 - `ts/` — Svelte/TypeScript web UI served inside Qt. `ts/routes/` has pages and dialogs (deck options, editor, graphs, preferences, card info), `ts/lib/` shared components/dom helpers/generated backend, `ts/reviewer/` the reviewer UI, `ts/tests/` unit tests and `ts/tests/e2e/` Playwright tests (`ts/tests/e2e/state/` is the mocked-state suite).
 - `ftl/` — Fluent translations (`ftl/core/`, `ftl/qt/`); add strings there, not in generated APIs.
 - `spec/` — Clanki behavior spec, one stable-ID entry per divergence or touched behavior (`scheduling.md`, `sync.md`, `deck-options.md`, `reviewer.md`, `ui.md`, `ankiconnect.md`, `database.md`, `branding.md`, `updates.md`).
-- `tools/` — helper scripts: `tools/run.py`, `tools/clanki_launch.py`, coverage (`tools/coverage/`), lint helpers (`tools/minilints/`), docs converter and build helpers.
+- `tools/` — helper scripts: `tools/run.py`, `tools/clanki_launch.py`, `tools/nav.py` (repo map/symbol lookup), coverage (`tools/coverage/`), lint helpers (`tools/minilints/`), docs converter and build helpers.
 - `build/` and `justfile` — custom build system (`build/runner`, `build/ninja_gen`) and task entry points. `out/` is generated build output; ignore it as source, but generated code under `out/{pylib/anki,qt/_aqt,ts/lib/generated}` can help when debugging cross-language calls.
 - `docs/`, `docs-site/` — docs; `docs-site/developers/` holds contributor docs (unit-testing, coverage, e2e).
 - `release-notes/` — one new `.md` file per user-visible change; `RELEASE.md` is assembled at release time.
