@@ -98,15 +98,35 @@ def test_weight(node_id: str) -> int:
 
 
 def partition(node_ids: list[str], jobs: int) -> list[list[str]]:
-    groups: list[list[tuple[int, str]]] = [[] for _ in range(min(jobs, len(node_ids)))]
-    loads = [0] * len(groups)
-    ordered = sorted(
-        enumerate(node_ids), key=lambda item: (-test_weight(item[1]), item[0])
-    )
-    for index, node_id in ordered:
-        target = min(range(len(groups)), key=lambda i: (loads[i], i))
+    count = min(jobs, len(node_ids))
+    groups: list[list[tuple[int, str]]] = [[] for _ in range(count)]
+    weighted: list[tuple[int, str, int]] = []
+    defaults: list[tuple[int, str]] = []
+    for index, node_id in enumerate(node_ids):
+        weight = test_weight(node_id)
+        if weight > DEFAULT_TEST_WEIGHT:
+            weighted.append((index, node_id, weight))
+        else:
+            defaults.append((index, node_id))
+    loads = [0] * count
+    for index, node_id, weight in sorted(
+        weighted, key=lambda item: (-item[2], item[0])
+    ):
+        target = min(range(count), key=lambda i: (loads[i], i))
         groups[target].append((index, node_id))
-        loads[target] += test_weight(node_id)
+        loads[target] += weight
+    total_weight = sum(loads) + len(defaults)
+    target_weight = total_weight / count
+    capacities = [max(0.0, target_weight - load) for load in loads]
+    eligible = [i for i in range(count) if capacities[i] > 0]
+    if not eligible:
+        eligible = list(range(count))
+        capacities = [1.0] * count
+    assigned = [0] * count
+    for index, node_id in defaults:
+        target = min(eligible, key=lambda i: (assigned[i] / capacities[i], i))
+        groups[target].append((index, node_id))
+        assigned[target] += 1
     # test_i18n changes the process language; keep it after tests that assume English.
     return [
         [

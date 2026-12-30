@@ -66,6 +66,20 @@ def test_partition_balances_slow_tests() -> None:
     assert coverage_parallel.test_weight(light_tests[0]) == 1
 
 
+def test_partition_spreads_early_tests_across_workers() -> None:
+    heavy = "pylib/tests/test_schedv2.py::test_the_backends_replay_runs_the_day_loop_as_pythons_does[instant]"
+    node_ids = [heavy] + [
+        f"qt/tests/test_many.py::test_{index}" for index in range(400)
+    ]
+    groups = coverage_parallel.partition(node_ids, jobs=4)
+
+    assert sorted(node_id for group in groups for node_id in group) == sorted(node_ids)
+    early = {f"test_{index}" for index in range(10)}
+    assert all(
+        any(item.rsplit("::", 1)[-1] in early for item in group) for group in groups
+    )
+
+
 def test_exclude_tests_removes_parameterized_match() -> None:
     node_ids = [
         "qt/tests/test_a.py::test_keep",
