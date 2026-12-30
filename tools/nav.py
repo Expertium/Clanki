@@ -771,6 +771,62 @@ def strip_python_line(line: str, state: dict) -> str:
     return "".join(out)
 
 
+def outline_ts_lines(path: str, lines: list[str]) -> list[tuple[int, str, str]]:
+    symbols: list[tuple[int, str, str]] = []
+    is_svelte = path.endswith(".svelte")
+    line_blocks: list[list[tuple[int, str]]] = []
+    if is_svelte:
+        current: list[tuple[int, str]] = []
+        in_script = False
+        for no, line in enumerate(lines, 1):
+            stripped = line.strip()
+            if not in_script:
+                if stripped.startswith("<script"):
+                    in_script = True
+                    current = []
+                continue
+            if stripped.startswith("</script"):
+                in_script = False
+                if current:
+                    line_blocks.append(dedent_script_lines(current))
+                current = []
+                continue
+            current.append((no, line))
+        if current:
+            line_blocks.append(dedent_script_lines(current))
+    else:
+        line_blocks = [list(enumerate(lines, 1))]
+    for line_pairs in line_blocks:
+        depth = 0
+        class_depths: list[int] = []
+        class_angle: int | None = None
+        state = new_ts_state(path.endswith((".tsx", ".svelte")))
+        for no, line in line_pairs:
+            cleaned = strip_ts_line(line, state)
+            top = TS_TOP.match(cleaned)
+            if top:
+                symbols.append((no, top.group(1), top.group(2)))
+                if top.group(1) != "class":
+                    class_angle = None
+            elif class_depths and depth == class_depths[-1]:
+                member = TS_MEMBER.match(cleaned)
+                if member and member.group(1) not in TS_KEYWORDS:
+                    symbols.append((no, "method", member.group(1)))
+            while class_depths and depth < class_depths[-1]:
+                class_depths.pop()
+            if top and top.group(1) == "class":
+                class_angle = 0
+            if class_angle is not None:
+                status, class_angle = scan_class_body(cleaned, class_angle)
+                if status == "open":
+                    class_depths.append(depth + 1)
+                    class_angle = None
+                elif status == "cancel":
+                    class_angle = None
+            depth += cleaned.count("{") - cleaned.count("}")
+    return symbols
+
+
 def outline_lines(path: str, lines: list[str]) -> list[tuple[int, str, str]]:
     symbols: list[tuple[int, str, str]] = []
     if path.endswith(".rs"):
@@ -830,55 +886,7 @@ def outline_lines(path: str, lines: list[str]) -> list[tuple[int, str, str]]:
             if m:
                 symbols.append((no, "macro", m.group(1).removeprefix("r#")))
     elif path.endswith((".ts", ".tsx", ".svelte")):
-        is_svelte = path.endswith(".svelte")
-        line_blocks: list[list[tuple[int, str]]] = []
-        if is_svelte:
-            current: list[tuple[int, str]] = []
-            in_script = False
-            for no, line in enumerate(lines, 1):
-                stripped = line.strip()
-                if not in_script:
-                    if stripped.startswith("<script"):
-                        in_script = True
-                        current = []
-                    continue
-                if stripped.startswith("</script"):
-                    in_script = False
-                    if current:
-                        line_blocks.append(dedent_script_lines(current))
-                    current = []
-                    continue
-                current.append((no, line))
-            if current:
-                line_blocks.append(dedent_script_lines(current))
-        else:
-            line_blocks = [list(enumerate(lines, 1))]
-        for line_pairs in line_blocks:
-            depth, class_depths, class_angle = 0, [], None
-            state = new_ts_state(path.endswith((".tsx", ".svelte")))
-            for no, line in line_pairs:
-                cleaned = strip_ts_line(line, state)
-                top = TS_TOP.match(cleaned)
-                if top:
-                    symbols.append((no, top.group(1), top.group(2)))
-                    if top.group(1) != "class":
-                        class_angle = None
-                elif class_depths and depth == class_depths[-1]:
-                    member = TS_MEMBER.match(cleaned)
-                    if member and member.group(1) not in TS_KEYWORDS:
-                        symbols.append((no, "method", member.group(1)))
-                while class_depths and depth < class_depths[-1]:
-                    class_depths.pop()
-                if top and top.group(1) == "class":
-                    class_angle = 0
-                if class_angle is not None:
-                    status, class_angle = scan_class_body(cleaned, class_angle)
-                    if status == "open":
-                        class_depths.append(depth + 1)
-                        class_angle = None
-                    elif status == "cancel":
-                        class_angle = None
-                depth += cleaned.count("{") - cleaned.count("}")
+        symbols.extend(outline_ts_lines(path, lines))
     elif path.endswith(".py"):
         state = new_python_state()
         for no, line in enumerate(lines, 1):
