@@ -575,7 +575,6 @@ jobs:
         uses: ./.github/actions/windows-env
         with:
           save-submodules: "true"
-          node-modules-on-fast-path: "false"
           pyenv-cache: "true"
 
       - name: Setup build environment
@@ -633,6 +632,24 @@ jobs:
           path: |
             out/coverage/python-pylib/coverage.xml
             out/coverage/python-pylib/coverage-summary.json
+          retention-days: 1
+
+      - name: Build TypeScript inputs
+        if: steps.env.outputs.runtime-cache-hit != 'true'
+        run: tools\ninja node_modules ts:generated
+
+      - name: Run TypeScript coverage
+        env:
+          ONLINE_TESTS: "1"
+        run: tools\coverage\coverage-ts.bat
+
+      - name: Upload TypeScript coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-typescript
+          path: |
+            out/coverage/typescript/lcov.info
+            out/coverage/typescript/coverage-summary.json
           retention-days: 1
 
       - name: Stage source-tree manifest (fast path)
@@ -710,49 +727,6 @@ jobs:
         with:
           path: out
           key: build-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
-
-  check-windows-ts:
-    runs-on: windows-latest
-    name: check (windows, TypeScript coverage)
-    timeout-minutes: 30
-    env:
-      CARGO_HOME: D:\cargo-home
-      TEMP: D:\tmp
-      TMP: D:\tmp
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
-        with:
-          submodules: false
-
-      - name: Prepare Windows environment
-        id: env
-        uses: ./.github/actions/windows-env
-
-      - name: Setup build environment
-        if: steps.env.outputs.runtime-cache-hit != 'true'
-        uses: ./.github/actions/setup-anki
-        with:
-          msys2: "false"
-          just: "false"
-          components: ""
-
-      - name: Build TypeScript inputs
-        if: steps.env.outputs.runtime-cache-hit != 'true'
-        run: tools\ninja node_modules ts:generated
-
-      - name: Run TypeScript coverage
-        env:
-          ONLINE_TESTS: "1"
-        run: tools\coverage\coverage-ts.bat
-
-      - name: Upload TypeScript coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
-        with:
-          name: coverage-typescript
-          path: |
-            out/coverage/typescript/lcov.info
-            out/coverage/typescript/coverage-summary.json
-          retention-days: 1
 
   check-windows-qt:
     runs-on: windows-latest
@@ -926,18 +900,18 @@ jobs:
       matrix:
         group:
           - name: context
-            shards: "1/4"
+            shards: "1/3"
           - name: mid
-            shards: "2/4"
+            shards: "2/3"
           - name: light
-            shards: "3/4,4/4"
+            shards: "3/3"
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
       TMP: D:\tmp
       PLAYWRIGHT_BROWSERS_PATH: out/playwright-browsers
-      # Four shards cut at file boundaries: 11, 17, 16, 13 tests.
-      PWTEST_SHARD_WEIGHTS: "11:17:16:13"
+      # Three shards cut at file boundaries: 11, 22, 24 tests.
+      PWTEST_SHARD_WEIGHTS: "11:22:24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
         with:
@@ -1246,7 +1220,6 @@ jobs:
     name: check (windows, coverage reports)
     needs:
       - check-windows-build
-      - check-windows-ts
       - check-windows-qt
       - check-windows-rust-coverage
     runs-on: ubuntu-24.04
