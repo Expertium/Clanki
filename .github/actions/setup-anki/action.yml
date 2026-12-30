@@ -81,13 +81,6 @@ runs:
       run: |
         "${{ steps.setup-msys2.outputs.msys2-location }}\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-    - name: Restore Rust toolchain cache
-      if: inputs.rust == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-      with:
-        path: ~/.rustup/toolchains/1.97.1-*
-        key: rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ inputs.components == 'llvm-tools-preview' && 'llvm' || inputs.components == 'clippy' && 'clippy' || inputs.components == '' && 'minimal' || 'default' }}
-
     # Install Rust from rust-toolchain.toml without downloading an extra
     # action bundle on every job. If rustup is absent, bootstrap the pinned
     # rustup-init release and verify its published SHA-256 before running it.
