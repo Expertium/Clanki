@@ -183,6 +183,26 @@ def test_merge_rust_lcov_combines_shards(tmp_path: Path) -> None:
     assert lines == {"count": 2, "covered": 2, "percent": 100.0}
 
 
+def test_merge_rust_lcov_accumulates_repeated_file_sections(
+    tmp_path: Path,
+) -> None:
+    shard = tmp_path / "shard-1.info"
+    shard.write_text(
+        "SF:lib/foo.rs\nFN:1,foo\nFNDA:1,foo\nDA:1,1\n"
+        "BRDA:1,0,0,1\nend_of_record\n"
+        "SF:lib/foo.rs\nFN:1,foo\nFNDA:2,foo\nDA:1,3\n"
+        "BRDA:1,0,0,2\nend_of_record\n",
+        encoding="utf-8",
+    )
+    result = run_merge(tmp_path / "out", str(shard))
+    assert result.returncode == 0, result.stderr
+    lcov = (tmp_path / "out/lcov.info").read_text(encoding="utf-8")
+    assert lcov.count("SF:lib/foo.rs") == 1
+    assert "DA:1,4" in lcov
+    assert "FNDA:3,foo" in lcov
+    assert "BRDA:1,0,0,3" in lcov
+
+
 @pytest.mark.parametrize(
     "covered,total,fail_under,expected_code",
     [(32, 50, 64.0, 0), (31, 50, 64.0, 1), (1, 2, 50.0, 0)],

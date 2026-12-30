@@ -12,6 +12,25 @@ Clanki = **Anki + clanker**: a fork of Anki in which every change is made by AI.
 - `origin` points at the Clanki repo. The JSchoreels fork is the `upstream`
   remote. Never push to `upstream`.
 
+## Navigation helper
+
+`tools/nav.py` (stdlib only, works in any checkout) gives a fresh, on-demand map
+and symbol lookup without a committed index that goes stale:
+
+- `python tools/nav.py map` — generated source-directory map with file counts
+  and line counts (`--depth N`; default 3). Use this before exploring a folder.
+- `python tools/nav.py outline <path>` — definitions (`fn`, `def`, `class`,
+  `let`/`const`, methods) for Rust/Python/TS/Svelte files or a directory
+  (`--count` for files and symbol counts).
+- `python tools/nav.py symbol <name>` — definition sites of a symbol.
+- `python tools/nav.py callers <name>` — call sites (excluding declarations).
+- `python tools/nav.py check-agents` — validates path references in the nested
+  `AGENTS.md` guides (run it after moving files or guides; a local external
+  watcher may also run it daily).
+
+The hand-written recipes below add intent that a generated map cannot know;
+run `nav.py map` for exact current paths and counts.
+
 ## Repository map
 
 The minimum map for finding code:
@@ -28,11 +47,70 @@ The minimum map for finding code:
 - `ts/` — Svelte/TypeScript web UI served inside Qt. `ts/routes/` has pages and dialogs (deck options, editor, graphs, preferences, card info), `ts/lib/` shared components/dom helpers/generated backend, `ts/reviewer/` the reviewer UI, `ts/tests/` unit tests and `ts/tests/e2e/` Playwright tests (`ts/tests/e2e/state/` is the mocked-state suite).
 - `ftl/` — Fluent translations (`ftl/core/`, `ftl/qt/`); add strings there, not in generated APIs.
 - `spec/` — Clanki behavior spec, one stable-ID entry per divergence or touched behavior (`scheduling.md`, `sync.md`, `deck-options.md`, `reviewer.md`, `ui.md`, `ankiconnect.md`, `database.md`, `branding.md`, `updates.md`).
-- `tools/` — helper scripts: `tools/run.py`, `tools/clanki_launch.py`, coverage (`tools/coverage/`), lint helpers (`tools/minilints/`), docs converter and build helpers.
+- `tools/` — helper scripts: `tools/run.py`, `tools/clanki_launch.py`, `tools/nav.py` (repo map/symbol lookup), coverage (`tools/coverage/`), lint helpers (`tools/minilints/`), docs converter and build helpers.
 - `build/` and `justfile` — custom build system (`build/runner`, `build/ninja_gen`) and task entry points. `out/` is generated build output; ignore it as source, but generated code under `out/{pylib/anki,qt/_aqt,ts/lib/generated}` can help when debugging cross-language calls.
 - `docs/`, `docs-site/` — docs; `docs-site/developers/` holds contributor docs (unit-testing, coverage, e2e).
 - `release-notes/` — one new `.md` file per user-visible change; `RELEASE.md` is assembled at release time.
 - `.github/workflows/` — CI (Windows default check, docs, release, Sonar, cache pruning); `PR_TEMPLATE.md` mirrors `.github/pull_request_template.md`.
+
+### Task recipes: where to start
+
+Use these entry points before opening broad folders. `rg` a symbol or spec ID,
+then read the nearest nested `AGENTS.md` if there is one.
+
+- **Review, answer, scheduling, FSRS, RWKV intervals:** `proto/anki/scheduler.proto`
+  (if the RPC shape is involved) → `rslib/src/scheduler/` (`answering/`,
+  `queue/`, `states/`, `fsrs/`, `rwkv.rs`, `rwkv_curve_recall.rs`,
+  `rwkv_inputs/`) → `pylib/anki/scheduler/` → `qt/aqt/reviewer.py` /
+  `ts/reviewer/`. Spec: `spec/scheduling.md`. See `rslib/src/scheduler/AGENTS.md`.
+- **Presets, config keys, deck options:** `proto/anki/config.proto` /
+  `deck_config.proto` → `rslib/src/config/` (typed keys in `bool.rs`,
+  `number.rs`, `string.rs`, `deck.rs`) and `rslib/src/deckconfig/` →
+  `ts/routes/deck-options/`, `qt/aqt/deckoptions.py`. Spec:
+  `spec/deck-options.md`.
+- **Sync:** `rslib/src/sync/` (`version.rs` wire version, `collection/`
+  chunks/merge, `media/`, `http_server/`), `proto/anki/sync.proto`, and
+  `spec/sync.md`. See `rslib/src/sync/AGENTS.md`.
+- **Database schema, storage, migrations:** `rslib/src/storage/` and
+  `rslib/src/storage/sqlite.rs` / schema files; `spec/database.md`. The
+  collection schema is observable behavior.
+- **Protobuf RPC / backend methods:** edit `proto/anki/*.proto` first, then
+  rebuild (`./ninja` on this machine; never edit generated code under `out/`).
+  Implement in `rslib/src/backend/`, expose via `pylib/rsbridge/` and the
+  generated `out/ts/lib/generated/backend.ts`. `proto/anki/backend.proto` holds
+  the RPC service surface.
+- **Translations:** add strings to `ftl/core/` (shared) or `ftl/qt/`
+  (Qt-only); `rslib/i18n/` generates the typed Rust/TS/Python APIs. Do not
+  edit generated i18n bindings.
+- **Cards, notes, templates, rendering:** `rslib/src/card/`,
+  `rslib/src/notes/`, `rslib/src/notetype/`, `rslib/src/card_rendering/`;
+  editors in `qt/aqt/clayout.py`, `qt/aqt/editor.py` and
+  `ts/routes/editor/`.
+- **Import/export and CSV/package dialogs:** `rslib/src/import_export/`,
+  `proto/anki/import_export.proto`, `qt/aqt/import_export/`, and
+  `ts/routes/import-*`.
+- **Search, stats, graphs:** `rslib/src/search/` and `rslib/src/stats/`;
+  graphs UI in `ts/routes/graphs/`; Qt entry points
+  `qt/aqt/stats.py`, `stats_metrics.py`, `stats_prefetch.py`.
+- **Qt GUI / web bridge:** `qt/aqt/` (`main.py`, `reviewer.py`,
+  `browser/`, `operations/`, `mediasrv.py`); tests in `qt/tests/`. See
+  `qt/aqt/AGENTS.md`.
+- **Svelte/TS pages and components:** `ts/routes/`, `ts/lib/`, `ts/reviewer/`;
+  unit tests in `ts/tests/`, browser e2e in `ts/tests/e2e/`. See `ts/AGENTS.md`.
+- **Clanki native forks:** AnkiConnect `qt/aqt/ankiconnect*.py` +
+  `spec/ankiconnect.md`; Review Heatmap `qt/aqt/review_heatmap*.py`;
+  Simplified/Advanced UI `qt/aqt/ui_split*.py` + `ts/routes/preferences/`;
+  RWKV scheduling glue `qt/aqt/rwkv_scheduler.py` +
+  `rslib/src/scheduler/rwkv*.rs`; branding `qt/aqt/branding.py` +
+  `spec/branding.md`; updates `qt/aqt/update.py` + `spec/updates.md`.
+- **RWKV runtime/kernel:** `rslib/src/rwkv/` is owned by the separate RWKV
+  session; read `rslib/src/rwkv/AGENTS.md` before touching it. Scheduling
+  integration lives in `rslib/src/scheduler/rwkv*.rs`; benchmarks and notes
+  in `docs/rwkv.MD`, `qt/aqt/rwkv_inference/`.
+- **CI, coverage, build:** `.github/workflows/ci.yml` and
+  `.github/actions/` (caches and fast path), `tools/coverage/` (coverage
+  runners, sharding, regression gate), `justfile` and `build/`. Measured
+  performance work follows the protocol in Planned direction item 7.
 
 ## Planned direction
 
