@@ -925,8 +925,10 @@ jobs:
       fail-fast: false
       matrix:
         group:
-          - name: heavy
-            shards: "1/4,2/4"
+          - name: context
+            shards: "1/4"
+          - name: mid
+            shards: "2/4"
           - name: light
             shards: "3/4,4/4"
     env:
@@ -1026,7 +1028,7 @@ jobs:
           if ($failed) { exit 1 }
 
       - name: Save Playwright browser cache
-        if: always() && matrix.group.name == 'heavy' && steps.env.outputs.playwright-cache-hit != 'true' && steps.playwright.outcome == 'success'
+        if: always() && matrix.group.name == 'context' && steps.env.outputs.playwright-cache-hit != 'true' && steps.playwright.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: out/playwright-browsers
