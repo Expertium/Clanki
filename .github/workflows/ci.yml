@@ -1148,7 +1148,6 @@ jobs:
         env:
           NEXTEST_ARGS: ${{ matrix.shard.nextest-args }}
           ONLINE_TESTS: "1"
-          CARGO_NET_OFFLINE: "true"
         run: tools\coverage\coverage-rust.bat
 
       - name: Upload Rust coverage shard
