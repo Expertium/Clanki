@@ -68,6 +68,8 @@ jobs:
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f #v2.0.0
+        with:
+          cache-shared-key: minilints
 
       - name: Install uv
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 #v7
@@ -589,6 +591,24 @@ jobs:
           out/pyenv/Scripts/mypy.exe
           out/pyenv/Scripts/ruff.exe check qt/aqt ftl pylib/tools tools python
 
+      - name: Build pylib
+        if: steps.env.outputs.runtime-cache-hit != 'true'
+        run: tools\ninja pylib
+
+      - name: Run pylib coverage
+        env:
+          ONLINE_TESTS: "1"
+        run: tools\coverage\coverage-py.bat pylib
+
+      - name: Upload pylib coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        with:
+          name: coverage-python-pylib
+          path: |
+            out/coverage/python-pylib/coverage.xml
+            out/coverage/python-pylib/coverage-summary.json
+          retention-days: 1
+
       - name: Stage source-tree manifest (fast path)
         if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.source-changed == 'true'
         shell: bash
@@ -664,72 +684,6 @@ jobs:
         with:
           path: out
           key: build-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
-
-  check-windows-unit:
-    runs-on: windows-latest
-    name: check (windows, unit coverage)
-    timeout-minutes: 30
-    env:
-      CARGO_HOME: D:\cargo-home
-      TEMP: D:\tmp
-      TMP: D:\tmp
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v4
-        with:
-          submodules: false
-
-      - name: Prepare Windows environment
-        id: env
-        uses: ./.github/actions/windows-env
-        with:
-          node-modules: "false"
-          pyenv-cache: "true"
-
-      - name: Setup build environment
-        if: steps.env.outputs.runtime-cache-hit != 'true'
-        uses: ./.github/actions/setup-anki
-        with:
-          msys2: "false"
-          just: "false"
-          components: ""
-
-      - name: Setup Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
-        uses: ./.github/actions/setup-anki
-        with:
-          msys2: "false"
-          just: "false"
-          n2: "false"
-          rust: "false"
-          components: ""
-
-      - name: Rebuild Python environment (fast path)
-        if: steps.env.outputs.runtime-cache-hit == 'true' && steps.env.outputs.pyenv-cache-hit != 'true'
-        shell: bash
-        env:
-          UV_PROJECT_ENVIRONMENT: out/pyenv
-          UV_PYTHON_INSTALL_DIR: out/uv-python
-        run: |
-          rm -rf out/pyenv
-          uv sync --locked --python "$(cat .python-version)" --all-packages --extra qt --extra audio
-
-      - name: Build pylib
-        if: steps.env.outputs.runtime-cache-hit != 'true'
-        run: tools\ninja pylib
-
-      - name: Run pylib coverage
-        env:
-          ONLINE_TESTS: "1"
-        run: tools\coverage\coverage-py.bat pylib
-
-      - name: Upload pylib coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
-        with:
-          name: coverage-python-pylib
-          path: |
-            out/coverage/python-pylib/coverage.xml
-            out/coverage/python-pylib/coverage-summary.json
-          retention-days: 1
 
   check-windows-ts:
     runs-on: windows-latest
@@ -1079,7 +1033,7 @@ jobs:
 
   check-windows-rust-coverage:
     runs-on: windows-latest
-    name: check (windows, rust coverage ${{ matrix.shard.id }}/6)
+    name: check (windows, rust coverage ${{ matrix.shard.id }}/7)
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1089,20 +1043,23 @@ jobs:
             rayon: "4"
             nextest-args: '-E "test(/retention_workload_wrapper_returns_costs/)"'
           - id: 2
-            rayon: "4"
-            nextest-args: '--test-threads=1 -E "test(/lazy_state_reads_match_resident_predictions|batched_retrievability_matches_scalar_query_path/)"'
+            rayon: "1"
+            nextest-args: '-E "test(/lazy_state_reads_match_resident_predictions/)"'
           - id: 3
-            rayon: "4"
-            nextest-args: '--test-threads=1 -E "test(/a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many/)"'
+            rayon: "2"
+            nextest-args: '-E "test(/a_lazy_session_writes_a_complete_checkpoint_chain/)"'
           - id: 4
             rayon: "4"
-            nextest-args: '-E "test(/bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves|bulk_warm_up_matches_sequential|a_schema_4_store_upgrades_without_changing_a_state/)"'
+            nextest-args: '-E "test(/bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves|bulk_warm_up_matches_sequential|a_schema_4_store_upgrades_without_changing_a_state|batched_retrievability_matches_scalar_query_path|curve_retrievability_from_warm_up_matches_predict_many/)"'
           - id: 5
             rayon: "2"
-            nextest-args: '--partition hash:1/2 -E "not test(/retention_workload_wrapper_returns_costs|lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential|a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many|bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves|batched_retrievability_matches_scalar_query_path/)"'
+            nextest-args: '--partition hash:1/3 -E "not test(/retention_workload_wrapper_returns_costs|lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential|a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many|bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves|batched_retrievability_matches_scalar_query_path/)"'
           - id: 6
             rayon: "2"
-            nextest-args: '--partition hash:2/2 -E "not test(/retention_workload_wrapper_returns_costs|lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential|a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many|bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves|batched_retrievability_matches_scalar_query_path/)"'
+            nextest-args: '--partition hash:2/3 -E "not test(/retention_workload_wrapper_returns_costs|lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential|a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many|bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves|batched_retrievability_matches_scalar_query_path/)"'
+          - id: 7
+            rayon: "2"
+            nextest-args: '--partition hash:3/3 -E "not test(/retention_workload_wrapper_returns_costs|lazy_state_reads_match_resident_predictions|a_schema_4_store_upgrades_without_changing_a_state|bulk_warm_up_matches_sequential|a_lazy_session_writes_a_complete_checkpoint_chain|curve_retrievability_from_warm_up_matches_predict_many|bulk_warm_up_curve_values_match_sequential_over_a_batch|an_older_tags_curve_sources_go_a_part_per_write|bulk_warm_up_chunked_calls_match_sequential|curve_day_sums_from_warm_up_are_the_stored_curves|batched_retrievability_matches_scalar_query_path/)"'
     env:
       CARGO_HOME: D:\cargo-home
       TEMP: D:\tmp
@@ -1152,7 +1109,7 @@ jobs:
         env:
           NEXTEST_ARGS: ${{ matrix.shard.nextest-args }}
           ONLINE_TESTS: "1"
-          RAYON_NUM_THREADS: "4"
+          CARGO_NET_OFFLINE: "true"
         run: tools\coverage\coverage-rust.bat
 
       - name: Upload Rust coverage shard
@@ -1223,7 +1180,7 @@ jobs:
   check-windows-coverage:
     name: check (windows, coverage reports)
     needs:
-      - check-windows-unit
+      - check-windows-build
       - check-windows-ts
       - check-windows-qt
       - check-windows-rust-coverage
@@ -1267,7 +1224,7 @@ jobs:
           mv out/coverage-downloads/coverage-typescript out/coverage/typescript
           mv out/coverage-downloads/coverage-python-pylib out/coverage/python-pylib
           mv out/coverage-downloads/coverage-python-qt out/coverage/python-qt
-          for shard in 1 2 3 4 5 6; do
+          for shard in 1 2 3 4 5 6 7; do
             mv "out/coverage-downloads/coverage-rust-$shard" "out/coverage/rust/shard-$shard"
           done
 
