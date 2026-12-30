@@ -2,21 +2,27 @@
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """Write the JSON and XML coverage reports and enforce the coverage threshold.
 
-Generating both reports in one process avoids loading the coverage data and
-source files twice, and reading the total from the JSON report avoids a third
+Writing both reports in one process avoids loading the coverage data and source
+files twice, merging parallel worker files in the same process avoids spawning
+`coverage combine`, and reading the total from the JSON report avoids a third
 analysis pass for the terminal summary.
 """
 
 import json
 import sys
+from pathlib import Path
 
 from coverage import Coverage
 
 
 def main() -> int:
     data_file, outdir, threshold = sys.argv[1], sys.argv[2], float(sys.argv[3])
-    cov = Coverage(data_file=data_file)
-    cov.load()
+    data_path = Path(data_file)
+    cov = Coverage(data_file=str(data_path))
+    if any(data_path.parent.glob(data_path.name + ".*")):
+        cov.combine([str(data_path.parent)])
+    else:
+        cov.load()
     summary_path = f"{outdir}/coverage-summary.json"
     cov.json_report(outfile=summary_path)
     cov.xml_report(outfile=f"{outdir}/coverage.xml")

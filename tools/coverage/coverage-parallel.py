@@ -160,14 +160,14 @@ def worker_command(
     ]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tests", type=Path, required=True)
     parser.add_argument("--source", required=True)
     parser.add_argument("--data-file", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--exclude-test", action="append", default=[])
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     base = args.data_file
     base.parent.mkdir(parents=True, exist_ok=True)
@@ -233,25 +233,6 @@ def main() -> int:
             handle.close()
         if failed:
             return 1
-
-    combine = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "coverage",
-            "combine",
-            f"--data-file={base}",
-            str(base.parent),
-        ],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if combine.returncode != 0:
-        sys.stdout.write(combine.stdout)
-        sys.stderr.write(combine.stderr)
-        return combine.returncode
     return 0
 
 
