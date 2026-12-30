@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from types import ModuleType
 
+import pytest
 from pytest import MonkeyPatch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +67,7 @@ def test_pending_manifest_promotes_only_on_request(
     monkeypatch.chdir(tmp_path)
     pending = tmp_path / "out/source-tree-manifest.pending.json"
     manifest = tmp_path / "out/source-tree-manifest.json"
+    legacy_manifest = tmp_path / "out/.source-tree-manifest.json"
     pending.parent.mkdir(parents=True)
     pending.write_text('{"a.rs":"123"}', encoding="utf-8")
 
@@ -73,3 +75,17 @@ def test_pending_manifest_promotes_only_on_request(
 
     assert not pending.exists()
     assert manifest.read_text(encoding="utf-8") == '{"a.rs":"123"}'
+    assert legacy_manifest.read_text(encoding="utf-8") == '{"a.rs":"123"}'
+
+
+def test_clean_working_tree_check_accepts_clean_and_rejects_dirty(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(normalize_mtimes, "git", lambda *args, **kwargs: b"")
+    normalize_mtimes.ensure_clean_working_tree()
+
+    monkeypatch.setattr(
+        normalize_mtimes, "git", lambda *args, **kwargs: b" M file.py\n"
+    )
+    with pytest.raises(SystemExit, match="clean working tree"):
+        normalize_mtimes.ensure_clean_working_tree()

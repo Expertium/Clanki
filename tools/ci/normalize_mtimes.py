@@ -40,6 +40,16 @@ def git(*args: str, cwd: str | None = None) -> bytes:
     return subprocess.check_output(["git", *args], cwd=cwd)
 
 
+def ensure_clean_working_tree() -> None:
+    """Refuse to trust committed hashes when tracked files are modified locally."""
+    status = git("status", "--porcelain", "--untracked-files=no").decode().strip()
+    if status:
+        raise SystemExit(
+            "normalize_mtimes requires a clean working tree; "
+            f"tracked files differ from HEAD:\n{status}"
+        )
+
+
 def tracked_tree() -> dict[str, str]:
     tree: dict[str, str] = {}
     output = git("ls-tree", "-r", "-z", "HEAD")
@@ -226,6 +236,7 @@ def promote_manifest() -> None:
 
 
 def main() -> None:
+    ensure_clean_working_tree()
     current = tracked_tree()
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     previous = None

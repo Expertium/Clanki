@@ -23,8 +23,7 @@ def parse(path: Path) -> dict[str, dict[str, Any]]:
     for raw in path.read_text().splitlines():
         line = raw.strip()
         if line.startswith("SF:"):
-            current = {"da": {}, "fn": {}, "br": {}}
-            files[line[3:]] = current
+            current = files.setdefault(line[3:], {"da": {}, "fn": {}, "br": {}})
         elif line.startswith("DA:") and current is not None:
             line_no, hits = line[3:].split(",")[:2]
             key = int(line_no)
