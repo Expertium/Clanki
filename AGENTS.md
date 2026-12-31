@@ -558,6 +558,10 @@ intervals and queue) plus property tests are a genuinely strong behavior lock.
 
 # Pull requests
 
+- **After three review rounds, rethink the approach** (Andrew, 2026-12-31):
+  stop adding incremental patches. Re-read the whole PR and look for a
+  different approach or implementation, then rewrite it or propose the new
+  design instead of another patch.
 - The body follows `PR_TEMPLATE.md`; GitHub fills in
   `.github/pull_request_template.md`, which holds the same text (keep the two
   in step). Do not use the upstream Anki checklist ("Linked issue", "How to
