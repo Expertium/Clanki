@@ -123,11 +123,12 @@ def test_popup_from_api_view_has_no_api_access(
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
     opener._kind = AnkiWebViewKind.EDITOR
     monkeypatch.setattr(webview, "_POPUP_WINDOWS", set())
+    monkeypatch.setattr(webview, "_is_internal_url", lambda _url: True)
 
     def _page() -> _FakePage:
         return _FakePage()
 
-    opener.page = _page  # type: ignore[method-assign]
+    monkeypatch.setattr(opener, "page", _page)
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
     popup_url = "http://127.0.0.1/_anki/pages/popup"
     request = type(
@@ -190,34 +191,43 @@ def test_popup_from_non_api_view_keeps_opener_kind(
     assert popup.visible is True
 
 
-def test_api_popup_without_new_window_requested_does_not_open_blank_window(
+def test_api_popup_outside_the_app_uses_the_scheme_handler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Qt < 6.4 lacks newWindowRequested: createWindow() returns None instead
-    of a blank cross-profile window. Intercepted clicks still open with their
-    destination through POPUP_COMMAND."""
-    created: list[AnkiWebViewKind] = []
+    """A non-internal popup URL (for example mailto:) goes through the shared
+    URL-scheme prompt instead of opening in an app webview."""
+    from aqt import url_schemes
 
-    class _FakeWebView:
-        def __init__(self, kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT) -> None:
-            created.append(kind)
-
+    opened: list[Any] = []
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
     opener._kind = AnkiWebViewKind.EDITOR
+    monkeypatch.setattr(webview, "_is_internal_url", lambda _url: False)
 
-    def _page() -> object:
-        return object()
+    def _record_scheme(url: str) -> None:
+        opened.append(url)
 
-    opener.page = _page  # type: ignore[method-assign]
-    monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
+    monkeypatch.setattr(url_schemes, "open_url_if_supported_scheme", _record_scheme)
 
-    assert opener.createWindow(None) is None
-    assert created == []
+    def _unexpected_popup(**_kwargs: Any) -> Any:
+        raise AssertionError("no popup expected")
+
+    monkeypatch.setattr(webview, "AnkiWebView", _unexpected_popup)
+    request = type(
+        "_Request",
+        (),
+        {
+            "requestedUrl": lambda self: "mailto:user@example.com",
+            "requestedGeometry": lambda self: None,
+        },
+    )()
+    opener._open_api_popup(request)
+    assert opened == ["mailto:user@example.com"]
 
 
-def test_setup_popup_handler_connects_only_api_views() -> None:
-    """The constructor handler connects newWindowRequested only for API views
-    whose page provides the Qt 6.4+ signal."""
+def test_setup_popup_handler_connects_only_api_views(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The constructor handler connects newWindowRequested only for API views."""
 
     class _Signal:
         def __init__(self) -> None:
@@ -242,15 +252,6 @@ def test_setup_popup_handler_connects_only_api_views() -> None:
         def _page(page: _Page = page) -> _Page:
             return page
 
-        opener.page = _page  # type: ignore[method-assign]
+        monkeypatch.setattr(opener, "page", _page)
         opener._setup_popup_handler()
         assert bool(page.newWindowRequested.slots) is expected
-
-    opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
-    opener._kind = AnkiWebViewKind.EDITOR
-
-    def _old_qt_page() -> object:
-        return object()
-
-    opener.page = _old_qt_page  # type: ignore[method-assign]
-    opener._setup_popup_handler()

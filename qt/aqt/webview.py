@@ -79,7 +79,6 @@ class AnkiWebViewKind(Enum):
     PREFERENCES = "preferences"
 
 
-POPUP_COMMAND = "clankiOpenPopup:"
 _POPUP_WINDOWS: set[Any] = set()
 
 
@@ -154,16 +153,6 @@ def _create_bridge_script() -> QWebEngineScript:
             // page before cannot count for the next one (AnkiWebView._setHtml)
             var clankiLoad = new URLSearchParams(window.location.search).get("load");
             pycmd(clankiLoad ? "domDone:" + clankiLoad : "domDone");
-            document.addEventListener("click", function (evt) {
-                var target = evt.target;
-                var link = target && target.closest ? target.closest("a[href], area[href]") : null;
-                if (!link) return;
-                var linkTarget = (link.target || "").toLowerCase();
-                if (!linkTarget || linkTarget === "_self" || linkTarget === "_top" || linkTarget === "_parent") return;
-                evt.preventDefault();
-                pycmd("clankiOpenPopup:" + link.href);
-            }, true);
-            
     """
         + READY_JS
         + """
@@ -709,23 +698,15 @@ class AnkiWebView(QWebEngineView):
         self._disable_zoom = True
 
     def _setup_popup_handler(self) -> None:
-        if self._kind in _API_ACCESS_KINDS and hasattr(
-            self.page(), "newWindowRequested"
-        ):
+        if self._kind in _API_ACCESS_KINDS:
             qconnect(self.page().newWindowRequested, self._open_api_popup)
 
     def createWindow(
         self, windowType: QWebEnginePage.WebWindowType
     ) -> QWebEngineView | None:
-        # Links and window.open() are intercepted by the injected bridge script
-        # (POPUP_COMMAND), which works on every supported Qt version and can
-        # load into a non-API profile. The Qt callback is the fallback for
-        # requests that bypass that script.
         if self._kind in _API_ACCESS_KINDS:
-            # Return None so Qt emits newWindowRequested where supported, which
-            # _open_api_popup() handles in a non-API profile. On Qt < 6.4 the
-            # injected link/window.open interception is the supported path;
-            # returning None still avoids showing a blank cross-profile window.
+            # Return None so Qt emits newWindowRequested with the URL, which
+            # _open_api_popup() opens in a non-API profile.
             return None
         # A non-API opener keeps its own non-API profile/failure domain:
         # Qt silently drops the popup URL when the popup uses a different
@@ -735,7 +716,7 @@ class AnkiWebView(QWebEngineView):
         popup.show()
         return popup
 
-    def _show_popup(self, url: QUrl, geometry: Any | None = None) -> AnkiWebView:
+    def _show_popup(self, url: Any, geometry: Any | None = None) -> AnkiWebView:
         popup_kind = (
             AnkiWebViewKind.DEFAULT if self._kind in _API_ACCESS_KINDS else self._kind
         )
@@ -749,19 +730,17 @@ class AnkiWebView(QWebEngineView):
         popup.show()
         return popup
 
-    def _open_popup_url(self, url: str) -> None:
-        qurl = QUrl(url)
-        if not _is_internal_url(qurl):
-            if qurl.scheme() in ("http", "https"):
-                openLink(url)
-            return
-        self._show_popup(qurl)
-
     def _open_api_popup(self, request: QWebEngineNewWindowRequest) -> None:
         # A popup from an API-enabled view must not inherit its API access.
         # The default kind uses the non-API profile; load the URL explicitly
         # because Qt cannot hand a popup to a different profile.
-        self._show_popup(request.requestedUrl(), request.requestedGeometry())
+        url = request.requestedUrl()
+        if not _is_internal_url(url):
+            from aqt.url_schemes import open_url_if_supported_scheme
+
+            open_url_if_supported_scheme(url)
+            return
+        self._show_popup(url, request.requestedGeometry())
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:
@@ -1379,8 +1358,7 @@ html {{ {font} }}
             # after domDone and so after the actions it ran: a held page is
             # shown after them (a scroll to the old position, for one)
             page_reveal().page_ready(self, cmd.removeprefix(READY_COMMAND))
-        elif cmd.startswith(POPUP_COMMAND):
-            self._open_popup_url(cmd.removeprefix(POPUP_COMMAND))
+
         else:
             handled, result = gui_hooks.webview_did_receive_js_message(
                 (False, None), cmd, self._bridge_context
