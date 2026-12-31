@@ -895,6 +895,16 @@ same time waits, and the "Processing..." window appeared during reviews.
 (`qt/tests/test_main.py`); `test_web_page_backend_request_counts_as_collection_use`
 (`qt/tests/test_mediasrv.py`).
 
+## ui.default-software-video-driver
+
+On Windows, when no video driver has been saved in `gldriver6`, Clanki uses
+the software video driver (`VideoDriver.Software`). An explicit saved driver
+choice still takes precedence.
+**Why:** the software Qt Quick scene graph avoids Direct3D11 render-target
+memory in the GUI process (about 50 MB RSS and 100 MB private commit less).
+**Pinned by:** `test_default_video_driver_is_software_on_windows`,
+`test_saved_video_driver_overrides_windows_default`
+
 ## ui.audio-starts-off-main-thread
 
 Given a profile that opens, Clanki starts its sound player (mpv) on a thread

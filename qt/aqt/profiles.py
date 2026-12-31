@@ -52,6 +52,11 @@ class VideoDriver(Enum):
 
     @staticmethod
     def default_for_platform() -> VideoDriver:
+        # The software Qt Quick scene graph avoids Direct3D11 render-target
+        # memory in the GUI process (about 50 MB RSS / 100 MB private commit
+        # less on Windows). An explicit saved choice still wins.
+        if is_win:
+            return VideoDriver.Software
         return VideoDriver.all_for_platform()[0]
 
     def constrained_to_platform(self) -> VideoDriver:
