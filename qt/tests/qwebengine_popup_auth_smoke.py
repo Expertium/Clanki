@@ -263,6 +263,10 @@ def _check(
     else:
         if popup.kind is not scenario.popup_kind:
             errors.append(f"popup kind is {popup.kind}, expected {scenario.popup_kind}")
+        if not popup.isVisible():
+            errors.append("popup window is not visible")
+        if not popup.isWindow():
+            errors.append("popup is not a top-level window")
         opener_profile = opener.page().profile()
         popup_profile = popup.page().profile()
         if opener_profile is not _profile_cache.get(scenario.opener_profile_key):

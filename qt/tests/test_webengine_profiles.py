@@ -76,6 +76,17 @@ def test_popup_from_api_view_has_no_api_access(
     monkeypatch.setattr(webview, "_profile_cache", {})
     created: list[Any] = []
 
+    class _Signal:
+        def __init__(self) -> None:
+            self.slots: list[Any] = []
+
+        def connect(self, slot: Any) -> None:
+            self.slots.append(slot)
+
+        def emit(self) -> None:
+            for slot in self.slots:
+                slot()
+
     class _FakeWebView:
         def __init__(
             self,
@@ -85,20 +96,51 @@ def test_popup_from_api_view_has_no_api_access(
             self.parent = parent
             self.kind = kind
             self.loaded_urls: list[Any] = []
+            self.visible = False
+            self.geometry: Any = None
+            self.destroyed = _Signal()
             created.append(self)
 
         def load(self, url: Any) -> None:
             self.loaded_urls.append(url)
 
+        def show(self) -> None:
+            self.visible = True
+
+        def setAttribute(self, attribute: Any) -> None:
+            self.attribute = attribute
+
+        def setGeometry(self, geometry: Any) -> None:
+            self.geometry = geometry
+
+    class _FakePage:
+        newWindowRequested = object()
+
+    class _EmptyGeometry:
+        def isEmpty(self) -> bool:
+            return True
+
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
     opener._kind = AnkiWebViewKind.EDITOR
+    opener._popup_windows = set()
+
+    def _page() -> _FakePage:
+        return _FakePage()
+
+    opener.page = _page  # type: ignore[method-assign]
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
     popup_url = "http://127.0.0.1/_anki/pages/popup"
+    request = type(
+        "_Request",
+        (),
+        {
+            "requestedUrl": lambda self: popup_url,
+            "requestedGeometry": lambda self: _EmptyGeometry(),
+        },
+    )()
 
     assert opener.createWindow(None) is None
-    opener._open_api_popup(
-        type("_Request", (), {"requestedUrl": lambda self: popup_url})()
-    )
+    opener._open_api_popup(request)
 
     page = webview.AnkiWebPage.__new__(webview.AnkiWebPage)
     popup_profile = _profile(page, created[0].kind)
@@ -107,8 +149,12 @@ def test_popup_from_api_view_has_no_api_access(
 
     assert len(created) == 1
     assert created[0].kind is AnkiWebViewKind.DEFAULT
-    assert created[0].parent is opener
+    assert created[0].parent is None
     assert created[0].loaded_urls == [popup_url]
+    assert created[0].visible is True
+    assert created[0] in opener._popup_windows
+    created[0].destroyed.emit()
+    assert created[0] not in opener._popup_windows
     assert editor_profile.interceptor[1] is True
     assert popup_profile.interceptor[1] is False
     assert popup_profile is not editor_profile
@@ -126,10 +172,43 @@ def test_popup_from_non_api_view_keeps_opener_kind(
     class _FakeWebView:
         def __init__(self, kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT) -> None:
             created.append(kind)
+            self.visible = False
+
+        def setAttribute(self, attribute: Any) -> None:
+            self.attribute = attribute
+
+        def show(self) -> None:
+            self.visible = True
 
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
     opener._kind = AnkiWebViewKind.MAIN
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
 
-    assert isinstance(opener.createWindow(None), _FakeWebView)
+    popup = opener.createWindow(None)
+    assert isinstance(popup, _FakeWebView)
     assert created == [AnkiWebViewKind.MAIN]
+    assert popup.visible is True
+
+
+def test_api_popup_without_new_window_requested_stays_non_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Qt < 6.4 lacks newWindowRequested; the fallback still opens the popup
+    with the non-API default kind instead of raising AttributeError."""
+    created: list[AnkiWebViewKind] = []
+
+    class _FakeWebView:
+        def __init__(self, kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT) -> None:
+            created.append(kind)
+
+    opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
+    opener._kind = AnkiWebViewKind.EDITOR
+
+    def _page() -> object:
+        return object()
+
+    opener.page = _page  # type: ignore[method-assign]
+    monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
+
+    assert isinstance(opener.createWindow(None), _FakeWebView)
+    assert created == [AnkiWebViewKind.DEFAULT]

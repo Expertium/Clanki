@@ -634,7 +634,8 @@ class AnkiWebView(QWebEngineView):
             _spare_page.take(kind, self._onBridgeCmd, self)
             or AnkiWebPage(self._onBridgeCmd, kind, self)
         )
-        if kind in _API_ACCESS_KINDS:
+        self._popup_windows: set[AnkiWebView] = set()
+        if kind in _API_ACCESS_KINDS and hasattr(self.page(), "newWindowRequested"):
             qconnect(self.page().newWindowRequested, self._open_api_popup)
         # reduce flicker
         self.page().setBackgroundColor(theme_manager.qcolor(colors.CANVAS))
@@ -700,20 +701,34 @@ class AnkiWebView(QWebEngineView):
     ) -> QWebEngineView | None:
         # Intercept opening a new window (hrefs with target="_blank").
         if self._kind in _API_ACCESS_KINDS:
-            # Return None so Qt emits newWindowRequested, which
-            # _open_api_popup() handles in a non-API profile.
-            return None
+            if hasattr(self.page(), "newWindowRequested"):
+                # Return None so Qt emits newWindowRequested, which
+                # _open_api_popup() handles in a non-API profile.
+                return None
+            # Qt < 6.4 has no newWindowRequested signal. Still keep the popup
+            # out of the API profile.
+            return AnkiWebView(kind=AnkiWebViewKind.DEFAULT)
         # A non-API opener keeps its own non-API profile/failure domain:
         # Qt silently drops the popup URL when the popup uses a different
         # profile. API access cannot leak because the opener has none.
-        return AnkiWebView(kind=self._kind)
+        popup = AnkiWebView(kind=self._kind)
+        popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        popup.show()
+        return popup
 
     def _open_api_popup(self, request: QWebEngineNewWindowRequest) -> None:
         # A popup from an API-enabled view must not inherit its API access.
         # The default kind uses the non-API profile; load the URL explicitly
         # because Qt cannot hand a popup to a different profile.
-        popup = AnkiWebView(parent=self, kind=AnkiWebViewKind.DEFAULT)
+        popup = AnkiWebView()
+        self._popup_windows.add(popup)
+        qconnect(popup.destroyed, lambda: self._popup_windows.discard(popup))
+        popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        geometry = request.requestedGeometry()
+        if not geometry.isEmpty():
+            popup.setGeometry(geometry)
         popup.load(request.requestedUrl())
+        popup.show()
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:
