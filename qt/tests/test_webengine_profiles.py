@@ -60,21 +60,38 @@ def test_webviews_are_grouped_by_failure_domain(
     assert editor.interceptor[1] is True
 
 
-def test_popup_window_keeps_the_openers_profile(
+def test_popup_from_api_view_has_no_api_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """target="_blank" popups must open in the opener's profile group, not the
-    default one, so a popup stays in the same failure domain as its opener."""
-    created: list[AnkiWebViewKind | None] = []
+    """A target="_blank" popup from an API-enabled view must not inherit the
+    opener's authenticated profile. It opens in the non-API default group,
+    which is a separate renderer from main, toolbars, card previews and API
+    views."""
+    monkeypatch.setattr(webview, "QWebEngineProfile", _FakeProfile)
+    monkeypatch.setattr(
+        webview,
+        "AuthInterceptor",
+        lambda profile, api_enabled: (profile, api_enabled),
+    )
+    monkeypatch.setattr(webview, "_profile_cache", {})
+    created: list[AnkiWebViewKind] = []
 
     class _FakeWebView:
-        def __init__(self, kind: AnkiWebViewKind | None = None) -> None:
+        def __init__(self, kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT) -> None:
             created.append(kind)
 
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
-    opener._kind = AnkiWebViewKind.PREVIEWER
+    opener._kind = AnkiWebViewKind.EDITOR
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
 
     opener.createWindow(None)
+    page = webview.AnkiWebPage.__new__(webview.AnkiWebPage)
+    popup_profile = _profile(page, created[0])
+    editor_profile = _profile(page, AnkiWebViewKind.EDITOR)
+    main_profile = _profile(page, AnkiWebViewKind.MAIN)
 
-    assert created == [AnkiWebViewKind.PREVIEWER]
+    assert created == [AnkiWebViewKind.DEFAULT]
+    assert editor_profile.interceptor[1] is True
+    assert popup_profile.interceptor[1] is False
+    assert popup_profile is not editor_profile
+    assert popup_profile is not main_profile
