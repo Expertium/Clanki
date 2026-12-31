@@ -25,6 +25,6 @@ def test_saved_video_driver_overrides_windows_default(
     monkeypatch.setattr(profiles, "is_win", True)
     manager = profiles.ProfileManager.__new__(profiles.ProfileManager)
     manager.base = str(tmp_path)
-    (tmp_path / "gldriver6").write_text(VideoDriver.Direct3D.value, encoding="utf8")
+    manager.set_video_driver(VideoDriver.Direct3D)
 
     assert manager.video_driver() == VideoDriver.Direct3D
