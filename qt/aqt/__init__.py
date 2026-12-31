@@ -767,6 +767,24 @@ def setupGL(pm: aqt.profiles.ProfileManager, driver: VideoDriver | None = None) 
         QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Direct3D11)
 
 
+# The toolbars share one renderer instead of one ~70-95 MB renderer each,
+# and QtWebEngine rasterizes on the CPU instead of running an in-process GPU
+# service (~40 MB private in the main process). Webviews are grouped by
+# failure domain in webview.py, so a card script does not share a renderer
+# with the toolbars or the main window. On the profiled profile this cut the
+# app's working set by ~76 MB and private memory by ~58 MB.
+LOW_MEMORY_WEBENGINE_FLAGS = ("--process-per-site", "--disable-gpu")
+
+
+def add_webengine_chromium_flags(*flags: str) -> None:
+    """Adds the given flags to QTWEBENGINE_CHROMIUM_FLAGS, without duplicates."""
+    current = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
+    for flag in flags:
+        if flag not in current:
+            current.append(flag)
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(current)
+
+
 PROFILE_CODE = os.environ.get("ANKI_PROFILE_CODE")
 
 # How long a thread may run Python before another thread that wants the GIL
@@ -815,6 +833,10 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
 
     if argv is None:
         argv = sys.argv
+
+    # An explicit QTWEBENGINE_CHROMIUM_FLAGS is a user override: leave it alone
+    # rather than appending the low-memory defaults to it.
+    user_set_webengine_flags = "QTWEBENGINE_CHROMIUM_FLAGS" in os.environ
 
     # parse args
     opts, args = parseArgs(argv)
@@ -895,6 +917,13 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
     # keyboard.
     if is_win and "QT_QPA_PLATFORM" not in os.environ:
         os.environ["QT_QPA_PLATFORM"] = "windows:altgr"
+
+    # Toolbars share one renderer (card content keeps its own, see _profile_group
+    # in webview.py) and QtWebEngine rasterizes on the CPU; the Chromium flags
+    # must be set before the app is created. An explicit
+    # QTWEBENGINE_CHROMIUM_FLAGS is the user's override.
+    if not user_set_webengine_flags:
+        add_webengine_chromium_flags(*LOW_MEMORY_WEBENGINE_FLAGS)
 
     # create the app
     QCoreApplication.setApplicationName(application_name())

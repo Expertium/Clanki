@@ -165,8 +165,23 @@ def _create_bridge_script() -> QWebEngineScript:
 
 _bridge_script = _create_bridge_script()
 
-_profile_with_api_access: QWebEngineProfile | None = None
-_profile_without_api_access: QWebEngineProfile | None = None
+# One cached off-the-record profile per failure domain. Under
+# --process-per-site, Chromium runs pages of one profile and site in a single
+# renderer, so a card script that hangs or crashes a card-preview renderer
+# does not take the toolbars or the main window with it.
+_profile_cache: dict[str, QWebEngineProfile] = {}
+
+
+def _profile_group(kind: AnkiWebViewKind, have_api_access: bool) -> str:
+    if have_api_access:
+        return "api"
+    if kind is AnkiWebViewKind.MAIN:
+        return "main"
+    if kind in (AnkiWebViewKind.TOP_TOOLBAR, AnkiWebViewKind.BOTTOM_TOOLBAR):
+        return "toolbars"
+    if kind in (AnkiWebViewKind.PREVIEWER, AnkiWebViewKind.CARD_LAYOUT):
+        return "card_previews"
+    return "no_api"
 
 
 def _js_dialog(
@@ -207,24 +222,14 @@ class AnkiWebPage(QWebEnginePage):
             AnkiWebViewKind.PREFERENCES,
         )
 
-        global _profile_with_api_access, _profile_without_api_access
-
-        # Use cached profile if available
-        if have_api_access and _profile_with_api_access is not None:
-            return _profile_with_api_access
-        elif not have_api_access and _profile_without_api_access is not None:
-            return _profile_without_api_access
-
-        # Create a new profile if not cached
-        profile = QWebEngineProfile()
-
-        interceptor = AuthInterceptor(profile, api_enabled=have_api_access)
-        profile.setUrlRequestInterceptor(interceptor)
-        if have_api_access:
-            _profile_with_api_access = profile
-        else:
-            _profile_without_api_access = profile
-
+        group = _profile_group(kind, have_api_access)
+        profile = _profile_cache.get(group)
+        if profile is None:
+            profile = QWebEngineProfile()
+            profile.setUrlRequestInterceptor(
+                AuthInterceptor(profile, api_enabled=have_api_access)
+            )
+            _profile_cache[group] = profile
         return profile
 
     def _setupBridge(self) -> None:
@@ -686,9 +691,10 @@ class AnkiWebView(QWebEngineView):
         self._disable_zoom = True
 
     def createWindow(self, windowType: QWebEnginePage.WebWindowType) -> QWebEngineView:
-        # intercept opening a new window (hrefs
-        # with target="_blank") and return view
-        return AnkiWebView()
+        # Intercept opening a new window (hrefs with target="_blank") and
+        # return a view. Keeping the opener's kind puts the popup in the same
+        # profile (failure domain) instead of the shared default one.
+        return AnkiWebView(kind=self._kind)
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:

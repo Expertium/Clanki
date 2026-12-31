@@ -55,7 +55,11 @@ def _patch_startup(
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setenv("QT_SCALE_FACTOR", "0")
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    # Record the absence so teardown removes the variable _run sets.
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "")
+    monkeypatch.delenv("WAYLAND_DISPLAY")
     monkeypatch.setattr(aqt.sys, "setswitchinterval", lambda _value: None)
     monkeypatch.setattr(aqt, "is_portable", lambda: False)
     monkeypatch.setattr(aqt, "ProfileManager", _FakeProfileManager)
@@ -97,6 +101,7 @@ def _patch_startup(
                     "AnkiApp",
                     os.environ.get("QT_SCALE_FACTOR"),
                     os.environ.get("QT_QPA_PLATFORM"),
+                    os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS"),
                 )
             )
             self.safeMode = app_safe_mode
@@ -126,7 +131,51 @@ def test_safe_mode_selects_the_software_driver_before_app_creation(
 
     assert events == [
         ("setupGL", VideoDriver.Software),
-        ("AnkiApp", "100", "offscreen"),
+        (
+            "AnkiApp",
+            "100",
+            "offscreen",
+            " ".join(aqt.LOW_MEMORY_WEBENGINE_FLAGS),
+        ),
+    ]
+
+
+def test_webengine_flags_are_set_before_app_creation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Chromium flags must be in the environment when AnkiApp (and
+    QtWebEngine) starts: setting them afterwards leaves the app with three
+    renderer processes and the GPU service."""
+    events: list[Any] = []
+    _patch_startup(monkeypatch, events)
+
+    aqt._run(["clanki"], exec=False)
+
+    app_events = [event for event in events if event[0] == "AnkiApp"]
+    assert app_events == [
+        (
+            "AnkiApp",
+            "100",
+            "offscreen",
+            " ".join(aqt.LOW_MEMORY_WEBENGINE_FLAGS),
+        )
+    ]
+
+
+def test_webengine_flags_respect_an_explicit_user_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A preset QTWEBENGINE_CHROMIUM_FLAGS belongs to the user: the low-memory
+    defaults must not be appended to it."""
+    events: list[Any] = []
+    _patch_startup(monkeypatch, events)
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--remote-debugging-port=9222")
+
+    aqt._run(["clanki"], exec=False)
+
+    app_events = [event for event in events if event[0] == "AnkiApp"]
+    assert app_events == [
+        ("AnkiApp", "100", "offscreen", "--remote-debugging-port=9222")
     ]
 
 
@@ -150,7 +199,12 @@ def test_shift_safe_mode_reconfigures_the_driver_after_app_creation(
 
     assert events == [
         ("setupGL", VideoDriver.OpenGL),
-        ("AnkiApp", "100", "offscreen"),
+        (
+            "AnkiApp",
+            "100",
+            "offscreen",
+            " ".join(aqt.LOW_MEMORY_WEBENGINE_FLAGS),
+        ),
         ("setupGL", VideoDriver.Software),
     ]
 
