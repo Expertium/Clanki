@@ -751,12 +751,13 @@ class AnkiWebView(QWebEngineView):
             open_url_if_supported_scheme(url)
             return
         # Blank popups need the opener's profile because Qt hands their
-        # initial document over with request.openIn(). Blank documents are
-        # same-origin with the opener and inherit its request context. URL and
-        # data popups navigate on their own, so they use the non-API default
+        # initial document over with request.openIn(). That document is
+        # same-origin with the opener and inherits its request context,
+        # including API authorization when the opener has it. URL and data
+        # popups navigate on their own, so they use the non-API default
         # profile and renderer, which a crash cannot share with the opener.
-        # The popup is created with api_access=False so it never enables API
-        # authorization in either case.
+        # The popup page is created with api_access=False so it never enables
+        # API authorization of its own in either case.
         popup_profile = (
             page.profile()
             if is_blank

@@ -329,7 +329,10 @@ def _check_blank(
         _expect(errors, opener_api is expects_opener_auth, "opener API mismatch")
         popup = _find_popup(app, opener)
         _expect(errors, "blank-popup" in auth, "blank popup script did not run")
-        # Initial about:blank inherits opener request context; it is same-origin.
+        # Initial about:blank is same-origin with the opener and inherits its
+        # request context: API openers' blank popups share the opener's access,
+        # non-API openers' blank popups are unauthenticated. The popup page
+        # itself has no API interceptor.
         _expect(errors, auth.get("blank-popup") == expected, "blank auth")
         if popup is None:
             errors.append("window.open did not create a popup")
