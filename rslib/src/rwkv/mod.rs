@@ -1553,11 +1553,15 @@ insert into segments (
         )
         .map_err(state_cache_store_error)?;
         validate_state_cache_store(&connection, store_generation)?;
-        let runtime_state = connection
+        let (features, curves) = connection
             .query_row(
                 "select runtime_state from segments where id = ?",
                 [segment_id],
-                |row| row.get::<_, Vec<u8>>(0),
+                |row| {
+                    let runtime_state = row.get_ref(0)?.as_blob()?;
+                    read_runtime_cache_state(runtime_state, self.max_interval_days, self.model.ids)
+                        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
+                },
             )
             .optional()
             .map_err(state_cache_store_error)?
@@ -1603,9 +1607,6 @@ insert into segments (
             card: index.card,
             note: index.note,
         });
-        let (features, curves) =
-            read_runtime_cache_state(&runtime_state, self.max_interval_days, self.model.ids)?;
-
         self.warm_up_states = warm_up_states;
         self.features = features;
         self.curves = curves;
@@ -2346,7 +2347,10 @@ fn predict_retrievability_many_after_reviews_for_identity(
 }
 
 /// The magic of the runtime state `write_runtime_cache_state` writes.
-const RUNTIME_CACHE_STATE_MAGIC: &[u8] = b"ARWKVPROCSTATE4";
+const RUNTIME_CACHE_STATE_MAGIC: &[u8] = b"ARWKVPROCSTATE5";
+/// The runtime state whose curves also carried unused `ahead_logits`. It is
+/// still read: that vector is skipped.
+const RUNTIME_CACHE_STATE_MAGIC_WITH_AHEAD: &[u8] = b"ARWKVPROCSTATE4";
 /// The runtime state before the curves carried their S90 (the format of
 /// spec sched.rwkv-id-codes, which no longer saves the id codes). It is
 /// still read: each S90 is then found when it is first asked for (spec
@@ -2361,14 +2365,30 @@ const RUNTIME_CACHE_STATE_MAGIC_WITHOUT_S90: &[u8] = b"ARWKVPROCSTATE3";
 /// SHA-256 and rebuilds it).
 const STORED_CURVE_S90_KERNEL: u32 = 1;
 
-/// Reads the magic of a runtime state: true when its curves carry their
-/// S90 (the current format), false for the format before it.
-fn read_runtime_cache_state_magic(cursor: &mut Cursor<'_>) -> io::Result<bool> {
+#[derive(Clone, Copy)]
+struct RuntimeCacheStateFormat {
+    with_s90: bool,
+    with_ahead: bool,
+}
+
+/// Reads the magic of a runtime state.
+fn read_runtime_cache_state_magic(cursor: &mut Cursor<'_>) -> io::Result<RuntimeCacheStateFormat> {
     let found = cursor.bytes(RUNTIME_CACHE_STATE_MAGIC.len())?;
     if found == RUNTIME_CACHE_STATE_MAGIC {
-        Ok(true)
+        Ok(RuntimeCacheStateFormat {
+            with_s90: true,
+            with_ahead: false,
+        })
+    } else if found == RUNTIME_CACHE_STATE_MAGIC_WITH_AHEAD {
+        Ok(RuntimeCacheStateFormat {
+            with_s90: true,
+            with_ahead: true,
+        })
     } else if found == RUNTIME_CACHE_STATE_MAGIC_WITHOUT_S90 {
-        Ok(false)
+        Ok(RuntimeCacheStateFormat {
+            with_s90: false,
+            with_ahead: true,
+        })
     } else {
         Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -2379,18 +2399,20 @@ fn read_runtime_cache_state_magic(cursor: &mut Cursor<'_>) -> io::Result<bool> {
 
 fn read_runtime_feature_state(bytes: &[u8], ids: RwkvIdPipeline) -> io::Result<FeatureState> {
     let mut cursor = Cursor::new(bytes);
-    let with_s90 = read_runtime_cache_state_magic(&mut cursor)?;
+    let format = read_runtime_cache_state_magic(&mut cursor)?;
     let features = FeatureState::read_cache_state(&mut cursor, ids)?;
-    if with_s90 {
+    if format.with_s90 {
         cursor.u32()?;
         cursor.u32()?;
     }
     let curve_count = cursor.u32()? as usize;
     for _ in 0..curve_count {
         cursor.i64()?;
+        if format.with_ahead {
+            cursor.skip_f32_vec()?;
+        }
         cursor.skip_f32_vec()?;
-        cursor.skip_f32_vec()?;
-        if with_s90 {
+        if format.with_s90 {
             cursor.f32()?;
         }
     }
@@ -2408,9 +2430,9 @@ fn read_runtime_cache_state(
     ids: RwkvIdPipeline,
 ) -> io::Result<(FeatureState, HashMap<i64, ReviewCurve>)> {
     let mut cursor = Cursor::new(bytes);
-    let with_s90 = read_runtime_cache_state_magic(&mut cursor)?;
+    let format = read_runtime_cache_state_magic(&mut cursor)?;
     let features = FeatureState::read_cache_state(&mut cursor, ids)?;
-    let s90_found_as = if with_s90 {
+    let s90_found_as = if format.with_s90 {
         Some((cursor.u32()?, cursor.u32()?))
     } else {
         None
@@ -2419,7 +2441,7 @@ fn read_runtime_cache_state(
     let mut curves = HashMap::with_capacity(curve_count);
     for _ in 0..curve_count {
         let card_id = cursor.i64()?;
-        let curve = ReviewCurve::read_cache_state(&mut cursor)?;
+        let curve = ReviewCurve::read_cache_state(&mut cursor, format.with_ahead)?;
         if let Some(found_as) = s90_found_as {
             let s90 = cursor.f32()?;
             if found_as == (STORED_CURVE_S90_KERNEL, max_interval_days) && !s90.is_nan() {
@@ -3507,8 +3529,6 @@ struct SrsModel {
     head_w_norm: Norm,
     head_w_4: Linear,
     w_linear: Linear,
-    head_ahead_0: Linear,
-    ahead_linear: Linear,
     head_p_0: Linear,
     p_linear: Linear,
 }
@@ -3571,8 +3591,6 @@ impl SrsModel {
             head_w_norm: weights.layer_norm("head_w.2", D_MODEL, 1e-5)?,
             head_w_4: weights.linear("head_w.4", D_MODEL, HEAD_DIM, true)?,
             w_linear: weights.linear("w_linear", HEAD_DIM, NUM_CURVES, true)?,
-            head_ahead_0: weights.linear("head_ahead_logits.0", D_MODEL, HEAD_DIM, true)?,
-            ahead_linear: weights.linear("ahead_linear", HEAD_DIM, NUM_CURVES, true)?,
             head_p_0: weights.linear("head_p.0", D_MODEL, HEAD_DIM, true)?,
             p_linear: weights.linear("p_linear", HEAD_DIM, 4, true)?,
         })
@@ -3749,12 +3767,7 @@ impl SrsModel {
         head_w = self.head_w_4.apply(&head_w);
         let weights = softmax(&self.w_linear.apply(&head_w));
 
-        let mut ahead = self.head_ahead_0.apply(prehead_x);
-        relu_in_place(&mut ahead);
-        let ahead_logits = self.ahead_linear.apply(&ahead);
-
         ReviewCurve {
-            ahead_logits,
             weights,
             s90: Default::default(),
         }
@@ -3901,7 +3914,6 @@ struct ReviewHeads {
 
 #[derive(Clone, Default)]
 struct ReviewCurve {
-    ahead_logits: Vec<f32>,
     weights: Vec<f32>,
     /// The curve's S90 at the instance's maximum interval, found once
     /// (`RwkvInference::stored_curve_s90`); a new curve starts without it,
@@ -3918,17 +3930,18 @@ impl ReviewCurve {
     }
 
     fn cache_state_len(&self) -> usize {
-        8 + 4 * (self.ahead_logits.len() + self.weights.len())
+        4 + 4 * self.weights.len()
     }
 
     fn write_cache_state_to(&self, out: &mut impl io::Write) -> io::Result<()> {
-        write_state_cache_f32_slice(out, &self.ahead_logits)?;
         write_state_cache_f32_slice(out, &self.weights)
     }
 
-    fn read_cache_state(cursor: &mut Cursor<'_>) -> io::Result<Self> {
+    fn read_cache_state(cursor: &mut Cursor<'_>, with_ahead: bool) -> io::Result<Self> {
+        if with_ahead {
+            cursor.skip_f32_vec()?;
+        }
         Ok(Self {
-            ahead_logits: cursor.f32_vec()?,
             weights: cursor.f32_vec()?,
             s90: Default::default(),
         })
@@ -5561,7 +5574,6 @@ pub fn unpack_stored_curves(card_ids: &[i64], bytes: &[u8]) -> Option<Vec<(i64, 
             card_id,
             StoredCurve {
                 curve: ReviewCurve {
-                    ahead_logits: Vec::new(),
                     weights,
                     s90: Default::default(),
                 },
@@ -11447,7 +11459,6 @@ create table segment_state_chunks (
     #[test]
     fn interval_for_curve_returns_max_when_target_not_reached() {
         let curve = ReviewCurve {
-            ahead_logits: vec![20.0],
             weights: vec![1.0],
             s90: Default::default(),
         };
@@ -11456,24 +11467,14 @@ create table segment_state_chunks (
     }
 
     #[test]
-    fn predict_curve_ignores_ahead_logits_and_is_monotonic() {
+    fn predict_curve_is_monotonic() {
         let curve = ReviewCurve {
-            ahead_logits: vec![-20.0, 20.0, -20.0, 20.0],
             weights: vec![0.2, 0.3, 0.5],
-            s90: Default::default(),
-        };
-        let same_weights = ReviewCurve {
-            ahead_logits: vec![20.0, -20.0, 20.0, -20.0],
-            weights: curve.weights.clone(),
             s90: Default::default(),
         };
         let elapsed_seconds = [1.0, 60.0, 3_600.0, 86_400.0, 2_592_000.0];
         let values = elapsed_seconds.map(|seconds| predict_curve(&curve, seconds));
 
-        assert_eq!(
-            values,
-            elapsed_seconds.map(|seconds| predict_curve(&same_weights, seconds))
-        );
         assert!(values.windows(2).all(|pair| pair[0] >= pair[1]));
     }
 
@@ -11517,7 +11518,6 @@ create table segment_state_chunks (
         let mut weights = vec![0.0; basis_index + 1];
         weights[basis_index] = 1.0;
         ReviewCurve {
-            ahead_logits: vec![0.0],
             weights,
             s90: Default::default(),
         }
@@ -11552,7 +11552,6 @@ create table segment_state_chunks (
                 weights[basis] = 1.0 / 3.0;
             }
             ReviewCurve {
-                ahead_logits: vec![0.0],
                 weights,
                 s90: Default::default(),
             }
@@ -11921,6 +11920,7 @@ create table segment_state_chunks (
         write_state_cache_u32(&mut old, inference.curves.len()).unwrap();
         for card_id in &card_ids[..card_ids.len() - 1] {
             old.extend_from_slice(&card_id.to_le_bytes());
+            write_state_cache_u32(&mut old, 0).unwrap();
             inference.curves[card_id]
                 .write_cache_state_to(&mut old)
                 .unwrap();
@@ -11933,6 +11933,32 @@ create table segment_state_chunks (
             .values()
             .all(|curve| curve.s90.get().is_none()));
         assert_eq!(restored.card_curve_s90s(&card_ids), s90s);
+        // a state from before the ahead logits were dropped: the ahead
+        // vectors are skipped, curves and S90s are kept
+        let mut legacy_with_ahead = RUNTIME_CACHE_STATE_MAGIC_WITH_AHEAD.to_vec();
+        inference
+            .features
+            .write_cache_state_to(&mut legacy_with_ahead)
+            .unwrap();
+        write_state_cache_u32(&mut legacy_with_ahead, STORED_CURVE_S90_KERNEL as usize).unwrap();
+        write_state_cache_u32(&mut legacy_with_ahead, 36_500).unwrap();
+        write_state_cache_u32(&mut legacy_with_ahead, inference.curves.len()).unwrap();
+        for (card_id, s90) in card_ids.iter().zip(&s90s).take(card_ids.len() - 1) {
+            legacy_with_ahead.extend_from_slice(&card_id.to_le_bytes());
+            write_state_cache_f32_slice(&mut legacy_with_ahead, &[0.25, -0.5]).unwrap();
+            inference.curves[card_id]
+                .write_cache_state_to(&mut legacy_with_ahead)
+                .unwrap();
+            legacy_with_ahead.extend_from_slice(&s90.unwrap().to_le_bytes());
+        }
+        restored.restore_cache_state(&legacy_with_ahead).unwrap();
+        assert_eq!(restored.card_curve_s90s(&card_ids), s90s);
+        for card_id in &card_ids[..card_ids.len() - 1] {
+            assert_eq!(
+                restored.curves[card_id].weights,
+                inference.curves[card_id].weights
+            );
+        }
     }
 
     // Pins spec/ui.md#ui.rwkv-curve-stored-s90: a curve that stays above 90%
@@ -11983,7 +12009,6 @@ create table segment_state_chunks (
             (
                 3,
                 ReviewCurve {
-                    ahead_logits: vec![0.5],
                     weights: vec![0.2, 0.0, 0.3, 0.5],
                     s90: Default::default(),
                 },
@@ -12038,7 +12063,6 @@ create table segment_state_chunks (
             let mut weights = vec![0.0; basis_index + 1];
             weights[basis_index] = 1.0;
             ReviewCurve {
-                ahead_logits: vec![0.0],
                 weights,
                 s90: Default::default(),
             }
@@ -12134,7 +12158,6 @@ create table segment_state_chunks (
             enforce_grade_order: true,
         };
         let curve = ReviewCurve {
-            ahead_logits: vec![],
             weights: vec![0.2, 0.3, 0.5],
             s90: Default::default(),
         };
