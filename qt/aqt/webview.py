@@ -726,10 +726,18 @@ class AnkiWebView(QWebEngineView):
 
     def _open_popup(self, request: QWebEngineNewWindowRequest) -> None:
         url = request.requestedUrl()
+        page = self.page()
         is_blank = url.isEmpty() or (
             url.scheme() == "about" and url.path() in ("", "blank")
         )
-        if not (_is_internal_page_url(url) or url.scheme() == "data" or is_blank):
+        is_data = url.scheme() == "data"
+        # Honor a view that embeds its own links (set_open_links_externally(False)).
+        if not (
+            _is_internal_page_url(url)
+            or is_data
+            or is_blank
+            or not page.open_links_externally
+        ):
             if _is_internal_url(url):
                 from aqt import mw
 
@@ -742,23 +750,36 @@ class AnkiWebView(QWebEngineView):
 
             open_url_if_supported_scheme(url)
             return
-        # A popup must share the opener's profile for request.openIn() to
-        # navigate it; the page-level interceptor still keeps API access off.
+        # Blank and data popups need the opener's profile because Qt hands
+        # their initial document over with request.openIn(). URL popups
+        # navigate on their own, so they use the non-API default profile and
+        # renderer, which a crash cannot share with the opener. The popup's
+        # page-level interceptor keeps API access off in either case.
         # An initial about:blank document inherits the opener's request
         # context (and is same-origin with it) until content is written into it.
+        needs_opener_context = is_blank or is_data
         popup = AnkiWebView(
             kind=AnkiWebViewKind.DEFAULT,
-            profile=self.page().profile(),
+            profile=(
+                page.profile()
+                if needs_opener_context
+                else page._profileForPage(AnkiWebViewKind.DEFAULT)
+            ),
             api_access=False,
         )
         _POPUP_WINDOWS.add(popup)
         qconnect(popup.destroyed, lambda: _POPUP_WINDOWS.discard(popup))
         popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        if not page.open_links_externally:
+            popup.page().open_links_externally = False
         geometry = request.requestedGeometry()
         if geometry is not None and not geometry.isEmpty():
             popup.setGeometry(geometry)
         popup.show()
-        request.openIn(popup.page())
+        if needs_opener_context:
+            request.openIn(popup.page())
+        else:
+            popup.load(url)
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:

@@ -12,10 +12,21 @@ Two openers click a target="_blank" link and both the opener and the popup send
 an internal XHR POST:
 
 - An API-enabled editor webview (kind EDITOR): its XHR must carry the Anki API
-  Authorization header, while the popup must open in the non-API default
-  profile with no Authorization header and must still load its page.
-- A main window webview (kind MAIN): the popup keeps the opener's non-API
-  profile, loads its page, and neither request carries an Authorization header.
+  Authorization header, while the popup opens in the non-API default profile
+  with no Authorization header and still loads its page.
+- A main window webview (kind MAIN): the popup opens in the non-API default
+  profile (not the main profile), loads its page, and neither request carries
+  an Authorization header.
+
+A third scenario disables external-link opening on a main webview and checks
+that a target="_blank" link to a non-page URL opens in an embedded non-API
+popup instead of the system browser.
+
+Blank popup scenarios verify that window.open(blank_target, '_blank') returns a
+writable, visible, top-level window. Requests from the initial about:blank
+document inherit the opener's request context because that document is
+same-origin with the opener; only a navigated popup page uses its own disabled
+API interceptor. Non-API openers must never authenticate blank-popup requests.
 """
 
 from __future__ import annotations
@@ -170,6 +181,38 @@ function openBlank() {
 </button>
 """
             self._send_bytes(html.encode(), "text/html")
+        elif path == "/_anki/pages/embedded-host":
+            html = """<!doctype html>
+<meta charset="utf-8">
+<style>
+html, body { margin: 0; height: 100%; }
+a { display: block; width: 100vw; height: 100vh; }
+</style>
+<a id="open" target="_blank" href="/external-page">open external popup</a>
+<script>
+const control = new XMLHttpRequest();
+control.open('POST', '/api-check?source=opener');
+control.send('x');
+document.getElementById('open').addEventListener('click', () => {
+  const clicked = new XMLHttpRequest();
+  clicked.open('POST', '/api-check?source=clicked');
+  clicked.send('x');
+});
+</script>
+"""
+            self._send_bytes(html.encode(), "text/html")
+        elif path == "/external-page":
+            html = """<!doctype html>
+<meta charset="utf-8">
+<script>
+const xhr = new XMLHttpRequest();
+xhr.open('POST', '/api-check?source=embedded-popup');
+xhr.onloadend = () => fetch('/_anki/pages/popup-loaded').catch(() => {});
+xhr.send('x');
+</script>
+<p>embedded popup</p>
+"""
+            self._send_bytes(html.encode(), "text/html")
         elif path == "/_anki/pages/popup-loaded":
             self.server.state.record_popup_loaded()
             self._send_bytes(b"{}", "application/json")
@@ -197,6 +240,9 @@ class Scenario:
     expects_opener_auth: bool
     popup_kind: AnkiWebViewKind
     popup_profile_key: str
+    host_path: str = "/_anki/pages/host"
+    open_links_externally: bool = True
+    popup_source: str = "popup"
 
 
 SCENARIOS = (
@@ -206,7 +252,7 @@ SCENARIOS = (
         opener_profile_key="api",
         expects_opener_auth=True,
         popup_kind=AnkiWebViewKind.DEFAULT,
-        popup_profile_key="api",
+        popup_profile_key="no_api",
     ),
     Scenario(
         name="main window",
@@ -214,7 +260,18 @@ SCENARIOS = (
         opener_profile_key="main",
         expects_opener_auth=False,
         popup_kind=AnkiWebViewKind.DEFAULT,
-        popup_profile_key="main",
+        popup_profile_key="no_api",
+    ),
+    Scenario(
+        name="embedded external link",
+        opener_kind=AnkiWebViewKind.MAIN,
+        opener_profile_key="main",
+        expects_opener_auth=False,
+        popup_kind=AnkiWebViewKind.DEFAULT,
+        popup_profile_key="no_api",
+        host_path="/_anki/pages/embedded-host",
+        open_links_externally=False,
+        popup_source="embedded-popup",
     ),
 )
 
@@ -262,7 +319,7 @@ def _check(
 ) -> None:
     hits = state.snapshot_hits()
     opener_hits = [hit for hit in hits if hit["source"] == "opener"]
-    popup_hits = [hit for hit in hits if hit["source"] == "popup"]
+    popup_hits = [hit for hit in hits if hit["source"] == scenario.popup_source]
 
     if not any(hit["source"] == "clicked" for hit in hits):
         errors.append("target=_blank link never received the click")
@@ -308,6 +365,8 @@ def _check(
             )
         if popup_profile is not _profile_cache.get(scenario.popup_profile_key):
             errors.append(f"popup did not use the {scenario.popup_profile_key} profile")
+        if popup_profile is opener_profile:
+            errors.append("popup shared the opener's profile")
         if popup.page()._auth_interceptor._api_enabled:
             errors.append("popup page has API access enabled")
         if (
@@ -323,13 +382,16 @@ def _check_blank_popup(
     base_url: str,
     timeout_secs: float,
     blank_target: str,
+    opener_kind: AnkiWebViewKind,
+    expects_opener_auth: bool,
 ) -> list[str]:
     """window.open(blank_target, '_blank') must return a writable, visible
     window."""
-    label = f"window.open({blank_target!r}, '_blank')"
+    label = f"{opener_kind.value} window.open({blank_target!r}, '_blank')"
+    expected_auth = f"Bearer {_APIKEY}" if expects_opener_auth else None
     state = SmokeState()
     server.state = state
-    opener = AnkiWebView(kind=AnkiWebViewKind.EDITOR)
+    opener = AnkiWebView(kind=opener_kind)
     opener.resize(800, 600)
     popup: AnkiWebView | None = None
     errors: list[str] = []
@@ -365,15 +427,42 @@ def _check_blank_popup(
         )
         if not any(hit["source"] == "blank-ok" for hit in state.snapshot_hits()):
             errors.append(f"{label} returned no writable window")
+        host_hits = [
+            hit for hit in state.snapshot_hits() if hit["source"] == "blank-host"
+        ]
+        if not host_hits:
+            errors.append("blank-host opener page never sent its XHR POST")
+        elif host_hits[0]["authorization"] != expected_auth:
+            errors.append(
+                "control: blank-host opener Authorization header is"
+                f" {host_hits[0]['authorization']!r}, expected {expected_auth!r}"
+            )
+        if opener.page()._auth_interceptor._api_enabled is not expects_opener_auth:
+            errors.append(
+                "opener page API access is"
+                f" {opener.page()._auth_interceptor._api_enabled},"
+                f" expected {expects_opener_auth}"
+            )
         popup = _find_popup(app, opener)
         popup_hits = [
             hit for hit in state.snapshot_hits() if hit["source"] == "blank-popup"
         ]
         if not popup_hits:
             errors.append("script written into the blank popup did not run")
+        elif popup_hits[0]["authorization"] != expected_auth:
+            # The initial about:blank document is same-origin with the opener
+            # and inherits its request context, so it uses the opener's
+            # interceptor (API on for EDITOR, off for MAIN). This grants no
+            # access beyond the opener page that wrote the document.
+            errors.append(
+                "blank-popup initial-document Authorization header is"
+                f" {popup_hits[0]['authorization']!r}, expected {expected_auth!r}"
+            )
         if popup is None:
             errors.append(f"{label} did not create a popup")
         else:
+            if popup.page()._auth_interceptor._api_enabled:
+                errors.append("blank popup page has API access enabled")
             popup_text: list[Any] = []
             popup.page().runJavaScript(
                 "document.body ? document.body.innerText : ''", popup_text.append
@@ -424,7 +513,8 @@ def main() -> None:
         errors: list[str] = []
         try:
             opener.show()
-            opener.load(QUrl(f"{base_url}/_anki/pages/host"))
+            opener.set_open_links_externally(scenario.open_links_externally)
+            opener.load(QUrl(f"{base_url}{scenario.host_path}"))
             _run_until(
                 app,
                 args.timeout,
@@ -446,7 +536,7 @@ def main() -> None:
                 lambda: (
                     scenario_state.snapshot_popup_loaded()
                     and any(
-                        hit["source"] == "popup"
+                        hit["source"] == scenario.popup_source
                         for hit in scenario_state.snapshot_hits()
                     )
                 ),
@@ -464,15 +554,30 @@ def main() -> None:
             print(f"Hits: {scenario_state.snapshot_hits()}", file=sys.stderr)
             failures.append(scenario.name)
 
-    for blank_target in ("", "about:blank"):
-        blank_errors = _check_blank_popup(
-            app, server, base_url, args.timeout, blank_target
-        )
-        if blank_errors:
-            print(f"[blank window.open {blank_target!r}] failed:", file=sys.stderr)
-            for error in blank_errors:
-                print(f"- {error}", file=sys.stderr)
-            failures.append(f"blank window.open {blank_target!r}")
+    for opener_kind, expects_opener_auth in (
+        (AnkiWebViewKind.EDITOR, True),
+        (AnkiWebViewKind.MAIN, False),
+    ):
+        for blank_target in ("", "about:blank"):
+            blank_errors = _check_blank_popup(
+                app,
+                server,
+                base_url,
+                args.timeout,
+                blank_target,
+                opener_kind,
+                expects_opener_auth,
+            )
+            if blank_errors:
+                print(
+                    f"[{opener_kind.value} blank window.open {blank_target!r}] failed:",
+                    file=sys.stderr,
+                )
+                for error in blank_errors:
+                    print(f"- {error}", file=sys.stderr)
+                failures.append(
+                    f"{opener_kind.value} blank window.open {blank_target!r}"
+                )
 
     server.shutdown()
 

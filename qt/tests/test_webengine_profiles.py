@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -80,15 +81,31 @@ def _make_request(
     )()
 
 
+@dataclasses.dataclass
+class _RunResult:
+    created: list[Any]
+    opened_in: list[Any]
+    opener_profile: Any
+    default_profile: Any
+    popup_page: Any
+
+
 def _run_new_window_request(
     monkeypatch: pytest.MonkeyPatch,
     opener_kind: AnkiWebViewKind,
     url: str,
-) -> tuple[list[Any], list[Any], Any]:
+    *,
+    open_links_externally: bool = True,
+) -> _RunResult:
     created: list[Any] = []
     opened_in: list[Any] = []
     profile = object()
-    popup_page = object()
+    default_profile = object()
+
+    class _PopupPage:
+        open_links_externally = True
+
+    popup_page = _PopupPage()
 
     class _FakeWebView:
         def __init__(
@@ -103,6 +120,7 @@ def _run_new_window_request(
             self.profile = profile
             self.api_access = api_access
             self.visible = False
+            self.loaded: QUrl | None = None
             self.destroyed = _Signal()
             created.append(self)
 
@@ -112,6 +130,9 @@ def _run_new_window_request(
         def show(self) -> None:
             self.visible = True
 
+        def load(self, url: QUrl) -> None:
+            self.loaded = url
+
         def setAttribute(self, attribute: Any) -> None:
             self.attribute = attribute
 
@@ -119,8 +140,15 @@ def _run_new_window_request(
             self.geometry = geometry
 
     class _OpenerPage:
+        def __init__(self) -> None:
+            self.open_links_externally = open_links_externally
+
         def profile(self) -> Any:
             return profile
+
+        def _profileForPage(self, kind: AnkiWebViewKind) -> Any:
+            assert kind is AnkiWebViewKind.DEFAULT
+            return default_profile
 
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
     opener._kind = opener_kind
@@ -141,30 +169,35 @@ def _run_new_window_request(
     )
     request = _make_request(url, opened_in)
     opener._open_popup(request)
-    return created, opened_in, profile
+    return _RunResult(created, opened_in, profile, default_profile, popup_page)
 
 
 @pytest.mark.parametrize(
-    ("url", "opens_popup"),
+    ("url", "opens_popup", "uses_opener_profile"),
     [
-        ("", True),
-        ("about:blank", True),
-        ("data:text/html,<p>popup</p>", True),
-        ("http://127.0.0.1/_anki/pages/popup", True),
-        ("mailto:user@example.com", False),
-        ("https://example.com/", False),
+        ("", True, True),
+        ("about:blank", True, True),
+        ("data:text/html,<p>popup</p>", True, True),
+        ("http://127.0.0.1/_anki/pages/popup", True, False),
+        ("mailto:user@example.com", False, False),
+        ("https://example.com/", False, False),
     ],
 )
 @pytest.mark.parametrize("opener_kind", [AnkiWebViewKind.EDITOR, AnkiWebViewKind.MAIN])
-def test_new_window_request_uses_same_profile_without_api_access(
+@pytest.mark.parametrize("open_links_externally", [True, False])
+def test_new_window_request_isolates_popup_api_and_renderer(
     monkeypatch: pytest.MonkeyPatch,
     url: str,
     opens_popup: bool,
+    uses_opener_profile: bool,
     opener_kind: AnkiWebViewKind,
+    open_links_externally: bool,
 ) -> None:
-    """Allowed targets open in a popup sharing the opener's profile so Qt can
-    hand the request to it, with API access disabled on the popup page. Other
-    URLs use the shared URL-scheme prompt and never create a blank window."""
+    """Internal-page popups navigate on their own and use the non-API default
+    profile, a separate renderer from the opener. Blank and data popups share
+    the opener's profile because Qt hands over their initial document with
+    request.openIn(). Every popup has API access disabled on its page. Views
+    that embed their own links open external links in the popup as well."""
     from aqt import url_schemes
 
     opened: list[Any] = []
@@ -178,23 +211,38 @@ def test_new_window_request_uses_same_profile_without_api_access(
         _record_opened,
     )
 
-    created, opened_in, profile = _run_new_window_request(monkeypatch, opener_kind, url)
+    result = _run_new_window_request(
+        monkeypatch,
+        opener_kind,
+        url,
+        open_links_externally=open_links_externally,
+    )
     target = QUrl(url)
+    opens_popup = opens_popup or not open_links_externally
     if opens_popup:
-        assert len(created) == 1
-        popup = created[0]
+        assert len(result.created) == 1
+        popup = result.created[0]
         assert popup.kind is AnkiWebViewKind.DEFAULT
-        assert popup.profile is profile
         assert popup.api_access is False
         assert popup.visible is True
         assert popup in webview._POPUP_WINDOWS
-        assert opened_in == [popup.page()]
+        if uses_opener_profile:
+            assert popup.profile is result.opener_profile
+            assert result.opened_in == [popup.page()]
+            assert popup.loaded is None
+        else:
+            assert popup.profile is result.default_profile
+            assert result.default_profile is not result.opener_profile
+            assert result.opened_in == []
+            assert popup.loaded == target
+        if not open_links_externally:
+            assert result.popup_page.open_links_externally is False
         assert opened == []
         popup.destroyed.emit()
         assert popup not in webview._POPUP_WINDOWS
     else:
-        assert created == []
-        assert opened_in == []
+        assert result.created == []
+        assert result.opened_in == []
         assert opened == [target]
 
 
