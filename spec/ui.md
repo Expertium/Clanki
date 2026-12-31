@@ -486,6 +486,18 @@ list.
 `test_the_e2e_launcher_starts_the_app_under_its_own_name`
 (`qt/tests/test_clanki_launch.py`).
 
+## ui.minimum-qt-version
+
+Clanki requires Qt 6.4 or later: a Qt 6 build with minor version below 4 raises
+"Anki does not support your Qt version." at import of `aqt.qt`, while Qt 6.4
+and later starts normally.
+
+**Why:** Andrew, 2026-12-31, approved raising the minimum from Qt 6.2 to 6.4 so
+popup handling can use `QWebEnginePage.newWindowRequested`; the bundled
+installers ship newer Qt.
+
+**Pinned by:** `test_minimum_qt_version_boundary` (`qt/tests/test_qt_minimum.py`).
+
 ## ui.retrievability-advanced-only
 
 Given any screen, the interface names the chance of recalling a card now

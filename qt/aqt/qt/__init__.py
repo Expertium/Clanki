@@ -38,13 +38,20 @@ if os.environ.get("DEBUG"):
 
     sys.excepthook = info
 
+MIN_QT_MINOR = 4
+
 _version = QLibraryInfo.version()
 qtmajor = _version.majorVersion()
 qtminor = _version.minorVersion()
 qtpoint = _version.microVersion()
 qtfullversion = _version.segments()
 
-if qtmajor == 6 and qtminor < 4:
+
+def qt_version_supported(major: int, minor: int) -> bool:
+    return major != 6 or minor >= MIN_QT_MINOR
+
+
+if not qt_version_supported(qtmajor, qtminor):
     raise Exception("Anki does not support your Qt version.")
 
 
