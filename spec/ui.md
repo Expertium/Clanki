@@ -901,7 +901,7 @@ On Windows, when no video driver has been saved in `gldriver6`, Clanki uses
 the software video driver (`VideoDriver.Software`). An explicit saved driver
 choice still takes precedence.
 **Why:** the software Qt Quick scene graph avoids Direct3D11 render-target
-memory in the GUI process (about 60 MB RSS and 100 MB private commit less).
+memory in the GUI process (about 50 MB RSS and 100 MB private commit less).
 **Pinned by:** `test_default_video_driver_is_software_on_windows`,
 `test_saved_video_driver_overrides_windows_default`
 
