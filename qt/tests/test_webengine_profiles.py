@@ -96,11 +96,12 @@ def _run_new_window_request(
     url: str,
     *,
     open_links_externally: bool = True,
+    same_profile_for_default: bool = False,
 ) -> _RunResult:
     created: list[Any] = []
     opened_in: list[Any] = []
     profile = object()
-    default_profile = object()
+    default_profile = profile if same_profile_for_default else object()
 
     class _PopupPage:
         open_links_externally = True
@@ -196,8 +197,8 @@ def test_new_window_request_isolates_popup_api_and_renderer(
     """URL and data popups navigate on their own and use the non-API default
     profile, a separate renderer from the opener. Blank popups share the
     opener's profile because Qt hands over their initial document with
-    request.openIn(). Every popup has API access disabled on its page. Views
-    that embed their own links open external links in the popup as well."""
+    request.openIn(). Every popup has API access disabled on its page, and
+    external URLs never open in a popup even when the opener embeds links."""
     from aqt import url_schemes
 
     opened: list[Any] = []
@@ -218,7 +219,6 @@ def test_new_window_request_isolates_popup_api_and_renderer(
         open_links_externally=open_links_externally,
     )
     target = QUrl(url)
-    opens_popup = opens_popup or not open_links_externally
     if opens_popup:
         assert len(result.created) == 1
         popup = result.created[0]
@@ -226,6 +226,7 @@ def test_new_window_request_isolates_popup_api_and_renderer(
         assert popup.api_access is False
         assert popup.visible is True
         assert popup in webview._POPUP_WINDOWS
+        assert result.popup_page.open_links_externally is True
         if uses_opener_profile:
             assert popup.profile is result.opener_profile
             assert result.opened_in == [popup.page()]
@@ -235,8 +236,6 @@ def test_new_window_request_isolates_popup_api_and_renderer(
             assert result.default_profile is not result.opener_profile
             assert result.opened_in == []
             assert popup.loaded == target
-        if not open_links_externally:
-            assert result.popup_page.open_links_externally is False
         assert opened == []
         popup.destroyed.emit()
         assert popup not in webview._POPUP_WINDOWS
@@ -244,6 +243,39 @@ def test_new_window_request_isolates_popup_api_and_renderer(
         assert result.created == []
         assert result.opened_in == []
         assert opened == [target]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/_anki/pages/popup",
+        "data:text/html,<p>popup</p>",
+    ],
+)
+def test_same_profile_url_popup_completes_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+) -> None:
+    from aqt import url_schemes
+
+    opened: list[Any] = []
+
+    def _record_opened(target: Any) -> None:
+        opened.append(target)
+
+    monkeypatch.setattr(url_schemes, "open_url_if_supported_scheme", _record_opened)
+    result = _run_new_window_request(
+        monkeypatch,
+        AnkiWebViewKind.DEFAULT,
+        url,
+        same_profile_for_default=True,
+    )
+    assert len(result.created) == 1
+    popup = result.created[0]
+    assert popup.profile is result.opener_profile
+    assert result.opened_in == [popup.page()]
+    assert popup.loaded is None
+    assert opened == []
 
 
 def test_create_window_always_hands_requests_to_new_window_requested() -> None:
@@ -272,7 +304,7 @@ def test_setup_popup_handler_connects_every_view(
         assert len(page.newWindowRequested.slots) == 1
 
 
-def test_anki_web_page_api_access_derives_from_kind_with_overrides(
+def test_anki_web_page_api_access_is_keyed_by_profile_with_overrides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _FakeAuthInterceptor:
@@ -298,6 +330,8 @@ def test_anki_web_page_api_access_derives_from_kind_with_overrides(
         pass
 
     monkeypatch.setattr(webview, "AuthInterceptor", _FakeAuthInterceptor)
+    monkeypatch.setattr(webview, "QWebEngineProfile", _FakeProfile)
+    monkeypatch.setattr(webview, "_profile_cache", {})
     monkeypatch.setattr(webview.QWebEnginePage, "__init__", _skip_qt_init)
     monkeypatch.setattr(webview.AnkiWebPage, "_inject_user_script", _inject_noop)
     monkeypatch.setattr(webview.AnkiWebPage, "_setupBridge", _setup_bridge_noop)
@@ -317,21 +351,34 @@ def test_anki_web_page_api_access_derives_from_kind_with_overrides(
     }
 
     def _new_page(
-        kind: AnkiWebViewKind, api_access: bool | None = None
+        kind: AnkiWebViewKind,
+        api_access: bool | None = None,
+        profile: Any = None,
     ) -> webview.AnkiWebPage:
+        before = len(installed)
         page = webview.AnkiWebPage(
             _no_bridge,
             kind=kind,
-            profile=cast(Any, _FakeProfile()),
+            profile=profile,
             api_access=api_access,
         )
-        assert installed[-1] is page._auth_interceptor
         assert page._auth_interceptor.parent is page
+        if page._auth_interceptor._api_enabled:
+            assert installed[before:] == [page._auth_interceptor]
+        else:
+            assert installed[before:] == []
         return page
 
     for kind in AnkiWebViewKind:
         page = _new_page(kind)
         assert page._auth_interceptor._api_enabled is (kind in expected_api_kinds)
+    custom_profile = cast(Any, _FakeProfile())
+    assert (
+        _new_page(
+            AnkiWebViewKind.EDITOR, profile=custom_profile
+        )._auth_interceptor._api_enabled
+        is False
+    )
     assert (
         _new_page(
             AnkiWebViewKind.EDITOR, api_access=False
