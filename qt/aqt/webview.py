@@ -97,6 +97,19 @@ def _is_internal_url(url: QUrl) -> bool:
     )
 
 
+def _is_internal_page_url(url: QUrl) -> bool:
+    from aqt.mediasrv import get_sveltekit_route
+
+    if not _is_internal_url(url):
+        return False
+    path = url.path()
+    return (
+        path.startswith("/_anki/pages/")
+        or path == "/_anki/legacyPageData"
+        or bool(get_sveltekit_route(path[1:]))
+    )
+
+
 class AuthInterceptor(QWebEngineUrlRequestInterceptor):
     _api_enabled = False
 
@@ -316,19 +329,11 @@ class AnkiWebPage(QWebEnginePage):
     def acceptNavigationRequest(
         self, url: QUrl, navType: Any, isMainFrame: bool
     ) -> bool:
-        from aqt.mediasrv import get_sveltekit_route
-
         if not self.open_links_externally:
             return super().acceptNavigationRequest(url, navType, isMainFrame)
 
-        if _is_internal_url(url):
-            path = url.path()
-            if (
-                path.startswith("/_anki/pages/")
-                or path == "/_anki/legacyPageData"
-                or get_sveltekit_route(path[1:])
-            ):
-                return super().acceptNavigationRequest(url, navType, isMainFrame)
+        if _is_internal_page_url(url):
+            return super().acceptNavigationRequest(url, navType, isMainFrame)
 
         if not isMainFrame:
             return True
@@ -716,7 +721,7 @@ class AnkiWebView(QWebEngineView):
         popup.show()
         return popup
 
-    def _show_popup(self, url: Any, geometry: Any | None = None) -> AnkiWebView:
+    def _show_popup(self, url: QUrl, geometry: Any | None = None) -> AnkiWebView:
         popup_kind = (
             AnkiWebViewKind.DEFAULT if self._kind in _API_ACCESS_KINDS else self._kind
         )
@@ -735,12 +740,23 @@ class AnkiWebView(QWebEngineView):
         # The default kind uses the non-API profile; load the URL explicitly
         # because Qt cannot hand a popup to a different profile.
         url = request.requestedUrl()
-        if not _is_internal_url(url):
-            from aqt.url_schemes import open_url_if_supported_scheme
-
-            open_url_if_supported_scheme(url)
+        is_blank = url.isEmpty() or (
+            url.scheme() == "about" and url.path() in ("", "blank")
+        )
+        if _is_internal_page_url(url) or url.scheme() == "data" or is_blank:
+            self._show_popup(url, request.requestedGeometry())
             return
-        self._show_popup(url, request.requestedGeometry())
+        if _is_internal_url(url):
+            from aqt import mw
+
+            if url.matches(
+                QUrl(mw.serverURL()),
+                cast(Any, QUrl.UrlFormattingOption.RemoveFragment),
+            ):
+                return
+        from aqt.url_schemes import open_url_if_supported_scheme
+
+        open_url_if_supported_scheme(url)
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:

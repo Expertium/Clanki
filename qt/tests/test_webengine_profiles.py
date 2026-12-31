@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from PyQt6.QtCore import QUrl
 
 from aqt import webview
 from aqt.webview import AnkiWebViewKind
@@ -130,7 +131,7 @@ def test_popup_from_api_view_has_no_api_access(
 
     monkeypatch.setattr(opener, "page", _page)
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
-    popup_url = "http://127.0.0.1/_anki/pages/popup"
+    popup_url = QUrl("http://127.0.0.1/_anki/pages/popup")
     request = type(
         "_Request",
         (),
@@ -191,37 +192,62 @@ def test_popup_from_non_api_view_keeps_opener_kind(
     assert popup.visible is True
 
 
-def test_api_popup_outside_the_app_uses_the_scheme_handler(
+@pytest.mark.parametrize(
+    ("url", "opens_popup"),
+    [
+        ("", True),
+        ("about:blank", True),
+        ("data:text/html,<p>popup</p>", True),
+        ("http://127.0.0.1/_anki/pages/popup", True),
+        ("mailto:user@example.com", False),
+        ("https://example.com/", False),
+    ],
+)
+def test_api_popup_routes_urls_like_accept_navigation_request(
     monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    opens_popup: bool,
 ) -> None:
-    """A non-internal popup URL (for example mailto:) goes through the shared
-    URL-scheme prompt instead of opening in an app webview."""
+    """Blank, data:, and allowed internal targets open in a non-API popup;
+    other URLs go through the shared URL-scheme prompt."""
     from aqt import url_schemes
 
+    shown: list[Any] = []
     opened: list[Any] = []
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
     opener._kind = AnkiWebViewKind.EDITOR
-    monkeypatch.setattr(webview, "_is_internal_url", lambda _url: False)
+    monkeypatch.setattr(
+        webview,
+        "_is_internal_url",
+        lambda candidate: (
+            candidate.scheme() == "http" and candidate.authority() == "127.0.0.1"
+        ),
+    )
 
-    def _record_scheme(url: str) -> None:
-        opened.append(url)
+    def _record_popup(target: Any, geometry: Any = None) -> None:
+        shown.append(target)
 
+    def _record_scheme(target: Any) -> None:
+        opened.append(target)
+
+    monkeypatch.setattr(opener, "_show_popup", _record_popup)
     monkeypatch.setattr(url_schemes, "open_url_if_supported_scheme", _record_scheme)
-
-    def _unexpected_popup(**_kwargs: Any) -> Any:
-        raise AssertionError("no popup expected")
-
-    monkeypatch.setattr(webview, "AnkiWebView", _unexpected_popup)
+    target = QUrl(url)
     request = type(
         "_Request",
         (),
         {
-            "requestedUrl": lambda self: "mailto:user@example.com",
+            "requestedUrl": lambda self: target,
             "requestedGeometry": lambda self: None,
         },
     )()
     opener._open_api_popup(request)
-    assert opened == ["mailto:user@example.com"]
+    if opens_popup:
+        assert shown == [target]
+        assert opened == []
+    else:
+        assert shown == []
+        assert opened == [target]
 
 
 def test_setup_popup_handler_connects_only_api_views(
