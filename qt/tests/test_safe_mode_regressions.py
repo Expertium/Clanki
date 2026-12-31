@@ -159,6 +159,23 @@ def test_webengine_flags_are_set_before_app_creation(
     ]
 
 
+def test_webengine_flags_respect_an_explicit_user_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A preset QTWEBENGINE_CHROMIUM_FLAGS belongs to the user: the low-memory
+    defaults must not be appended to it."""
+    events: list[Any] = []
+    _patch_startup(monkeypatch, events)
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--remote-debugging-port=9222")
+
+    aqt._run(["clanki"], exec=False)
+
+    app_events = [event for event in events if event[0] == "AnkiApp"]
+    assert app_events == [
+        ("AnkiApp", "100", "offscreen", "--remote-debugging-port=9222")
+    ]
+
+
 def test_shift_safe_mode_reconfigures_the_driver_after_app_creation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

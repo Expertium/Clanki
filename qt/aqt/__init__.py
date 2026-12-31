@@ -834,6 +834,10 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
     if argv is None:
         argv = sys.argv
 
+    # An explicit QTWEBENGINE_CHROMIUM_FLAGS is a user override: leave it alone
+    # rather than appending the low-memory defaults to it.
+    user_set_webengine_flags = "QTWEBENGINE_CHROMIUM_FLAGS" in os.environ
+
     # parse args
     opts, args = parseArgs(argv)
 
@@ -914,9 +918,12 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
     if is_win and "QT_QPA_PLATFORM" not in os.environ:
         os.environ["QT_QPA_PLATFORM"] = "windows:altgr"
 
-    # webviews share one renderer and rasterize on the CPU; the Chromium flags
-    # must be set before the app is created
-    add_webengine_chromium_flags(*LOW_MEMORY_WEBENGINE_FLAGS)
+    # Toolbars share one renderer (card content keeps its own, see _profile_group
+    # in webview.py) and QtWebEngine rasterizes on the CPU; the Chromium flags
+    # must be set before the app is created. An explicit
+    # QTWEBENGINE_CHROMIUM_FLAGS is the user's override.
+    if not user_set_webengine_flags:
+        add_webengine_chromium_flags(*LOW_MEMORY_WEBENGINE_FLAGS)
 
     # create the app
     QCoreApplication.setApplicationName(application_name())
