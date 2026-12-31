@@ -64,9 +64,9 @@ def test_popup_from_api_view_has_no_api_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A target="_blank" popup from an API-enabled view must not inherit the
-    opener's authenticated profile. It opens in the non-API default group,
-    which is a separate renderer from main, toolbars, card previews and API
-    views."""
+    opener's authenticated profile. Qt cannot load a popup into a different
+    profile, so createWindow() lets newWindowRequested open a non-API default
+    popup and loads the requested URL explicitly."""
     monkeypatch.setattr(webview, "QWebEngineProfile", _FakeProfile)
     monkeypatch.setattr(
         webview,
@@ -74,6 +74,53 @@ def test_popup_from_api_view_has_no_api_access(
         lambda profile, api_enabled: (profile, api_enabled),
     )
     monkeypatch.setattr(webview, "_profile_cache", {})
+    created: list[Any] = []
+
+    class _FakeWebView:
+        def __init__(
+            self,
+            parent: Any = None,
+            kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT,
+        ) -> None:
+            self.parent = parent
+            self.kind = kind
+            self.loaded_urls: list[Any] = []
+            created.append(self)
+
+        def load(self, url: Any) -> None:
+            self.loaded_urls.append(url)
+
+    opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
+    opener._kind = AnkiWebViewKind.EDITOR
+    monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
+    popup_url = "http://127.0.0.1/_anki/pages/popup"
+
+    assert opener.createWindow(None) is None
+    opener._open_api_popup(
+        type("_Request", (), {"requestedUrl": lambda self: popup_url})()
+    )
+
+    page = webview.AnkiWebPage.__new__(webview.AnkiWebPage)
+    popup_profile = _profile(page, created[0].kind)
+    editor_profile = _profile(page, AnkiWebViewKind.EDITOR)
+    main_profile = _profile(page, AnkiWebViewKind.MAIN)
+
+    assert len(created) == 1
+    assert created[0].kind is AnkiWebViewKind.DEFAULT
+    assert created[0].parent is opener
+    assert created[0].loaded_urls == [popup_url]
+    assert editor_profile.interceptor[1] is True
+    assert popup_profile.interceptor[1] is False
+    assert popup_profile is not editor_profile
+    assert popup_profile is not main_profile
+
+
+def test_popup_from_non_api_view_keeps_opener_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-API opener's popup keeps the opener's kind (and therefore its
+    non-API profile), because Qt silently drops the popup URL when the popup
+    uses a different profile."""
     created: list[AnkiWebViewKind] = []
 
     class _FakeWebView:
@@ -81,17 +128,8 @@ def test_popup_from_api_view_has_no_api_access(
             created.append(kind)
 
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
-    opener._kind = AnkiWebViewKind.EDITOR
+    opener._kind = AnkiWebViewKind.MAIN
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
 
-    opener.createWindow(None)
-    page = webview.AnkiWebPage.__new__(webview.AnkiWebPage)
-    popup_profile = _profile(page, created[0])
-    editor_profile = _profile(page, AnkiWebViewKind.EDITOR)
-    main_profile = _profile(page, AnkiWebViewKind.MAIN)
-
-    assert created == [AnkiWebViewKind.DEFAULT]
-    assert editor_profile.interceptor[1] is True
-    assert popup_profile.interceptor[1] is False
-    assert popup_profile is not editor_profile
-    assert popup_profile is not main_profile
+    assert isinstance(opener.createWindow(None), _FakeWebView)
+    assert created == [AnkiWebViewKind.MAIN]

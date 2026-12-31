@@ -171,6 +171,19 @@ _bridge_script = _create_bridge_script()
 # does not take the toolbars or the main window with it.
 _profile_cache: dict[str, QWebEngineProfile] = {}
 
+# Views of these kinds may call the media server API.
+_API_ACCESS_KINDS = (
+    AnkiWebViewKind.DECK_OPTIONS,
+    AnkiWebViewKind.EDITOR,
+    AnkiWebViewKind.DECK_STATS,
+    AnkiWebViewKind.CHANGE_NOTETYPE,
+    AnkiWebViewKind.BROWSER_CARD_INFO,
+    AnkiWebViewKind.IMPORT_ANKI_PACKAGE,
+    AnkiWebViewKind.IMPORT_CSV,
+    AnkiWebViewKind.IMPORT_LOG,
+    AnkiWebViewKind.PREFERENCES,
+)
+
 
 def _profile_group(kind: AnkiWebViewKind, have_api_access: bool) -> str:
     if have_api_access:
@@ -210,17 +223,7 @@ class AnkiWebPage(QWebEnginePage):
         self.open_links_externally = True
 
     def _profileForPage(self, kind: AnkiWebViewKind) -> QWebEngineProfile:
-        have_api_access = kind in (
-            AnkiWebViewKind.DECK_OPTIONS,
-            AnkiWebViewKind.EDITOR,
-            AnkiWebViewKind.DECK_STATS,
-            AnkiWebViewKind.CHANGE_NOTETYPE,
-            AnkiWebViewKind.BROWSER_CARD_INFO,
-            AnkiWebViewKind.IMPORT_ANKI_PACKAGE,
-            AnkiWebViewKind.IMPORT_CSV,
-            AnkiWebViewKind.IMPORT_LOG,
-            AnkiWebViewKind.PREFERENCES,
-        )
+        have_api_access = kind in _API_ACCESS_KINDS
 
         group = _profile_group(kind, have_api_access)
         profile = _profile_cache.get(group)
@@ -631,6 +634,8 @@ class AnkiWebView(QWebEngineView):
             _spare_page.take(kind, self._onBridgeCmd, self)
             or AnkiWebPage(self._onBridgeCmd, kind, self)
         )
+        if kind in _API_ACCESS_KINDS:
+            qconnect(self.page().newWindowRequested, self._open_api_popup)
         # reduce flicker
         self.page().setBackgroundColor(theme_manager.qcolor(colors.CANVAS))
 
@@ -690,14 +695,25 @@ class AnkiWebView(QWebEngineView):
     def disable_zoom(self) -> None:
         self._disable_zoom = True
 
-    def createWindow(self, windowType: QWebEnginePage.WebWindowType) -> QWebEngineView:
-        # Intercept opening a new window (hrefs with target="_blank") and
-        # return a view. Keep the default kind: it opens the popup in the
-        # non-API default profile, a separate renderer from the main window,
-        # toolbars, card previews and API-enabled views. The popup therefore
-        # cannot inherit the opener's API access, and a popup crash cannot
-        # take those views down with it.
-        return AnkiWebView()
+    def createWindow(
+        self, windowType: QWebEnginePage.WebWindowType
+    ) -> QWebEngineView | None:
+        # Intercept opening a new window (hrefs with target="_blank").
+        if self._kind in _API_ACCESS_KINDS:
+            # Return None so Qt emits newWindowRequested, which
+            # _open_api_popup() handles in a non-API profile.
+            return None
+        # A non-API opener keeps its own non-API profile/failure domain:
+        # Qt silently drops the popup URL when the popup uses a different
+        # profile. API access cannot leak because the opener has none.
+        return AnkiWebView(kind=self._kind)
+
+    def _open_api_popup(self, request: QWebEngineNewWindowRequest) -> None:
+        # A popup from an API-enabled view must not inherit its API access.
+        # The default kind uses the non-API profile; load the URL explicitly
+        # because Qt cannot hand a popup to a different profile.
+        popup = AnkiWebView(parent=self, kind=AnkiWebViewKind.DEFAULT)
+        popup.load(request.requestedUrl())
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:
