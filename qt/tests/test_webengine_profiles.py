@@ -122,7 +122,7 @@ def test_popup_from_api_view_has_no_api_access(
 
     opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
     opener._kind = AnkiWebViewKind.EDITOR
-    opener._popup_windows = set()
+    monkeypatch.setattr(webview, "_POPUP_WINDOWS", set())
 
     def _page() -> _FakePage:
         return _FakePage()
@@ -152,9 +152,9 @@ def test_popup_from_api_view_has_no_api_access(
     assert created[0].parent is None
     assert created[0].loaded_urls == [popup_url]
     assert created[0].visible is True
-    assert created[0] in opener._popup_windows
+    assert created[0] in webview._POPUP_WINDOWS
     created[0].destroyed.emit()
-    assert created[0] not in opener._popup_windows
+    assert created[0] not in webview._POPUP_WINDOWS
     assert editor_profile.interceptor[1] is True
     assert popup_profile.interceptor[1] is False
     assert popup_profile is not editor_profile
@@ -190,11 +190,12 @@ def test_popup_from_non_api_view_keeps_opener_kind(
     assert popup.visible is True
 
 
-def test_api_popup_without_new_window_requested_stays_non_api(
+def test_api_popup_without_new_window_requested_does_not_open_blank_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Qt < 6.4 lacks newWindowRequested; the fallback still opens the popup
-    with the non-API default kind instead of raising AttributeError."""
+    """Qt < 6.4 lacks newWindowRequested: createWindow() returns None instead
+    of a blank cross-profile window. Intercepted clicks still open with their
+    destination through POPUP_COMMAND."""
     created: list[AnkiWebViewKind] = []
 
     class _FakeWebView:
@@ -210,5 +211,46 @@ def test_api_popup_without_new_window_requested_stays_non_api(
     opener.page = _page  # type: ignore[method-assign]
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
 
-    assert isinstance(opener.createWindow(None), _FakeWebView)
-    assert created == [AnkiWebViewKind.DEFAULT]
+    assert opener.createWindow(None) is None
+    assert created == []
+
+
+def test_setup_popup_handler_connects_only_api_views() -> None:
+    """The constructor handler connects newWindowRequested only for API views
+    whose page provides the Qt 6.4+ signal."""
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.slots: list[Any] = []
+
+        def connect(self, slot: Any) -> None:
+            self.slots.append(slot)
+
+    class _Page:
+        def __init__(self) -> None:
+            self.newWindowRequested = _Signal()
+
+    for kind, expected in (
+        (AnkiWebViewKind.EDITOR, True),
+        (AnkiWebViewKind.MAIN, False),
+        (AnkiWebViewKind.DEFAULT, False),
+    ):
+        opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
+        opener._kind = kind
+        page = _Page()
+
+        def _page(page: _Page = page) -> _Page:
+            return page
+
+        opener.page = _page  # type: ignore[method-assign]
+        opener._setup_popup_handler()
+        assert bool(page.newWindowRequested.slots) is expected
+
+    opener = webview.AnkiWebView.__new__(webview.AnkiWebView)
+    opener._kind = AnkiWebViewKind.EDITOR
+
+    def _old_qt_page() -> object:
+        return object()
+
+    opener.page = _old_qt_page  # type: ignore[method-assign]
+    opener._setup_popup_handler()
