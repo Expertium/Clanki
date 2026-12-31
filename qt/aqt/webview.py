@@ -239,12 +239,16 @@ class AnkiWebPage(QWebEnginePage):
         self._onBridgeCmd = onBridgeCmd
         self._kind = kind
         # Page-level authentication keeps API access off popups that share an
-        # opener's profile so Qt can hand them the new-window request.
-        self._auth_interceptor = AuthInterceptor(
-            self,
-            api_enabled=kind in _API_ACCESS_KINDS if api_access is None else api_access,
+        # opener's profile so Qt can hand them the new-window request. API access
+        # follows the resolved profile so custom add-on profiles keep their own
+        # interceptor and never receive our key by kind alone.
+        api_enabled = (
+            profile is _profile_cache.get("api") if api_access is None else api_access
         )
-        self.setUrlRequestInterceptor(self._auth_interceptor)
+        self._auth_interceptor = AuthInterceptor(self, api_enabled=api_enabled)
+        # Available since Qt 5.13, below our minimum supported Qt version.
+        if api_enabled:
+            self.setUrlRequestInterceptor(self._auth_interceptor)
         self._setupBridge()
         self.open_links_externally = True
 
@@ -731,13 +735,9 @@ class AnkiWebView(QWebEngineView):
             url.scheme() == "about" and url.path() in ("", "blank")
         )
         is_data = url.scheme() == "data"
-        # Honor a view that embeds its own links (set_open_links_externally(False)).
-        if not (
-            _is_internal_page_url(url)
-            or is_data
-            or is_blank
-            or not page.open_links_externally
-        ):
+        # External URLs never open in a bridge-enabled popup, even when the
+        # opener embeds links itself (set_open_links_externally(False)).
+        if not (_is_internal_page_url(url) or is_data or is_blank):
             if _is_internal_url(url):
                 from aqt import mw
 
@@ -756,26 +756,27 @@ class AnkiWebView(QWebEngineView):
         # data popups navigate on their own, so they use the non-API default
         # profile and renderer, which a crash cannot share with the opener. The
         # popup's page-level interceptor keeps API access off in either case.
-        needs_opener_context = is_blank
+        popup_profile = (
+            page.profile()
+            if is_blank
+            else page._profileForPage(AnkiWebViewKind.DEFAULT)
+        )
+        uses_opener_context = popup_profile is page.profile()
         popup = AnkiWebView(
             kind=AnkiWebViewKind.DEFAULT,
-            profile=(
-                page.profile()
-                if needs_opener_context
-                else page._profileForPage(AnkiWebViewKind.DEFAULT)
-            ),
+            profile=popup_profile,
             api_access=False,
         )
         _POPUP_WINDOWS.add(popup)
         qconnect(popup.destroyed, lambda: _POPUP_WINDOWS.discard(popup))
         popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        if not page.open_links_externally:
-            popup.page().open_links_externally = False
         geometry = request.requestedGeometry()
         if geometry is not None and not geometry.isEmpty():
             popup.setGeometry(geometry)
         popup.show()
-        if needs_opener_context:
+        # Same-profile requests must complete through Qt so the popup remains
+        # the opener's JavaScript window target; cross-profile popups cannot.
+        if uses_opener_context:
             request.openIn(popup.page())
         else:
             popup.load(url)
