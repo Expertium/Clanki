@@ -44,7 +44,7 @@ qtminor = _version.minorVersion()
 qtpoint = _version.microVersion()
 qtfullversion = _version.segments()
 
-if qtmajor == 6 and qtminor < 4:
+if qtmajor == 6 and qtminor < 2:
     raise Exception("Anki does not support your Qt version.")
 
 

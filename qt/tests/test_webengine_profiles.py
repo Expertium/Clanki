@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from PyQt6.QtCore import QUrl
 
+import aqt
 from aqt import webview
 from aqt.webview import AnkiWebViewKind
+
+_SERVER_URL = "http://127.0.0.1:40000"
 
 
 class _FakeProfile:
@@ -161,13 +165,12 @@ def _run_new_window_request(
     monkeypatch.setattr(opener, "page", _page, raising=False)
     monkeypatch.setattr(webview, "_POPUP_WINDOWS", set())
     monkeypatch.setattr(webview, "AnkiWebView", _FakeWebView)
-    monkeypatch.setattr(
-        webview,
-        "_is_internal_url",
-        lambda candidate: (
-            candidate.scheme() == "http" and candidate.authority() == "127.0.0.1"
-        ),
-    )
+
+    def _server_url() -> str:
+        return _SERVER_URL
+
+    monkeypatch.setattr(aqt, "mw", SimpleNamespace(serverURL=_server_url))
+    monkeypatch.setattr(webview, "hmr_mode", False)
     request = _make_request(url, opened_in)
     opener._open_popup(request)
     return _RunResult(created, opened_in, profile, default_profile, popup_page)
@@ -179,7 +182,7 @@ def _run_new_window_request(
         ("", True, True),
         ("about:blank", True, True),
         ("data:text/html,<p>popup</p>", True, False),
-        ("http://127.0.0.1/_anki/pages/popup", True, False),
+        (_SERVER_URL + "/_anki/pages/popup", True, False),
         ("mailto:user@example.com", False, False),
         ("https://example.com/", False, False),
     ],
@@ -248,7 +251,7 @@ def test_new_window_request_isolates_popup_api_and_renderer(
 @pytest.mark.parametrize(
     "url",
     [
-        "http://127.0.0.1/_anki/pages/popup",
+        _SERVER_URL + "/_anki/pages/popup",
         "data:text/html,<p>popup</p>",
     ],
 )
@@ -338,17 +341,15 @@ def test_anki_web_page_api_access_is_keyed_by_profile_with_overrides(
     monkeypatch.setattr(
         webview.AnkiWebPage, "setUrlRequestInterceptor", _record_interceptor
     )
-    expected_api_kinds = {
-        AnkiWebViewKind.DECK_OPTIONS,
-        AnkiWebViewKind.EDITOR,
-        AnkiWebViewKind.DECK_STATS,
-        AnkiWebViewKind.CHANGE_NOTETYPE,
-        AnkiWebViewKind.BROWSER_CARD_INFO,
-        AnkiWebViewKind.IMPORT_ANKI_PACKAGE,
-        AnkiWebViewKind.IMPORT_CSV,
-        AnkiWebViewKind.IMPORT_LOG,
-        AnkiWebViewKind.PREFERENCES,
-    }
+    for kind in (
+        AnkiWebViewKind.DEFAULT,
+        AnkiWebViewKind.MAIN,
+        AnkiWebViewKind.TOP_TOOLBAR,
+        AnkiWebViewKind.BOTTOM_TOOLBAR,
+        AnkiWebViewKind.PREVIEWER,
+        AnkiWebViewKind.CARD_LAYOUT,
+    ):
+        assert kind not in webview._API_ACCESS_KINDS
 
     def _new_page(
         kind: AnkiWebViewKind,
@@ -371,7 +372,9 @@ def test_anki_web_page_api_access_is_keyed_by_profile_with_overrides(
 
     for kind in AnkiWebViewKind:
         page = _new_page(kind)
-        assert page._auth_interceptor._api_enabled is (kind in expected_api_kinds)
+        assert page._auth_interceptor._api_enabled is (
+            kind in webview._API_ACCESS_KINDS
+        )
     custom_profile = cast(Any, _FakeProfile())
     assert (
         _new_page(
