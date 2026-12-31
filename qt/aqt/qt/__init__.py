@@ -38,14 +38,21 @@ if os.environ.get("DEBUG"):
 
     sys.excepthook = info
 
+MIN_QT_MINOR = 4
+
 _version = QLibraryInfo.version()
 qtmajor = _version.majorVersion()
 qtminor = _version.minorVersion()
 qtpoint = _version.microVersion()
 qtfullversion = _version.segments()
 
-if qtmajor == 6 and qtminor < 2:
-    raise Exception("Anki does not support your Qt version.")
+
+def require_supported_qt_version(major: int, minor: int) -> None:
+    if major == 6 and minor < MIN_QT_MINOR:
+        raise Exception("Anki does not support your Qt version.")
+
+
+require_supported_qt_version(qtmajor, qtminor)
 
 
 def qconnect(signal: Callable | pyqtSignal | pyqtBoundSignal, func: Callable) -> None:
