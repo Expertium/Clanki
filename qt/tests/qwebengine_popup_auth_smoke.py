@@ -294,7 +294,7 @@ def _check(
     _expect(errors, not popup.page()._auth_interceptor._api_enabled, "popup API")
     expects = scenario.expects_opener_auth
     opener_api = opener.page()._auth_interceptor._api_enabled
-    _expect(errors, not expects or opener_api, "opener API")
+    _expect(errors, opener_api is scenario.expects_opener_auth, "opener API")
 
 
 def _check_blank(
