@@ -62,8 +62,33 @@ def test_partition_balances_slow_tests() -> None:
     assert len(groups_with_heavy) == 3
     assert len(set(groups_with_heavy)) == 3
     assert coverage_parallel.test_weight(heavy_tests[0]) == 1450
-    assert coverage_parallel.test_weight(heavy_tests[1]) == 1220
+    assert coverage_parallel.test_weight(heavy_tests[1]) == 30
     assert coverage_parallel.test_weight(light_tests[0]) == 1
+
+
+def test_partition_spreads_early_tests_across_workers() -> None:
+    heavy = "pylib/tests/test_schedv2.py::test_the_backends_replay_runs_the_day_loop_as_pythons_does[instant]"
+    node_ids = [heavy] + [
+        f"qt/tests/test_many.py::test_{index}" for index in range(400)
+    ]
+    groups = coverage_parallel.partition(node_ids, jobs=4)
+
+    assert sorted(node_id for group in groups for node_id in group) == sorted(node_ids)
+    early = {f"test_{index}" for index in range(10)}
+    assert all(
+        any(item.rsplit("::", 1)[-1] in early for item in group) for group in groups
+    )
+
+
+def test_exclude_tests_removes_parameterized_match() -> None:
+    node_ids = [
+        "qt/tests/test_a.py::test_keep",
+        "qt/tests/test_installer.py::test_build_and_package",
+        "qt/tests/test_a.py::test_build_and_package[slow]",
+    ]
+    assert coverage_parallel.exclude_tests(node_ids, ["test_build_and_package"]) == [
+        "qt/tests/test_a.py::test_keep"
+    ]
 
 
 def test_collect_node_ids_filters_pytest_output(
@@ -199,3 +224,25 @@ def test_merge_rust_lcov_enforces_threshold(
     assert (tmp_path / "out/coverage-summary.json").exists()
     if expected_code:
         assert "below" in result.stderr
+
+
+def test_briefcase_seed_is_cloned_and_updated(tmp_path: Path) -> None:
+    seed = tmp_path / "seed"
+    (seed / "stub").mkdir(parents=True)
+    (seed / "stub/stub.zip").write_text("cached", encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+
+    coverage_parallel.clone_briefcase_seed(seed, home)
+    assert (home / "stub/stub.zip").read_text(encoding="utf-8") == "cached"
+    (home / "support").mkdir()
+    (home / "support/new.zip").write_text("new", encoding="utf-8")
+    coverage_parallel.merge_briefcase_seed(home, seed)
+    assert (seed / "support/new.zip").read_text(encoding="utf-8") == "new"
+
+
+def test_briefcase_seed_missing_directory_is_ignored(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    coverage_parallel.clone_briefcase_seed(tmp_path / "missing", home)
+    assert list(home.iterdir()) == []

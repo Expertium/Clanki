@@ -28,6 +28,7 @@ from pathlib import Path
 MANIFEST = Path("out/source-tree-manifest.json")
 LEGACY_MANIFEST = Path("out/.source-tree-manifest.json")
 PENDING_MANIFEST = Path("out/source-tree-manifest.pending.json")
+CI_MANIFEST = Path("ci-manifest/source-tree-manifest.json")
 # Older than any restored cache output, but not before 1980: zip files (created
 # by the installer tests) reject timestamps before the DOS epoch.
 OLD_TIME = 315619200  # 1980-01-02 UTC
@@ -235,20 +236,135 @@ def promote_manifest() -> None:
     PENDING_MANIFEST.unlink()
 
 
+def stage_manifest() -> None:
+    """Write the current source tree as a pending manifest without touching mtimes."""
+    current = tracked_tree()
+    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    PENDING_MANIFEST.write_text(json.dumps(current, separators=(",", ":")))
+
+
+def load_previous() -> tuple[dict[str, str] | None, str]:
+    # A manifest saved beside a restored build or coverage cache must win over
+    # the separate CI manifest: it describes the artifacts in that cache.
+    # The CI manifest is only a fallback for cache misses and the fast path.
+    for candidate, label in (
+        (MANIFEST, "visible"),
+        (LEGACY_MANIFEST, "legacy"),
+        (CI_MANIFEST, "ci"),
+    ):
+        if candidate.exists():
+            return json.loads(candidate.read_text()), label
+    return None, "none"
+
+
+def change_flags(changes: set[str], has_previous: bool) -> dict[str, bool]:
+    if not has_previous:
+        return {
+            "source-changed": True,
+            "outputs-changed": True,
+        }
+
+    def matches(path: str, prefixes: tuple[str, ...]) -> bool:
+        return any(path == prefix or path.startswith(prefix) for prefix in prefixes)
+
+    rust = any(
+        matches(
+            path,
+            (
+                "rslib/",
+                "pylib/rsbridge/",
+                "proto/",
+                "build/",
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                ".cargo/",
+            ),
+        )
+        or path.endswith(".rs")
+        or path.endswith("Cargo.toml")
+        for path in changes
+    )
+    proto = any(
+        matches(path, ("proto/", "rslib/proto/")) or path.endswith(".proto")
+        for path in changes
+    )
+    ftl = any(
+        matches(path, ("ftl/", "rslib/i18n/")) or path.endswith(".ftl")
+        for path in changes
+    )
+    ts = any(
+        matches(
+            path,
+            (
+                "ts/",
+                "package.json",
+                "yarn.lock",
+                ".yarnrc.yml",
+                "svelte.config.js",
+                "vite.config.ts",
+                "playwright.config.ts",
+                "playwright.state.config.ts",
+                "tsconfig.json",
+            ),
+        )
+        for path in changes
+    )
+    qt_build = any(
+        path.startswith("qt/") and not path.endswith(".py") for path in changes
+    )
+
+    def pure_source(path: str) -> bool:
+        return (
+            (path.startswith(("pylib/", "qt/")) and path.endswith(".py"))
+            or matches(
+                path,
+                (
+                    "docs/",
+                    "release-notes/",
+                    "spec/",
+                    ".github/",
+                    "tools/",
+                ),
+            )
+            or path.endswith(".md")
+        )
+
+    outputs_changed = (
+        rust
+        or proto
+        or ftl
+        or ts
+        or qt_build
+        or any(not pure_source(path) for path in changes)
+    )
+    return {
+        "source-changed": bool(changes),
+        "outputs-changed": outputs_changed,
+    }
+
+
+def classify() -> None:
+    current = tracked_tree()
+    previous, _ = load_previous()
+    if previous is None:
+        flags = change_flags(set(), False)
+    else:
+        changes = {
+            path for path, sha in current.items() if previous.get(path) != sha
+        } | (set(previous) - set(current))
+        flags = change_flags(changes, True)
+    if output_file := os.environ.get("GITHUB_OUTPUT"):
+        with open(output_file, "a", encoding="utf-8") as handle:
+            for name, value in flags.items():
+                handle.write(f"{name}={str(value).lower()}\n")
+
+
 def main() -> None:
     ensure_clean_working_tree()
     current = tracked_tree()
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-    previous = None
-    source = "none"
-    for candidate, label in (
-        (MANIFEST, "visible"),
-        (LEGACY_MANIFEST, "legacy"),
-    ):
-        if candidate.exists():
-            previous = json.loads(candidate.read_text())
-            source = label
-            break
+    previous, source = load_previous()
     source_changed = True
     if previous is not None:
         changed = 0
@@ -289,5 +405,9 @@ def main() -> None:
 if __name__ == "__main__":
     if "--promote" in sys.argv[1:]:
         promote_manifest()
+    elif "--stage" in sys.argv[1:]:
+        stage_manifest()
+    elif "--classify" in sys.argv[1:]:
+        classify()
     else:
         main()

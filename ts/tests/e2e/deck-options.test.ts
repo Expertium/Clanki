@@ -207,8 +207,8 @@ test("Easy Days is collapsed in Simple mode and open in Advanced mode", async ({
 
     try {
         await openDeckOptions(page, true);
+        await expect.poll(() => visibleCount(page, "Mon")).toBeGreaterThan(0);
         await expect(page.locator("details.easy-days")).toHaveCount(0);
-        expect(await visibleCount(page, "Mon")).toBeGreaterThan(0);
     } finally {
         await setAdvancedUi(page, false);
     }
