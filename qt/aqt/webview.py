@@ -79,6 +79,9 @@ class AnkiWebViewKind(Enum):
     PREFERENCES = "preferences"
 
 
+_POPUP_WINDOWS: set[Any] = set()
+
+
 def _is_internal_url(url: QUrl) -> bool:
     from aqt import mw
 
@@ -91,6 +94,19 @@ def _is_internal_url(url: QUrl) -> bool:
         and url.scheme() == "http"
         and url.host() == "127.0.0.1"
         and url.port() == 5173
+    )
+
+
+def _is_internal_page_url(url: QUrl) -> bool:
+    from aqt.mediasrv import get_sveltekit_route
+
+    if not _is_internal_url(url):
+        return False
+    path = url.path()
+    return (
+        path.startswith("/_anki/pages/")
+        or path == "/_anki/legacyPageData"
+        or bool(get_sveltekit_route(path[1:]))
     )
 
 
@@ -171,9 +187,22 @@ _bridge_script = _create_bridge_script()
 # does not take the toolbars or the main window with it.
 _profile_cache: dict[str, QWebEngineProfile] = {}
 
+# Views of these kinds may call the media server API.
+_API_ACCESS_KINDS = (
+    AnkiWebViewKind.DECK_OPTIONS,
+    AnkiWebViewKind.EDITOR,
+    AnkiWebViewKind.DECK_STATS,
+    AnkiWebViewKind.CHANGE_NOTETYPE,
+    AnkiWebViewKind.BROWSER_CARD_INFO,
+    AnkiWebViewKind.IMPORT_ANKI_PACKAGE,
+    AnkiWebViewKind.IMPORT_CSV,
+    AnkiWebViewKind.IMPORT_LOG,
+    AnkiWebViewKind.PREFERENCES,
+)
 
-def _profile_group(kind: AnkiWebViewKind, have_api_access: bool) -> str:
-    if have_api_access:
+
+def _profile_group(kind: AnkiWebViewKind) -> str:
+    if kind in _API_ACCESS_KINDS:
         return "api"
     if kind is AnkiWebViewKind.MAIN:
         return "main"
@@ -200,35 +229,34 @@ class AnkiWebPage(QWebEnginePage):
         onBridgeCmd: BridgeCommandHandler,
         kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT,
         parent: QObject | None = None,
+        profile: QWebEngineProfile | None = None,
+        api_access: bool | None = None,
     ) -> None:
-        profile = self._profileForPage(kind)
+        if profile is None:
+            profile = self._profileForPage(kind)
         self._inject_user_script(profile, _bridge_script)
         QWebEnginePage.__init__(self, profile, parent)
         self._onBridgeCmd = onBridgeCmd
         self._kind = kind
+        # Page-level authentication keeps API access off popups that share an
+        # opener's profile so Qt can hand them the new-window request. API access
+        # follows the resolved profile so custom add-on profiles keep their own
+        # interceptor and never receive our key by kind alone.
+        api_enabled = (
+            profile is _profile_cache.get("api") if api_access is None else api_access
+        )
+        self._auth_interceptor = AuthInterceptor(self, api_enabled=api_enabled)
+        # Available since Qt 5.13, below our minimum supported Qt version.
+        if api_enabled:
+            self.setUrlRequestInterceptor(self._auth_interceptor)
         self._setupBridge()
         self.open_links_externally = True
 
     def _profileForPage(self, kind: AnkiWebViewKind) -> QWebEngineProfile:
-        have_api_access = kind in (
-            AnkiWebViewKind.DECK_OPTIONS,
-            AnkiWebViewKind.EDITOR,
-            AnkiWebViewKind.DECK_STATS,
-            AnkiWebViewKind.CHANGE_NOTETYPE,
-            AnkiWebViewKind.BROWSER_CARD_INFO,
-            AnkiWebViewKind.IMPORT_ANKI_PACKAGE,
-            AnkiWebViewKind.IMPORT_CSV,
-            AnkiWebViewKind.IMPORT_LOG,
-            AnkiWebViewKind.PREFERENCES,
-        )
-
-        group = _profile_group(kind, have_api_access)
+        group = _profile_group(kind)
         profile = _profile_cache.get(group)
         if profile is None:
             profile = QWebEngineProfile()
-            profile.setUrlRequestInterceptor(
-                AuthInterceptor(profile, api_enabled=have_api_access)
-            )
             _profile_cache[group] = profile
         return profile
 
@@ -310,19 +338,11 @@ class AnkiWebPage(QWebEnginePage):
     def acceptNavigationRequest(
         self, url: QUrl, navType: Any, isMainFrame: bool
     ) -> bool:
-        from aqt.mediasrv import get_sveltekit_route
-
         if not self.open_links_externally:
             return super().acceptNavigationRequest(url, navType, isMainFrame)
 
-        if _is_internal_url(url):
-            path = url.path()
-            if (
-                path.startswith("/_anki/pages/")
-                or path == "/_anki/legacyPageData"
-                or get_sveltekit_route(path[1:])
-            ):
-                return super().acceptNavigationRequest(url, navType, isMainFrame)
+        if _is_internal_page_url(url):
+            return super().acceptNavigationRequest(url, navType, isMainFrame)
 
         if not isMainFrame:
             return True
@@ -623,14 +643,21 @@ class AnkiWebView(QWebEngineView):
         parent: QWidget | None = None,
         title: str = "",  # used by add-ons; in Anki code use kind instead to set title
         kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT,
+        profile: QWebEngineProfile | None = None,
+        api_access: bool | None = None,
     ) -> None:
         QWebEngineView.__init__(self, parent=parent)
         self._kind = kind
         self.set_title(kind.value)
-        self.setPage(
-            _spare_page.take(kind, self._onBridgeCmd, self)
-            or AnkiWebPage(self._onBridgeCmd, kind, self)
-        )
+        page = None
+        if profile is None and api_access is None:
+            page = _spare_page.take(kind, self._onBridgeCmd, self)
+        if page is None:
+            page = AnkiWebPage(
+                self._onBridgeCmd, kind, self, profile=profile, api_access=api_access
+            )
+        self.setPage(page)
+        self._setup_popup_handler()
         # reduce flicker
         self.page().setBackgroundColor(theme_manager.qcolor(colors.CANVAS))
 
@@ -690,14 +717,71 @@ class AnkiWebView(QWebEngineView):
     def disable_zoom(self) -> None:
         self._disable_zoom = True
 
-    def createWindow(self, windowType: QWebEnginePage.WebWindowType) -> QWebEngineView:
-        # Intercept opening a new window (hrefs with target="_blank") and
-        # return a view. Keep the default kind: it opens the popup in the
-        # non-API default profile, a separate renderer from the main window,
-        # toolbars, card previews and API-enabled views. The popup therefore
-        # cannot inherit the opener's API access, and a popup crash cannot
-        # take those views down with it.
-        return AnkiWebView()
+    def _setup_popup_handler(self) -> None:
+        # Every view goes through newWindowRequested so navigation policy runs
+        # before a popup window is created or shown.
+        qconnect(self.page().newWindowRequested, self._open_popup)
+
+    def createWindow(
+        self, windowType: QWebEnginePage.WebWindowType
+    ) -> QWebEngineView | None:
+        # Return None so Qt emits newWindowRequested with the requested URL.
+        return None
+
+    def _open_popup(self, request: QWebEngineNewWindowRequest) -> None:
+        url = request.requestedUrl()
+        page = self.page()
+        is_blank = url.isEmpty() or (
+            url.scheme() == "about" and url.path() in ("", "blank")
+        )
+        is_data = url.scheme() == "data"
+        # External URLs never open in a bridge-enabled popup, even when the
+        # opener embeds links itself (set_open_links_externally(False)).
+        if not (_is_internal_page_url(url) or is_data or is_blank):
+            if _is_internal_url(url):
+                from aqt import mw
+
+                if url.matches(
+                    QUrl(mw.serverURL()),
+                    cast(Any, QUrl.UrlFormattingOption.RemoveFragment),
+                ):
+                    return
+            from aqt.url_schemes import open_url_if_supported_scheme
+
+            open_url_if_supported_scheme(url)
+            return
+        # Blank popups need the opener's profile because Qt hands their
+        # initial document over with request.openIn(). That document is
+        # same-origin with the opener and inherits its request context,
+        # including API authorization when the opener has it. URL and data
+        # popups navigate on their own, so they use the non-API default
+        # profile and renderer, which a crash cannot share with the opener.
+        # The popup page is created with api_access=False so it never enables
+        # API authorization of its own in either case.
+        popup_profile = (
+            page.profile()
+            if is_blank
+            else page._profileForPage(AnkiWebViewKind.DEFAULT)
+        )
+        uses_opener_context = popup_profile is page.profile()
+        popup = AnkiWebView(
+            kind=AnkiWebViewKind.DEFAULT,
+            profile=popup_profile,
+            api_access=False,
+        )
+        _POPUP_WINDOWS.add(popup)
+        qconnect(popup.destroyed, lambda: _POPUP_WINDOWS.discard(popup))
+        popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        geometry = request.requestedGeometry()
+        if geometry is not None and not geometry.isEmpty():
+            popup.setGeometry(geometry)
+        popup.show()
+        # Same-profile requests must complete through Qt so the popup remains
+        # the opener's JavaScript window target; cross-profile popups cannot.
+        if uses_opener_context:
+            request.openIn(popup.page())
+        else:
+            popup.load(url)
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:
@@ -1315,6 +1399,7 @@ html {{ {font} }}
             # after domDone and so after the actions it ran: a held page is
             # shown after them (a scroll to the old position, for one)
             page_reveal().page_ready(self, cmd.removeprefix(READY_COMMAND))
+
         else:
             handled, result = gui_hooks.webview_did_receive_js_message(
                 (False, None), cmd, self._bridge_context
