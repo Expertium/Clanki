@@ -87,12 +87,15 @@ fn open_or_create_collection_db(
     // the sidecar has to be left out here rather than freed afterwards.
     db.pragma_update(Some("main"), "locking_mode", "exclusive")?;
     db.pragma_update(None, "page_size", 4096)?;
-    db.pragma_update(None, "cache_size", -40 * 1024)?;
-    // Read pages through a memory map instead of one read call per page: the
-    // pages then live in the OS file cache, shared, not in private memory, and
-    // a scan of a large table (a deck list after other screens pushed its
-    // pages out of the 40 MiB cache above, a sorted browser search) needs no
-    // system call per page.
+    // Half of upstream's 40 MiB page cache: the OS file cache still holds the
+    // pages, so a miss copies rather than reads the disk, and ~32 MB of
+    // private memory is saved.
+    db.pragma_update(None, "cache_size", -8 * 1024)?;
+    // The collection keeps its memory map: sorted browser searches depend on
+    // it (release-notes/sqlite-mmap.md). Those mapped pages are reclaimable
+    // file cache, but they still count in the process working set (measured
+    // ~73 MB after start-up on a 221 MB collection), so the sidecars below are
+    // not mapped.
     db.pragma_update(None, "mmap_size", 1_i64 << 30)?;
     db.pragma_update(None, "legacy_file_format", false)?;
     db.pragma_update(None, "journal_mode", "wal")?;
@@ -119,6 +122,15 @@ fn open_or_create_collection_db(
     // nothing can compute again; a damaged one is replaced, so the
     // collection always opens (spec database.sidecar-recovery)
     let recovery = attach_sidecars(&db, persistent_retrievability_cache.then_some(path))?;
+    // The retrievability cache is the one large sidecar (over a gigabyte on a
+    // big collection); it reads through a small page cache and no map, so a
+    // pass over it does not pull its pages into the process working set.
+    db.pragma_update(
+        Some(RETRIEVABILITY_CACHE_DB_SCHEMA),
+        "cache_size",
+        -8 * 1024,
+    )?;
+    db.pragma_update(Some(RETRIEVABILITY_CACHE_DB_SCHEMA), "mmap_size", 0_i64)?;
 
     Ok((db, recovery))
 }
@@ -190,9 +202,10 @@ impl SqliteStorage {
         )?;
         db.pragma_update(
             Some(RETRIEVABILITY_CACHE_DB_SCHEMA),
-            "mmap_size",
-            1_i64 << 30,
+            "cache_size",
+            -8 * 1024,
         )?;
+        db.pragma_update(Some(RETRIEVABILITY_CACHE_DB_SCHEMA), "mmap_size", 0_i64)?;
         db.pragma_update(None, "query_only", true)?;
         db.set_prepared_statement_cache_capacity(8);
         Ok(Some(Self {
@@ -866,6 +879,49 @@ mod collection_lock_test {
     fn a_collection_in_memory_has_no_second_reader() {
         let col = crate::collection::Collection::new();
         assert!(col.storage.open_retrievability_cache_reader().is_none());
+    }
+}
+
+#[cfg(test)]
+mod memory_pragma_test {
+    use rusqlite::Connection;
+    use tempfile::tempdir;
+
+    use crate::collection::CollectionBuilder;
+    use crate::error::Result;
+    use crate::prelude::RevlogId;
+
+    /// Pins the memory footprint of the collection connections: the
+    /// retrievability cache maps no file pages into the process working set,
+    /// and every connection keeps an 8 MiB page cache. On a big collection the
+    /// larger settings measured hundreds of megabytes of extra RAM.
+    #[test]
+    fn sidecars_map_no_pages_and_connections_keep_small_caches() -> Result<()> {
+        let dir = tempdir()?;
+        let col = CollectionBuilder::new(&dir.path().join("memory.anki2")).build()?;
+        col.storage
+            .set_rwkv_review_retrievability_prediction(RevlogId(1), 0.25, "test")?;
+
+        let db = col.storage.db();
+        assert_eq!(pragma(db, "main.cache_size")?, -8 * 1024);
+        assert_eq!(pragma(db, "main.mmap_size")?, 1 << 30);
+        assert_eq!(pragma(db, "retrievability_cache.cache_size")?, -8 * 1024);
+        assert_eq!(pragma(db, "retrievability_cache.mmap_size")?, 0);
+
+        let reader = col
+            .storage
+            .open_retrievability_cache_reader()
+            .expect("no reader of the sidecar");
+        assert_eq!(
+            pragma(reader.db(), "retrievability_cache.cache_size")?,
+            -8 * 1024
+        );
+        assert_eq!(pragma(reader.db(), "retrievability_cache.mmap_size")?, 0);
+        Ok(())
+    }
+
+    fn pragma(db: &Connection, name: &str) -> Result<i64> {
+        Ok(db.query_row(&format!("pragma {name}"), [], |row| row.get(0))?)
     }
 }
 

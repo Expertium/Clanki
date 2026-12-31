@@ -23,6 +23,7 @@ _RWKV_GOLDEN_CARD_ID = 1549775725979
 # on it; the deleted-card rows below tell the pipelines apart.
 _RWKV_GOLDEN_ROW0_IMMEDIATE = 0.9020914435386658
 _RWKV_GOLDEN_ROW34_IMMEDIATE = 0.6945977210998535
+_RWKV_GOLDEN_ROW34_CURVE = 0.5122910419249499
 _RWKV_GOLDEN_ROW34_AHEAD = 0.6248379945755005
 _RWKV_ABS_TOL = 1e-6
 
@@ -553,9 +554,9 @@ def _skip_rwkv_feature_state(cursor: _RwkvCacheCursor) -> None:
     cursor.i64()
 
 
-def _rwkv_curves_from_cache(cache: bytes) -> dict[int, tuple[list[float], list[float]]]:
+def _rwkv_curves_from_cache(cache: bytes) -> dict[int, list[float]]:
     cursor = _RwkvCacheCursor(cache)
-    cursor.expect_magic(b"ARWKVPROCSTATE4")
+    cursor.expect_magic(b"ARWKVPROCSTATE5")
     _skip_rwkv_feature_state(cursor)
     # how the S90s were found: their kernel and the maximum interval
     cursor.u32()
@@ -563,7 +564,7 @@ def _rwkv_curves_from_cache(cache: bytes) -> dict[int, tuple[list[float], list[f
     curves = {}
     for _ in range(cursor.u32()):
         card_id = cursor.i64()
-        curves[card_id] = (cursor.f32_vec(), cursor.f32_vec())
+        curves[card_id] = cursor.f32_vec()
         # the curve's S90 (NaN before it was found)
         cursor.f32()
     cursor.expect_end()
@@ -610,37 +611,7 @@ def _rwkv_linspace_exp(index: int, count: int, point_spread: float) -> float:
     return math.exp(value)
 
 
-def _rwkv_interp_ahead_logits(
-    ahead_logits: list[float], elapsed_seconds: float
-) -> float:
-    point_count = len(ahead_logits)
-    if point_count < 2:
-        return ahead_logits[0] if ahead_logits else 0.0
-
-    def point(index: int) -> float:
-        raw = _rwkv_linspace_exp(index, point_count, 18.5)
-        return 0.5 + (raw - 1.0) * math.exp(21.0 - 18.5)
-
-    right = 0
-    while right + 1 < point_count and point(right) < elapsed_seconds:
-        right += 1
-    right = max(1, min(right, point_count - 1))
-    left = right - 1
-    xl = point(left)
-    xr = point(right)
-    yl = ahead_logits[left]
-    yr = ahead_logits[right]
-    return 1e-5 + (1.0 - 2e-5) * (yl + (yr - yl) * (elapsed_seconds - xl) / (xr - xl))
-
-
-def _rwkv_sigmoid(value: float) -> float:
-    return 1.0 / (1.0 + math.exp(-value))
-
-
-def _rwkv_predict_curve(
-    curve: tuple[list[float], list[float]], elapsed_seconds: float
-) -> float:
-    ahead_logits, weights = curve
+def _rwkv_predict_curve(weights: list[float], elapsed_seconds: float) -> float:
     elapsed_seconds = max(elapsed_seconds, 1.0)
     raw_probability = 0.0
     for index, weight in enumerate(weights):
@@ -648,11 +619,7 @@ def _rwkv_predict_curve(
         s_space = 0.1 + (s_space_raw - 1.0) * math.exp(22.0 - 18.5)
         raw_probability += weight * 0.9 ** (elapsed_seconds / s_space)
 
-    curve_probability = 1e-5 + (1.0 - 2e-5) * raw_probability
-    curve_logits = math.log(curve_probability / (1.0 - curve_probability))
-    return _rwkv_sigmoid(
-        curve_logits + _rwkv_interp_ahead_logits(ahead_logits, elapsed_seconds)
-    )
+    return 1e-5 + (1.0 - 2e-5) * raw_probability
 
 
 def _import_rsbridge(root: Path) -> object:
@@ -685,7 +652,7 @@ def test_rsbridge_rwkv_golden_predictions_cover_rwkv_and_rwkv_p() -> None:
     deck_states: dict[int, bytes] = {}
     preset_states: dict[int, bytes] = {}
     global_state: bytes | None = None
-    curves: dict[int, tuple[list[float], list[float]]] = {}
+    curves: dict[int, list[float]] = {}
 
     for index, review in enumerate(_RWKV_GOLDEN_REVIEWS):
         card_state = card_states.get(review["card_id"])
@@ -695,10 +662,12 @@ def test_rsbridge_rwkv_golden_predictions_cover_rwkv_and_rwkv_p() -> None:
 
         if index == 34:
             assert _RWKV_GOLDEN_CARD_ID in curves
-            ahead = _rwkv_predict_curve(
+            curve_prediction = _rwkv_predict_curve(
                 curves[_RWKV_GOLDEN_CARD_ID], review["elapsed_seconds"]
             )
-            assert math.isclose(ahead, _RWKV_GOLDEN_ROW34_AHEAD, abs_tol=_RWKV_ABS_TOL)
+            assert math.isclose(
+                curve_prediction, _RWKV_GOLDEN_ROW34_CURVE, abs_tol=_RWKV_ABS_TOL
+            )
 
         query_output = runtime.review(
             *_rwkv_review_args(

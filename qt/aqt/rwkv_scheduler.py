@@ -21489,6 +21489,8 @@ def _rwkv_history_after_delta_reviews(
     base: RwkvHistoricalReviewInputs,
     delta_reviews: Sequence[tuple[int, RwkvReviewInput]],
 ) -> RwkvHistoricalReviewInputs:
+    if not delta_reviews:
+        return base
     previous_ids = dict(base.previous_review_id_by_card)
     previous_intervals = dict(base.previous_interval_days_by_card)
     review_counts = dict(base.review_count_by_card)
@@ -21860,9 +21862,6 @@ def _historical_rwkv_review_inputs(  # noqa: PLR0913
 
     start = time.monotonic()
     steps = _RwkvPreparationSteps(between_steps)
-    previous_ids = dict(previous_review_id_by_card or {})
-    previous_intervals = dict(previous_interval_days_by_card or {})
-    review_counts = dict(review_count_by_card or {})
     replay_key = _rwkv_replay_semantics_key(
         reviewer,
         first_review_elapsed_source=first_review_elapsed_source,
@@ -21878,16 +21877,18 @@ def _historical_rwkv_review_inputs(  # noqa: PLR0913
         if previous_history_hash is not None
         else _RWKV_STATE_CACHE_EMPTY_HISTORY_HASH
     )
-
-    have_previous_state = all(
-        value is not None
-        for value in (
-            previous_review_id_by_card,
-            previous_interval_days_by_card,
-            review_count_by_card,
-        )
+    have_previous_state = (
+        previous_review_id_by_card is not None
+        and previous_interval_days_by_card is not None
+        and review_count_by_card is not None
     )
-    if after_review_id is not None and have_previous_state:
+
+    if (
+        after_review_id is not None
+        and previous_review_id_by_card is not None
+        and previous_interval_days_by_card is not None
+        and review_count_by_card is not None
+    ):
         incremental_rows = _historical_rwkv_review_rows(
             reviewer,
             after_review_id=after_review_id,
@@ -21896,7 +21897,10 @@ def _historical_rwkv_review_inputs(  # noqa: PLR0913
             ignored_review_ids=ignored_review_ids,
         )
         if not incremental_rows:
-            review_count = sum(review_counts.values())
+            # The caller's per-card maps are read-only here: every writer copies
+            # them before changing an entry, so the unchanged history can share
+            # them instead of duplicating three 63k-entry dicts at start-up.
+            review_count = sum(review_count_by_card.values())
             logger.debug(
                 "RWKV historical review inputs unchanged: "
                 "last_review_id=%s review_count=%s deck_id=%s elapsed_ms=%.1f",
@@ -21908,9 +21912,9 @@ def _historical_rwkv_review_inputs(  # noqa: PLR0913
             return RwkvHistoricalReviewInputs(
                 reviews=[],
                 review_ids=[],
-                previous_review_id_by_card=previous_ids,
-                previous_interval_days_by_card=previous_intervals,
-                review_count_by_card=review_counts,
+                previous_review_id_by_card=previous_review_id_by_card,
+                previous_interval_days_by_card=previous_interval_days_by_card,
+                review_count_by_card=review_count_by_card,
                 last_review_id=after_review_id,
                 review_count=review_count,
                 deck_id=deck_id,
@@ -21921,6 +21925,9 @@ def _historical_rwkv_review_inputs(  # noqa: PLR0913
                 ),
             )
 
+    previous_ids = dict(previous_review_id_by_card or {})
+    previous_intervals = dict(previous_interval_days_by_card or {})
+    review_counts = dict(review_count_by_card or {})
     timing = _timing_today(reviewer)
     days_elapsed = getattr(timing, "days_elapsed", None)
     next_day_at = getattr(timing, "next_day_at", None)
