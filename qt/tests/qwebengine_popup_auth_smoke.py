@@ -3,13 +3,13 @@
 
 """Manual QtWebEngine smoke test for target="_blank" popup profile isolation.
 
-Run manually with tools/qwebengine-popup-auth-smoke. API and main openers click
-target="_blank" links and both opener and popup send an internal XHR POST: API
-openers authenticate themselves, while the popup opens in the non-API default
-profile without Authorization. An opener with external links disabled opens a
-non-page link in an embedded non-API popup instead. Blank window.open targets
-return a writable visible top-level window sharing the opener's profile; its
-initial about:blank inherits the opener's request context, so only non-API openers must have unauthenticated blank requests.
+Run manually with tools/qwebengine-popup-auth-smoke. Opener and popup send an
+internal XHR POST: API openers authenticate themselves, while link and data
+popups use the non-API default profile without Authorization. A default profile
+opener shares its profile with the popup. Blank window.open targets return a
+writable visible top-level window sharing the opener's profile; its initial
+about:blank inherits the opener's request context, so only non-API openers must
+have unauthenticated blank requests.
 """
 
 from __future__ import annotations
@@ -177,10 +177,6 @@ function openBlank() {
 <button id="open" onclick="openBlank()" style="width:100vw;height:100vh;display:block">open blank popup</button>
 """
             self._send_html(html)
-        elif path == "/_anki/pages/embedded-host":
-            self._send_html(self._link_host_html("/external-page"))
-        elif path == "/external-page":
-            self._send_html(self._xhr_page_html("embedded-popup", "embedded popup"))
         elif path == "/_anki/pages/popup-loaded":
             self.server.state.record_popup_loaded()
             self._send_bytes(b"{}", "application/json")
@@ -209,8 +205,8 @@ class Scenario:
     popup_kind: AnkiWebViewKind
     popup_profile_key: str
     host_path: str = "/_anki/pages/host"
-    open_links_externally: bool = True
     popup_source: str = "popup"
+    shares_opener_profile: bool = False
 
 
 SCENARIOS = (
@@ -231,15 +227,13 @@ SCENARIOS = (
         popup_profile_key="no_api",
     ),
     Scenario(
-        name="embedded external link",
-        opener_kind=AnkiWebViewKind.MAIN,
-        opener_profile_key="main",
+        name="default profile",
+        opener_kind=AnkiWebViewKind.DEFAULT,
+        opener_profile_key="no_api",
         expects_opener_auth=False,
         popup_kind=AnkiWebViewKind.DEFAULT,
         popup_profile_key="no_api",
-        host_path="/_anki/pages/embedded-host",
-        open_links_externally=False,
-        popup_source="embedded-popup",
+        shares_opener_profile=True,
     ),
     Scenario(
         name="data URL popup from editor",
@@ -343,8 +337,8 @@ def _check(
             )
         if popup_profile is not _profile_cache.get(scenario.popup_profile_key):
             errors.append(f"popup did not use the {scenario.popup_profile_key} profile")
-        if popup_profile is opener_profile:
-            errors.append("popup shared the opener's profile")
+        if (popup_profile is opener_profile) is not scenario.shares_opener_profile:
+            errors.append("popup profile sharing does not match the expectation")
         if popup.page()._auth_interceptor._api_enabled:
             errors.append("popup page has API access enabled")
         if (
@@ -504,7 +498,7 @@ def main() -> None:
         errors: list[str] = []
         try:
             opener.show()
-            opener.set_open_links_externally(scenario.open_links_externally)
+
             opener.load(QUrl(f"{base_url}{scenario.host_path}"))
             _run_until(
                 app,
