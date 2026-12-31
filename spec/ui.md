@@ -496,7 +496,7 @@ and later starts normally.
 popup handling can use `QWebEnginePage.newWindowRequested`; the bundled
 installers ship newer Qt.
 
-**Pinned by:** `test_minimum_qt_version_boundary` (`qt/tests/test_qt_minimum.py`).
+**Pinned by:** `test_minimum_qt_version_is_enforced_on_import` (`qt/tests/test_qt_minimum.py`).
 
 ## ui.retrievability-advanced-only
 
