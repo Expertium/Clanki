@@ -1,0 +1,1 @@
+- Clanki now requires Qt 6.4 or later; bundled installers already ship newer Qt.
