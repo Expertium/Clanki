@@ -295,7 +295,7 @@ def main() -> None:
     # AuthInterceptor identifies internal requests through mw.serverURL().
     aqt.mw = SimpleNamespace(
         serverURL=lambda: base_url,
-        col=None,
+        col=object(),
         pm=SimpleNamespace(allowed_url_schemes=lambda: ["http", "https"]),
     )
 
