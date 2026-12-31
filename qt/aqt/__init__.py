@@ -914,6 +914,10 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
     if is_win and "QT_QPA_PLATFORM" not in os.environ:
         os.environ["QT_QPA_PLATFORM"] = "windows:altgr"
 
+    # webviews share one renderer and rasterize on the CPU; the Chromium flags
+    # must be set before the app is created
+    add_webengine_chromium_flags(*LOW_MEMORY_WEBENGINE_FLAGS)
+
     # create the app
     QCoreApplication.setApplicationName(application_name())
     QGuiApplication.setDesktopFileName("anki-portable" if is_portable() else "anki")
@@ -939,8 +943,6 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
         else:
             QMessageBox.critical(None, "Startup Failed", "Unable to create data folder")
         return None
-
-    add_webengine_chromium_flags(*LOW_MEMORY_WEBENGINE_FLAGS)
 
     setup_logging(
         pm.addon_logs(),

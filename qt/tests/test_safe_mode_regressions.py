@@ -55,6 +55,7 @@ def _patch_startup(
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setenv("QT_SCALE_FACTOR", "0")
+    monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setattr(aqt.sys, "setswitchinterval", lambda _value: None)
     monkeypatch.setattr(aqt, "is_portable", lambda: False)
@@ -97,6 +98,7 @@ def _patch_startup(
                     "AnkiApp",
                     os.environ.get("QT_SCALE_FACTOR"),
                     os.environ.get("QT_QPA_PLATFORM"),
+                    os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS"),
                 )
             )
             self.safeMode = app_safe_mode
@@ -126,7 +128,34 @@ def test_safe_mode_selects_the_software_driver_before_app_creation(
 
     assert events == [
         ("setupGL", VideoDriver.Software),
-        ("AnkiApp", "100", "offscreen"),
+        (
+            "AnkiApp",
+            "100",
+            "offscreen",
+            " ".join(aqt.LOW_MEMORY_WEBENGINE_FLAGS),
+        ),
+    ]
+
+
+def test_webengine_flags_are_set_before_app_creation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Chromium flags must be in the environment when AnkiApp (and
+    QtWebEngine) starts: setting them afterwards leaves the app with three
+    renderer processes and the GPU service."""
+    events: list[Any] = []
+    _patch_startup(monkeypatch, events)
+
+    aqt._run(["clanki"], exec=False)
+
+    app_events = [event for event in events if event[0] == "AnkiApp"]
+    assert app_events == [
+        (
+            "AnkiApp",
+            "100",
+            "offscreen",
+            " ".join(aqt.LOW_MEMORY_WEBENGINE_FLAGS),
+        )
     ]
 
 
@@ -150,7 +179,12 @@ def test_shift_safe_mode_reconfigures_the_driver_after_app_creation(
 
     assert events == [
         ("setupGL", VideoDriver.OpenGL),
-        ("AnkiApp", "100", "offscreen"),
+        (
+            "AnkiApp",
+            "100",
+            "offscreen",
+            " ".join(aqt.LOW_MEMORY_WEBENGINE_FLAGS),
+        ),
         ("setupGL", VideoDriver.Software),
     ]
 
