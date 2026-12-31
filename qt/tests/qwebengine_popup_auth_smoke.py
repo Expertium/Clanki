@@ -3,30 +3,13 @@
 
 """Manual QtWebEngine smoke test for target="_blank" popup profile isolation.
 
-This is intentionally not named test_*.py, as QtWebEngine tests are sensitive to
-the host GUI environment. Run it manually with:
-
-    tools/qwebengine-popup-auth-smoke
-
-Two openers click a target="_blank" link and both the opener and the popup send
-an internal XHR POST:
-
-- An API-enabled editor webview (kind EDITOR): its XHR must carry the Anki API
-  Authorization header, while the popup opens in the non-API default profile
-  with no Authorization header and still loads its page.
-- A main window webview (kind MAIN): the popup opens in the non-API default
-  profile (not the main profile), loads its page, and neither request carries
-  an Authorization header.
-
-A third scenario disables external-link opening on a main webview and checks
-that a target="_blank" link to a non-page URL opens in an embedded non-API
-popup instead of the system browser.
-
-Blank popup scenarios verify that window.open(blank_target, '_blank') returns a
-writable, visible, top-level window. Requests from the initial about:blank
-document inherit the opener's request context because that document is
-same-origin with the opener; only a navigated popup page uses its own disabled
-API interceptor. Non-API openers must never authenticate blank-popup requests.
+Run manually with tools/qwebengine-popup-auth-smoke. API and main openers click
+target="_blank" links and both opener and popup send an internal XHR POST: API
+openers authenticate themselves, while the popup opens in the non-API default
+profile without Authorization. An opener with external links disabled opens a
+non-page link in an embedded non-API popup instead. Blank window.open targets
+return a writable visible top-level window sharing the opener's profile; its
+initial about:blank inherits the opener's request context, so only non-API openers must have unauthenticated blank requests.
 """
 
 from __future__ import annotations
@@ -115,104 +98,66 @@ class SmokeRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_html(self, html: str) -> None:
+        self._send_bytes(html.encode(), "text/html")
+
+    @staticmethod
+    def _link_host_html(href: str) -> str:
+        return f"""<!doctype html>
+<meta charset="utf-8">
+<style>html, body {{ margin: 0; height: 100%; }} a {{ display: block; width: 100vw; height: 100vh; }}</style>
+<a id="open" target="_blank" href="{href}">open popup</a>
+<script>
+const control = new XMLHttpRequest();
+control.open('POST', '/api-check?source=opener'); control.send('x');
+document.getElementById('open').addEventListener('click', () => {{
+  const clicked = new XMLHttpRequest();
+  clicked.open('POST', '/api-check?source=clicked'); clicked.send('x');
+}});
+</script>
+"""
+
+    @staticmethod
+    def _xhr_page_html(source: str, label: str) -> str:
+        return f"""<!doctype html>
+<meta charset="utf-8">
+<script>
+const xhr = new XMLHttpRequest();
+xhr.open('POST', '/api-check?source={source}');
+xhr.onloadend = () => fetch('/_anki/pages/popup-loaded').catch(() => {{}}); xhr.send('x');
+</script>
+<p>{label}</p>
+"""
+
     def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path == "/_anki/pages/host":
-            html = """<!doctype html>
-<meta charset="utf-8">
-<style>
-html, body { margin: 0; height: 100%; }
-a { display: block; width: 100vw; height: 100vh; }
-</style>
-<a id="open" target="_blank" href="/_anki/pages/popup">open popup</a>
-<script>
-const xhr = new XMLHttpRequest();
-xhr.open('POST', '/api-check?source=opener');
-xhr.send('x');
-document.getElementById('open').addEventListener('click', () => {
-  const clicked = new XMLHttpRequest();
-  clicked.open('POST', '/api-check?source=clicked');
-  clicked.send('x');
-});
-</script>
-"""
-            self._send_bytes(html.encode(), "text/html")
+            self._send_html(self._link_host_html("/_anki/pages/popup"))
         elif path == "/_anki/pages/popup":
-            html = """<!doctype html>
-<meta charset="utf-8">
-<script>
-const xhr = new XMLHttpRequest();
-xhr.open('POST', '/api-check?source=popup');
-xhr.onloadend = () => fetch('/_anki/pages/popup-loaded').catch(() => {});
-xhr.send('x');
-</script>
-<p>popup</p>
-"""
-            self._send_bytes(html.encode(), "text/html")
+            self._send_html(self._xhr_page_html("popup", "popup"))
         elif path == "/_anki/pages/blank-host":
             html = """<!doctype html>
 <meta charset="utf-8">
 <script>
 const ready = new XMLHttpRequest();
-ready.open('POST', '/api-check?source=blank-host');
-ready.send('x');
+ready.open('POST', '/api-check?source=blank-host'); ready.send('x');
 function openBlank() {
   const target = new URLSearchParams(location.search).get('target') ?? '';
-  const w = window.open(target, '_blank');
-  const origin = window.location.origin;
-  let wrote = false;
+  const w = window.open(target, '_blank'), origin = window.location.origin;
   if (w) {
-    w.document.write(
-      '<script>const x = new XMLHttpRequest();' +
-      'x.open("POST", "' + origin + '/api-check?source=blank-popup");' +
-      'x.send("x");<\\/script><p>blank popup</p>'
-    );
+    w.document.write('<script>const x = new XMLHttpRequest();' + 'x.open("POST", "' + origin + '/api-check?source=blank-popup");' + 'x.send("x");<\\/script><p>blank popup</p>');
     w.document.close();
-    wrote = true;
   }
-  fetch('/api-check?source=blank-' + (wrote ? 'ok' : 'fail'), {
-    method: 'POST',
-    body: 'x',
-  });
+  fetch('/api-check?source=blank-' + (w ? 'ok' : 'fail'), { method: 'POST', body: 'x' });
 }
 </script>
-<button id="open" onclick="openBlank()" style="width:100vw;height:100vh;display:block">
-  open blank popup
-</button>
+<button id="open" onclick="openBlank()" style="width:100vw;height:100vh;display:block">open blank popup</button>
 """
-            self._send_bytes(html.encode(), "text/html")
+            self._send_html(html)
         elif path == "/_anki/pages/embedded-host":
-            html = """<!doctype html>
-<meta charset="utf-8">
-<style>
-html, body { margin: 0; height: 100%; }
-a { display: block; width: 100vw; height: 100vh; }
-</style>
-<a id="open" target="_blank" href="/external-page">open external popup</a>
-<script>
-const control = new XMLHttpRequest();
-control.open('POST', '/api-check?source=opener');
-control.send('x');
-document.getElementById('open').addEventListener('click', () => {
-  const clicked = new XMLHttpRequest();
-  clicked.open('POST', '/api-check?source=clicked');
-  clicked.send('x');
-});
-</script>
-"""
-            self._send_bytes(html.encode(), "text/html")
+            self._send_html(self._link_host_html("/external-page"))
         elif path == "/external-page":
-            html = """<!doctype html>
-<meta charset="utf-8">
-<script>
-const xhr = new XMLHttpRequest();
-xhr.open('POST', '/api-check?source=embedded-popup');
-xhr.onloadend = () => fetch('/_anki/pages/popup-loaded').catch(() => {});
-xhr.send('x');
-</script>
-<p>embedded popup</p>
-"""
-            self._send_bytes(html.encode(), "text/html")
+            self._send_html(self._xhr_page_html("embedded-popup", "embedded popup"))
         elif path == "/_anki/pages/popup-loaded":
             self.server.state.record_popup_loaded()
             self._send_bytes(b"{}", "application/json")
@@ -484,6 +429,19 @@ def _check_blank_popup(
     return errors
 
 
+def _report_failures(
+    label: str, errors: list[str], failures: list[str], hits: Any = None
+) -> None:
+    if not errors:
+        return
+    print(f"[{label}] failed:", file=sys.stderr)
+    for error in errors:
+        print(f"- {error}", file=sys.stderr)
+    if hits is not None:
+        print(f"Hits: {hits}", file=sys.stderr)
+    failures.append(label)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=float, default=10.0)
@@ -547,18 +505,19 @@ def main() -> None:
             _delete_widget(app, popup)
             _delete_widget(app, opener)
 
-        if errors:
-            print(f"[{scenario.name}] failed:", file=sys.stderr)
-            for error in errors:
-                print(f"- {error}", file=sys.stderr)
-            print(f"Hits: {scenario_state.snapshot_hits()}", file=sys.stderr)
-            failures.append(scenario.name)
+        _report_failures(
+            scenario.name,
+            errors,
+            failures,
+            scenario_state.snapshot_hits(),
+        )
 
     for opener_kind, expects_opener_auth in (
         (AnkiWebViewKind.EDITOR, True),
         (AnkiWebViewKind.MAIN, False),
     ):
         for blank_target in ("", "about:blank"):
+            label = f"{opener_kind.value} blank window.open {blank_target!r}"
             blank_errors = _check_blank_popup(
                 app,
                 server,
@@ -568,16 +527,7 @@ def main() -> None:
                 opener_kind,
                 expects_opener_auth,
             )
-            if blank_errors:
-                print(
-                    f"[{opener_kind.value} blank window.open {blank_target!r}] failed:",
-                    file=sys.stderr,
-                )
-                for error in blank_errors:
-                    print(f"- {error}", file=sys.stderr)
-                failures.append(
-                    f"{opener_kind.value} blank window.open {blank_target!r}"
-                )
+            _report_failures(label, blank_errors, failures)
 
     server.shutdown()
 
