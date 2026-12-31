@@ -754,8 +754,9 @@ class AnkiWebView(QWebEngineView):
         # initial document over with request.openIn(). Blank documents are
         # same-origin with the opener and inherit its request context. URL and
         # data popups navigate on their own, so they use the non-API default
-        # profile and renderer, which a crash cannot share with the opener. The
-        # popup's page-level interceptor keeps API access off in either case.
+        # profile and renderer, which a crash cannot share with the opener.
+        # The popup is created with api_access=False so it never enables API
+        # authorization in either case.
         popup_profile = (
             page.profile()
             if is_blank
