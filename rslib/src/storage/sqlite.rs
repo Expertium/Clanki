@@ -898,7 +898,7 @@ mod memory_pragma_test {
     #[test]
     fn sidecars_map_no_pages_and_connections_keep_small_caches() -> Result<()> {
         let dir = tempdir()?;
-        let col = CollectionBuilder::new(&dir.path().join("memory.anki2")).build()?;
+        let col = CollectionBuilder::new(dir.path().join("memory.anki2")).build()?;
         col.storage
             .set_rwkv_review_retrievability_prediction(RevlogId(1), 0.25, "test")?;
 

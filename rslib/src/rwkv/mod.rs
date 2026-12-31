@@ -1559,12 +1559,8 @@ insert into segments (
                 [segment_id],
                 |row| {
                     let runtime_state = row.get_ref(0)?.as_blob()?;
-                    read_runtime_cache_state(
-                        runtime_state,
-                        self.max_interval_days,
-                        self.model.ids.clone(),
-                    )
-                    .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
+                    read_runtime_cache_state(runtime_state, self.max_interval_days, self.model.ids)
+                        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
                 },
             )
             .optional()
