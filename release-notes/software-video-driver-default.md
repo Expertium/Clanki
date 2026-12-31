@@ -1,0 +1,1 @@
+On Windows, Clanki now defaults to the software video driver. The software Qt Quick scene graph avoids the Direct3D11 render-target memory in the main process, cutting about 50 MB of RSS and 100 MB of private commit memory. A video driver chosen in Preferences still wins.
