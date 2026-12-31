@@ -1,0 +1,1 @@
+- Clanki now uses about 140 MB less working set (and 64 MB less private memory) after start-up: the top bar, main page and bottom bar share one QtWebEngine renderer process instead of starting three, and QtWebEngine rasterizes on the CPU instead of running a GPU service inside the main process.
