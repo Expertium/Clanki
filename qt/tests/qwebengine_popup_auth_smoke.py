@@ -118,6 +118,27 @@ document.getElementById('open').addEventListener('click', () => {{
 """
 
     @staticmethod
+    def _data_host_html() -> str:
+        return """<!doctype html>
+<meta charset="utf-8">
+<a id="open" target="_blank" style="display:block;width:100vw;height:100vh">open data popup</a>
+<script>
+const control = new XMLHttpRequest();
+control.open('POST', '/api-check?source=opener'); control.send('x');
+const origin = window.location.origin;
+const payload = '<script>const x = new XMLHttpRequest();' +
+  'x.open("POST", "' + origin + '/api-check?source=data-popup");' +
+  'x.send("x");x.onloadend = () => fetch("' + origin + '/_anki/pages/popup-loaded", {mode: "no-cors"}).catch(() => {});<\\/script><p>data popup</p>';
+const open = document.getElementById('open');
+open.href = 'data:text/html,' + encodeURIComponent(payload);
+open.addEventListener('click', () => {
+  const clicked = new XMLHttpRequest();
+  clicked.open('POST', '/api-check?source=clicked'); clicked.send('x');
+});
+</script>
+"""
+
+    @staticmethod
     def _xhr_page_html(source: str, label: str) -> str:
         return f"""<!doctype html>
 <meta charset="utf-8">
@@ -135,6 +156,8 @@ xhr.onloadend = () => fetch('/_anki/pages/popup-loaded').catch(() => {{}}); xhr.
             self._send_html(self._link_host_html("/_anki/pages/popup"))
         elif path == "/_anki/pages/popup":
             self._send_html(self._xhr_page_html("popup", "popup"))
+        elif path == "/_anki/pages/data-host":
+            self._send_html(self._data_host_html())
         elif path == "/_anki/pages/blank-host":
             html = """<!doctype html>
 <meta charset="utf-8">
@@ -217,6 +240,16 @@ SCENARIOS = (
         host_path="/_anki/pages/embedded-host",
         open_links_externally=False,
         popup_source="embedded-popup",
+    ),
+    Scenario(
+        name="data URL popup from editor",
+        opener_kind=AnkiWebViewKind.EDITOR,
+        opener_profile_key="api",
+        expects_opener_auth=True,
+        popup_kind=AnkiWebViewKind.DEFAULT,
+        popup_profile_key="no_api",
+        host_path="/_anki/pages/data-host",
+        popup_source="data-popup",
     ),
 )
 

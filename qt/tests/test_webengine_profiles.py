@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from PyQt6.QtCore import QUrl
@@ -177,7 +177,7 @@ def _run_new_window_request(
     [
         ("", True, True),
         ("about:blank", True, True),
-        ("data:text/html,<p>popup</p>", True, True),
+        ("data:text/html,<p>popup</p>", True, False),
         ("http://127.0.0.1/_anki/pages/popup", True, False),
         ("mailto:user@example.com", False, False),
         ("https://example.com/", False, False),
@@ -193,9 +193,9 @@ def test_new_window_request_isolates_popup_api_and_renderer(
     opener_kind: AnkiWebViewKind,
     open_links_externally: bool,
 ) -> None:
-    """Internal-page popups navigate on their own and use the non-API default
-    profile, a separate renderer from the opener. Blank and data popups share
-    the opener's profile because Qt hands over their initial document with
+    """URL and data popups navigate on their own and use the non-API default
+    profile, a separate renderer from the opener. Blank popups share the
+    opener's profile because Qt hands over their initial document with
     request.openIn(). Every popup has API access disabled on its page. Views
     that embed their own links open external links in the popup as well."""
     from aqt import url_schemes
@@ -270,3 +270,77 @@ def test_setup_popup_handler_connects_every_view(
         monkeypatch.setattr(opener, "page", lambda page=page: page)
         opener._setup_popup_handler()
         assert len(page.newWindowRequested.slots) == 1
+
+
+def test_anki_web_page_api_access_derives_from_kind_with_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeAuthInterceptor:
+        def __init__(self, parent: Any = None, api_enabled: bool = False) -> None:
+            self.parent = parent
+            self._api_enabled = api_enabled
+
+    installed: list[Any] = []
+
+    def _skip_qt_init(self: Any, profile: Any, parent: Any) -> None:
+        pass
+
+    def _inject_noop(self: Any, profile: Any, script: Any) -> None:
+        pass
+
+    def _setup_bridge_noop(self: Any) -> None:
+        pass
+
+    def _record_interceptor(self: Any, interceptor: Any) -> None:
+        installed.append(interceptor)
+
+    def _no_bridge(_: str) -> None:
+        pass
+
+    monkeypatch.setattr(webview, "AuthInterceptor", _FakeAuthInterceptor)
+    monkeypatch.setattr(webview.QWebEnginePage, "__init__", _skip_qt_init)
+    monkeypatch.setattr(webview.AnkiWebPage, "_inject_user_script", _inject_noop)
+    monkeypatch.setattr(webview.AnkiWebPage, "_setupBridge", _setup_bridge_noop)
+    monkeypatch.setattr(
+        webview.AnkiWebPage, "setUrlRequestInterceptor", _record_interceptor
+    )
+    expected_api_kinds = {
+        AnkiWebViewKind.DECK_OPTIONS,
+        AnkiWebViewKind.EDITOR,
+        AnkiWebViewKind.DECK_STATS,
+        AnkiWebViewKind.CHANGE_NOTETYPE,
+        AnkiWebViewKind.BROWSER_CARD_INFO,
+        AnkiWebViewKind.IMPORT_ANKI_PACKAGE,
+        AnkiWebViewKind.IMPORT_CSV,
+        AnkiWebViewKind.IMPORT_LOG,
+        AnkiWebViewKind.PREFERENCES,
+    }
+
+    def _new_page(
+        kind: AnkiWebViewKind, api_access: bool | None = None
+    ) -> webview.AnkiWebPage:
+        page = webview.AnkiWebPage(
+            _no_bridge,
+            kind=kind,
+            profile=cast(Any, _FakeProfile()),
+            api_access=api_access,
+        )
+        assert installed[-1] is page._auth_interceptor
+        assert page._auth_interceptor.parent is page
+        return page
+
+    for kind in AnkiWebViewKind:
+        page = _new_page(kind)
+        assert page._auth_interceptor._api_enabled is (kind in expected_api_kinds)
+    assert (
+        _new_page(
+            AnkiWebViewKind.EDITOR, api_access=False
+        )._auth_interceptor._api_enabled
+        is False
+    )
+    assert (
+        _new_page(
+            AnkiWebViewKind.DEFAULT, api_access=True
+        )._auth_interceptor._api_enabled
+        is True
+    )
