@@ -201,8 +201,8 @@ _API_ACCESS_KINDS = (
 )
 
 
-def _profile_group(kind: AnkiWebViewKind, have_api_access: bool) -> str:
-    if have_api_access:
+def _profile_group(kind: AnkiWebViewKind) -> str:
+    if kind in _API_ACCESS_KINDS:
         return "api"
     if kind is AnkiWebViewKind.MAIN:
         return "main"
@@ -229,25 +229,30 @@ class AnkiWebPage(QWebEnginePage):
         onBridgeCmd: BridgeCommandHandler,
         kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT,
         parent: QObject | None = None,
+        profile: QWebEngineProfile | None = None,
+        api_access: bool | None = None,
     ) -> None:
-        profile = self._profileForPage(kind)
+        if profile is None:
+            profile = self._profileForPage(kind)
         self._inject_user_script(profile, _bridge_script)
         QWebEnginePage.__init__(self, profile, parent)
         self._onBridgeCmd = onBridgeCmd
         self._kind = kind
+        # Page-level authentication keeps API access off popups that share an
+        # opener's profile so Qt can hand them the new-window request.
+        self._auth_interceptor = AuthInterceptor(
+            self,
+            api_enabled=kind in _API_ACCESS_KINDS if api_access is None else api_access,
+        )
+        self.setUrlRequestInterceptor(self._auth_interceptor)
         self._setupBridge()
         self.open_links_externally = True
 
     def _profileForPage(self, kind: AnkiWebViewKind) -> QWebEngineProfile:
-        have_api_access = kind in _API_ACCESS_KINDS
-
-        group = _profile_group(kind, have_api_access)
+        group = _profile_group(kind)
         profile = _profile_cache.get(group)
         if profile is None:
             profile = QWebEngineProfile()
-            profile.setUrlRequestInterceptor(
-                AuthInterceptor(profile, api_enabled=have_api_access)
-            )
             _profile_cache[group] = profile
         return profile
 
@@ -634,14 +639,20 @@ class AnkiWebView(QWebEngineView):
         parent: QWidget | None = None,
         title: str = "",  # used by add-ons; in Anki code use kind instead to set title
         kind: AnkiWebViewKind = AnkiWebViewKind.DEFAULT,
+        profile: QWebEngineProfile | None = None,
+        api_access: bool | None = None,
     ) -> None:
         QWebEngineView.__init__(self, parent=parent)
         self._kind = kind
         self.set_title(kind.value)
-        self.setPage(
-            _spare_page.take(kind, self._onBridgeCmd, self)
-            or AnkiWebPage(self._onBridgeCmd, kind, self)
-        )
+        page = None
+        if profile is None and api_access is None:
+            page = _spare_page.take(kind, self._onBridgeCmd, self)
+        if page is None:
+            page = AnkiWebPage(
+                self._onBridgeCmd, kind, self, profile=profile, api_access=api_access
+            )
+        self.setPage(page)
         self._setup_popup_handler()
         # reduce flicker
         self.page().setBackgroundColor(theme_manager.qcolor(colors.CANVAS))
@@ -703,60 +714,51 @@ class AnkiWebView(QWebEngineView):
         self._disable_zoom = True
 
     def _setup_popup_handler(self) -> None:
-        if self._kind in _API_ACCESS_KINDS:
-            qconnect(self.page().newWindowRequested, self._open_api_popup)
+        # Every view goes through newWindowRequested so navigation policy runs
+        # before a popup window is created or shown.
+        qconnect(self.page().newWindowRequested, self._open_popup)
 
     def createWindow(
         self, windowType: QWebEnginePage.WebWindowType
     ) -> QWebEngineView | None:
-        if self._kind in _API_ACCESS_KINDS:
-            # Return None so Qt emits newWindowRequested with the URL, which
-            # _open_api_popup() opens in a non-API profile.
-            return None
-        # A non-API opener keeps its own non-API profile/failure domain:
-        # Qt silently drops the popup URL when the popup uses a different
-        # profile. API access cannot leak because the opener has none.
-        popup = AnkiWebView(kind=self._kind)
-        popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        popup.show()
-        return popup
+        # Return None so Qt emits newWindowRequested with the requested URL.
+        return None
 
-    def _show_popup(self, url: QUrl, geometry: Any | None = None) -> AnkiWebView:
-        popup_kind = (
-            AnkiWebViewKind.DEFAULT if self._kind in _API_ACCESS_KINDS else self._kind
-        )
-        popup = AnkiWebView(kind=popup_kind)
-        _POPUP_WINDOWS.add(popup)
-        qconnect(popup.destroyed, lambda: _POPUP_WINDOWS.discard(popup))
-        popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        if geometry is not None and not geometry.isEmpty():
-            popup.setGeometry(geometry)
-        popup.load(url)
-        popup.show()
-        return popup
-
-    def _open_api_popup(self, request: QWebEngineNewWindowRequest) -> None:
-        # A popup from an API-enabled view must not inherit its API access.
-        # The default kind uses the non-API profile; load the URL explicitly
-        # because Qt cannot hand a popup to a different profile.
+    def _open_popup(self, request: QWebEngineNewWindowRequest) -> None:
         url = request.requestedUrl()
         is_blank = url.isEmpty() or (
             url.scheme() == "about" and url.path() in ("", "blank")
         )
-        if _is_internal_page_url(url) or url.scheme() == "data" or is_blank:
-            self._show_popup(url, request.requestedGeometry())
+        if not (_is_internal_page_url(url) or url.scheme() == "data" or is_blank):
+            if _is_internal_url(url):
+                from aqt import mw
+
+                if url.matches(
+                    QUrl(mw.serverURL()),
+                    cast(Any, QUrl.UrlFormattingOption.RemoveFragment),
+                ):
+                    return
+            from aqt.url_schemes import open_url_if_supported_scheme
+
+            open_url_if_supported_scheme(url)
             return
-        if _is_internal_url(url):
-            from aqt import mw
-
-            if url.matches(
-                QUrl(mw.serverURL()),
-                cast(Any, QUrl.UrlFormattingOption.RemoveFragment),
-            ):
-                return
-        from aqt.url_schemes import open_url_if_supported_scheme
-
-        open_url_if_supported_scheme(url)
+        # A popup must share the opener's profile for request.openIn() to
+        # navigate it; the page-level interceptor still keeps API access off.
+        # An initial about:blank document inherits the opener's request
+        # context (and is same-origin with it) until content is written into it.
+        popup = AnkiWebView(
+            kind=AnkiWebViewKind.DEFAULT,
+            profile=self.page().profile(),
+            api_access=False,
+        )
+        _POPUP_WINDOWS.add(popup)
+        qconnect(popup.destroyed, lambda: _POPUP_WINDOWS.discard(popup))
+        popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        geometry = request.requestedGeometry()
+        if geometry is not None and not geometry.isEmpty():
+            popup.setGeometry(geometry)
+        popup.show()
+        request.openIn(popup.page())
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:

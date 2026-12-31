@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
@@ -138,6 +138,38 @@ xhr.send('x');
 <p>popup</p>
 """
             self._send_bytes(html.encode(), "text/html")
+        elif path == "/_anki/pages/blank-host":
+            html = """<!doctype html>
+<meta charset="utf-8">
+<script>
+const ready = new XMLHttpRequest();
+ready.open('POST', '/api-check?source=blank-host');
+ready.send('x');
+function openBlank() {
+  const target = new URLSearchParams(location.search).get('target') ?? '';
+  const w = window.open(target, '_blank');
+  const origin = window.location.origin;
+  let wrote = false;
+  if (w) {
+    w.document.write(
+      '<script>const x = new XMLHttpRequest();' +
+      'x.open("POST", "' + origin + '/api-check?source=blank-popup");' +
+      'x.send("x");<\\/script><p>blank popup</p>'
+    );
+    w.document.close();
+    wrote = true;
+  }
+  fetch('/api-check?source=blank-' + (wrote ? 'ok' : 'fail'), {
+    method: 'POST',
+    body: 'x',
+  });
+}
+</script>
+<button id="open" onclick="openBlank()" style="width:100vw;height:100vh;display:block">
+  open blank popup
+</button>
+"""
+            self._send_bytes(html.encode(), "text/html")
         elif path == "/_anki/pages/popup-loaded":
             self.server.state.record_popup_loaded()
             self._send_bytes(b"{}", "application/json")
@@ -174,14 +206,14 @@ SCENARIOS = (
         opener_profile_key="api",
         expects_opener_auth=True,
         popup_kind=AnkiWebViewKind.DEFAULT,
-        popup_profile_key="no_api",
+        popup_profile_key="api",
     ),
     Scenario(
         name="main window",
         opener_kind=AnkiWebViewKind.MAIN,
         opener_profile_key="main",
         expects_opener_auth=False,
-        popup_kind=AnkiWebViewKind.MAIN,
+        popup_kind=AnkiWebViewKind.DEFAULT,
         popup_profile_key="main",
     ),
 )
@@ -276,8 +308,91 @@ def _check(
             )
         if popup_profile is not _profile_cache.get(scenario.popup_profile_key):
             errors.append(f"popup did not use the {scenario.popup_profile_key} profile")
-        if scenario.expects_opener_auth and popup_profile is opener_profile:
-            errors.append("popup shares the API-enabled editor profile")
+        if popup.page()._auth_interceptor._api_enabled:
+            errors.append("popup page has API access enabled")
+        if (
+            scenario.expects_opener_auth
+            and not opener.page()._auth_interceptor._api_enabled
+        ):
+            errors.append("control: API-enabled opener page has API access disabled")
+
+
+def _check_blank_popup(
+    app: QApplication,
+    server: SmokeServer,
+    base_url: str,
+    timeout_secs: float,
+    blank_target: str,
+) -> list[str]:
+    """window.open(blank_target, '_blank') must return a writable, visible
+    window."""
+    label = f"window.open({blank_target!r}, '_blank')"
+    state = SmokeState()
+    server.state = state
+    opener = AnkiWebView(kind=AnkiWebViewKind.EDITOR)
+    opener.resize(800, 600)
+    popup: AnkiWebView | None = None
+    errors: list[str] = []
+    try:
+        opener.show()
+        opener.load(
+            QUrl(f"{base_url}/_anki/pages/blank-host?target={quote(blank_target)}")
+        )
+        _run_until(
+            app,
+            timeout_secs,
+            lambda: any(hit["source"] == "blank-host" for hit in state.snapshot_hits()),
+        )
+        QTest.qWait(500)
+        center = opener.rect().center()
+        target = opener.childAt(center) or opener
+        QTest.mouseClick(
+            target,
+            Qt.MouseButton.LeftButton,
+            pos=target.mapFrom(opener, center),
+        )
+        _run_until(
+            app,
+            timeout_secs,
+            lambda: any(hit["source"] == "blank-ok" for hit in state.snapshot_hits()),
+        )
+        _run_until(
+            app,
+            timeout_secs,
+            lambda: any(
+                hit["source"] == "blank-popup" for hit in state.snapshot_hits()
+            ),
+        )
+        if not any(hit["source"] == "blank-ok" for hit in state.snapshot_hits()):
+            errors.append(f"{label} returned no writable window")
+        popup = _find_popup(app, opener)
+        popup_hits = [
+            hit for hit in state.snapshot_hits() if hit["source"] == "blank-popup"
+        ]
+        if not popup_hits:
+            errors.append("script written into the blank popup did not run")
+        if popup is None:
+            errors.append(f"{label} did not create a popup")
+        else:
+            popup_text: list[Any] = []
+            popup.page().runJavaScript(
+                "document.body ? document.body.innerText : ''", popup_text.append
+            )
+            _run_until(app, timeout_secs, lambda: bool(popup_text))
+            if not popup_text or "blank popup" not in str(popup_text[0]):
+                errors.append("blank popup did not receive written content")
+            if popup.kind is not AnkiWebViewKind.DEFAULT:
+                errors.append(f"blank popup kind is {popup.kind}, expected DEFAULT")
+            if not popup.isVisible():
+                errors.append("blank popup window is not visible")
+            if not popup.isWindow():
+                errors.append("blank popup is not a top-level window")
+            if popup.page().profile() is not opener.page().profile():
+                errors.append("blank popup did not share the opener's profile")
+    finally:
+        _delete_widget(app, popup)
+        _delete_widget(app, opener)
+    return errors
 
 
 def main() -> None:
@@ -348,6 +463,16 @@ def main() -> None:
                 print(f"- {error}", file=sys.stderr)
             print(f"Hits: {scenario_state.snapshot_hits()}", file=sys.stderr)
             failures.append(scenario.name)
+
+    for blank_target in ("", "about:blank"):
+        blank_errors = _check_blank_popup(
+            app, server, base_url, args.timeout, blank_target
+        )
+        if blank_errors:
+            print(f"[blank window.open {blank_target!r}] failed:", file=sys.stderr)
+            for error in blank_errors:
+                print(f"- {error}", file=sys.stderr)
+            failures.append(f"blank window.open {blank_target!r}")
 
     server.shutdown()
 
