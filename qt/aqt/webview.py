@@ -692,9 +692,12 @@ class AnkiWebView(QWebEngineView):
 
     def createWindow(self, windowType: QWebEnginePage.WebWindowType) -> QWebEngineView:
         # Intercept opening a new window (hrefs with target="_blank") and
-        # return a view. Keeping the opener's kind puts the popup in the same
-        # profile (failure domain) instead of the shared default one.
-        return AnkiWebView(kind=self._kind)
+        # return a view. Keep the default kind: it opens the popup in the
+        # non-API default profile, a separate renderer from the main window,
+        # toolbars, card previews and API-enabled views. The popup therefore
+        # cannot inherit the opener's API access, and a popup crash cannot
+        # take those views down with it.
+        return AnkiWebView()
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:
