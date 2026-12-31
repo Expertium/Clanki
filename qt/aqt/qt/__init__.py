@@ -47,12 +47,12 @@ qtpoint = _version.microVersion()
 qtfullversion = _version.segments()
 
 
-def qt_version_supported(major: int, minor: int) -> bool:
-    return major != 6 or minor >= MIN_QT_MINOR
+def require_supported_qt_version(major: int, minor: int) -> None:
+    if major == 6 and minor < MIN_QT_MINOR:
+        raise Exception("Anki does not support your Qt version.")
 
 
-if not qt_version_supported(qtmajor, qtminor):
-    raise Exception("Anki does not support your Qt version.")
+require_supported_qt_version(qtmajor, qtminor)
 
 
 def qconnect(signal: Callable | pyqtSignal | pyqtBoundSignal, func: Callable) -> None:
