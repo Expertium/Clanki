@@ -767,17 +767,17 @@ def setupGL(pm: aqt.profiles.ProfileManager, driver: VideoDriver | None = None) 
         QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Direct3D11)
 
 
-# One renderer process for all three webviews (top toolbar, main view,
-# bottom toolbar), instead of one ~70-95 MB renderer each, and CPU rasterization
-# instead of an in-process GPU service that cost the main process ~40 MB
-# private. On the profiled profile this cut the app's working set by ~139 MB
-# and private memory by ~64 MB. All pages are same-site, so sharing a renderer
-# is safe.
+# The toolbars share one renderer instead of one ~70-95 MB renderer each,
+# and QtWebEngine rasterizes on the CPU instead of running an in-process GPU
+# service (~40 MB private in the main process). Webviews are grouped by
+# failure domain in webview.py, so a card script does not share a renderer
+# with the toolbars or the main window. On the profiled profile this cut the
+# app's working set by ~76 MB and private memory by ~58 MB.
 LOW_MEMORY_WEBENGINE_FLAGS = ("--process-per-site", "--disable-gpu")
 
 
 def add_webengine_chromium_flags(*flags: str) -> None:
-    """Adds Chromium flags to any the user or setupGL already set."""
+    """Adds the given flags to QTWEBENGINE_CHROMIUM_FLAGS, without duplicates."""
     current = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
     for flag in flags:
         if flag not in current:

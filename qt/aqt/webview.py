@@ -175,6 +175,8 @@ _profile_cache: dict[str, QWebEngineProfile] = {}
 def _profile_group(kind: AnkiWebViewKind, have_api_access: bool) -> str:
     if have_api_access:
         return "api"
+    if kind is AnkiWebViewKind.MAIN:
+        return "main"
     if kind in (AnkiWebViewKind.TOP_TOOLBAR, AnkiWebViewKind.BOTTOM_TOOLBAR):
         return "toolbars"
     if kind in (AnkiWebViewKind.PREVIEWER, AnkiWebViewKind.CARD_LAYOUT):
@@ -689,9 +691,10 @@ class AnkiWebView(QWebEngineView):
         self._disable_zoom = True
 
     def createWindow(self, windowType: QWebEnginePage.WebWindowType) -> QWebEngineView:
-        # intercept opening a new window (hrefs
-        # with target="_blank") and return view
-        return AnkiWebView()
+        # Intercept opening a new window (hrefs with target="_blank") and
+        # return a view. Keeping the opener's kind puts the popup in the same
+        # profile (failure domain) instead of the shared default one.
+        return AnkiWebView(kind=self._kind)
 
     def eventFilter(self, obj: QObject | None, evt: QEvent | None) -> bool:
         if evt is None:

@@ -32,7 +32,9 @@ def test_add_webengine_chromium_flags(
     monkeypatch: pytest.MonkeyPatch, existing: str | None, expected: str
 ) -> None:
     if existing is None:
-        monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS", raising=False)
+        # Record the absence so teardown removes the variable the test sets.
+        monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
+        monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS")
     else:
         monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", existing)
 

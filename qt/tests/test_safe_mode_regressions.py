@@ -55,8 +55,11 @@ def _patch_startup(
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setenv("QT_SCALE_FACTOR", "0")
-    monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    # Record the absence so teardown removes the variable _run sets.
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "")
+    monkeypatch.delenv("WAYLAND_DISPLAY")
     monkeypatch.setattr(aqt.sys, "setswitchinterval", lambda _value: None)
     monkeypatch.setattr(aqt, "is_portable", lambda: False)
     monkeypatch.setattr(aqt, "ProfileManager", _FakeProfileManager)
