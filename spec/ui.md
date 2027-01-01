@@ -191,7 +191,10 @@ equivalent button "Get Shared"); a second button, "Get Add-ons", shown in
 Advanced mode only, opens the same Install add-on dialog as the existing
 Tools menu path (Add-ons, then Get Add-ons), unchanged. Simple mode does not
 show "Get Add-ons". Like the other deck-list buttons, its label has no
-trailing "..." (the Add-ons dialog's own button keeps it).
+trailing "..." (the Add-ons dialog's own button keeps it). In Advanced mode
+"Get Add-ons" comes before "Find Decks Online" and "Import File" after "Create
+Deck", so the two buttons shown in both modes keep their positions when the
+mode changes.
 
 **Why:** upstream issue https://github.com/ankitects/anki/issues/5649: a
 single "Get Shared" (here, "Find Decks Online") button covers both decks and

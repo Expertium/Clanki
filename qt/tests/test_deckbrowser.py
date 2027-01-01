@@ -214,10 +214,17 @@ def test_deck_list_shows_get_addons_in_advanced_mode_only(browser):
     simple = browser._buttons_html()
     assert 'pycmd("get_addons")' not in simple
     assert 'pycmd("shared")' in simple
+    assert simple.index('pycmd("shared")') < simple.index('pycmd("create")')
 
     browser.mw = SimpleNamespace(advanced_ui=lambda: True)
     advanced = browser._buttons_html()
     assert 'pycmd("get_addons")' in advanced
+    assert (
+        advanced.index('pycmd("get_addons")')
+        < advanced.index('pycmd("shared")')
+        < advanced.index('pycmd("create")')
+        < advanced.index('pycmd("import")')
+    )
 
 
 @pytest.mark.parametrize(
