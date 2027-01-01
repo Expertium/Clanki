@@ -555,6 +555,10 @@ intervals and queue) plus property tests are a genuinely strong behavior lock.
   about to preserve. The moment you study old behavior in order to keep it is
   the cheapest moment to write it down. **Never backfill `spec/` beyond that.**
 - Never write an entry for internals (speed, memory, structure).
+- `python3 tools/spec_pins.py` (run by CI) checks that every entry has its ID,
+  statement, **Why:** and **Pinned by:** parts, and that each backticked pin
+  resolves to an existing file, callable or test title. A renamed or deleted
+  test therefore fails the check instead of leaving the spec stale.
 
 # Pull requests
 
