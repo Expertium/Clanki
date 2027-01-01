@@ -33,6 +33,8 @@ pub mod ops;
 mod preferences;
 pub mod prelude;
 mod progress;
+#[cfg(test)]
+mod properties;
 pub mod revlog;
 pub mod rwkv;
 pub mod scheduler;

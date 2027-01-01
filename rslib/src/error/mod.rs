@@ -242,6 +242,7 @@ pub enum TemplateError {
         field: String,
     },
     NoSuchConditional(String),
+    ConditionalsTooDeep,
 }
 
 impl From<serde_json::Error> for AnkiError {

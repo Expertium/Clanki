@@ -20,6 +20,8 @@ card-template-rendering-wrong-conditional-closed = Found '{ $found }', but expec
 # when the user closed a conditional that wasn't open
 # eg, Found '{{/Something}}', but missing '{{#Something}}' or '{{^Something}}'
 card-template-rendering-conditional-not-open = Found '{ $found }', but missing '{ $missing1 }' or '{ $missing2 }'
+# when the user nested conditional tags too deeply
+card-template-rendering-conditionals-too-deep = Conditional tags are nested too deeply.
 # when the user referenced a field that doesn't exist
 # eg, Found '{{Field}}', but there is not field called 'Field'
 card-template-rendering-no-such-field = Found '{ $found }', but there is no field called '{ $field }'
