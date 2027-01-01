@@ -403,7 +403,22 @@ export class DeckOptionsState {
             ...modifiedConfigsExcludingCurrent,
             // current must come last, even if unmodified
             this.configs[this.selectedIdx].config,
-        ];
+        ].map((configOuter) => {
+            // The date field shows and saves the epoch for an empty date
+            // (spec sched.fsrs7-bad-ignore-before-date); normalize it here
+            // instead of writing it during a component mount.
+            const inner = configOuter.config;
+            if (inner && !inner.ignoreRevlogsBeforeDate) {
+                return new DeckConfig({
+                    ...configOuter,
+                    config: new DeckConfig_Config({
+                        ...inner,
+                        ignoreRevlogsBeforeDate: "1970-01-01",
+                    }),
+                });
+            }
+            return configOuter;
+        });
         return {
             targetDeckId: this.targetDeckId,
             removedConfigIds: this.removedConfigs,

@@ -64,6 +64,14 @@ test("switching to advanced mode updates the backend", async ({ page, rpc }) => 
     await expect(page.locator(".deck-options-page")).not.toHaveClass(/\bsimple\b/);
     await expect.poll(() => rpc.callsTo("setAdvancedUi").length).toBe(1);
     expect(Bool.fromBinary(rpc.callsTo("setAdvancedUi")[0]).val).toBe(true);
+    let dialogShown = false;
+    page.on("dialog", async (dialog) => {
+        dialogShown = true;
+        await dialog.dismiss();
+    });
+    await page.evaluate(() => (globalThis as any).anki.deckOptionsPendingChanges());
+    await expect.poll(() => rpc.callsTo("deckOptionsRequireClose").length).toBe(1);
+    expect(dialogShown).toBe(false);
 });
 
 test("saving sends the current config and closes", async ({ page, rpc }) => {
@@ -77,6 +85,7 @@ test("saving sends the current config and closes", async ({ page, rpc }) => {
     expect(req.targetDeckId).toBe(123n);
     expect(req.mode).toBe(UpdateDeckConfigsMode.NORMAL);
     expect(req.configs.map((c) => c.id)).toEqual([2n]);
+    expect(req.configs[0].config?.ignoreRevlogsBeforeDate).toBe("1970-01-01");
 });
 
 test("saving to all subdecks uses the children update mode", async ({ page, rpc }) => {

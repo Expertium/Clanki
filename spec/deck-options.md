@@ -811,3 +811,18 @@ optimizing keeps its window.
 `test_a_failed_normal_save_shows_its_error_and_frees_the_page`,
 `test_optimize_all_presets_keeps_its_progress_window`
 (`qt/tests/test_deckoptions.py`).
+
+## deck-options.mode-switch-keeps-clean-state
+
+Given a deck options page opened on a preset the user has not edited, switching
+from Simple to Advanced and requesting close asks no discard question and does
+not save; an edited page still asks as before. When the user does save, an
+empty "ignore reviews before" date is stored as 1970-01-01.
+
+**Why:** the date input used to write its 1970-01-01 fallback into the config
+on mount, which marked an untouched preset as modified as soon as Advanced mode
+mounted it. Switching mode must not change the saved config.
+
+**Pinned by:** `switching to advanced mode updates the backend`,
+`saving sends the current config and closes`
+(`ts/tests/e2e/state/deck-options.test.ts`).
