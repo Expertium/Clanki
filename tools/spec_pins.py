@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""Check that the behavior spec in spec/ is complete and pinned to real tests.
+"""Check that spec/*.md entries are complete and pinned to existing tests.
 
-Every entry in spec/*.md must have a unique stable ID, a statement, a
-**Why:** line and a **Pinned by:** part. Each backticked pin in **Pinned by:**
-must resolve to an existing file, a defined function, class or test title, so
-a deleted or renamed test cannot leave the spec silently stale. When a pin is
-annotated with a file path, such as `` `test_name` (`path/to/file.rs`) ``, the
-symbol must resolve inside that file.
-
-Tests and titles are read from comments-free, string-aware token streams, so
-a name that appears only in a comment or string literal is not accepted.
-Quoted prose titles (tokens containing whitespace) are matched against
-normalized test titles.
+Each entry needs a unique stable ID, a statement, **Why:** and **Pinned by:**.
+Backticked pins resolve to an existing path, file, module, callable or
+normalized test title; an annotated pin such as `` `test` (`path.rs`) `` must
+resolve inside that file. Definitions and titles come from token streams that
+skip comments and string literals; tokens with whitespace are prose titles.
 
 Usage: python3 tools/spec_pins.py [--root PATH]
 """
@@ -38,7 +32,7 @@ RUST_RAW_STRING = re.compile(r'[bc]?r(#*)"')
 RUST_CHAR = re.compile(r"'(?:\\.|[^'\\])'")
 INLINE_MODULE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
 
-CODE_SUFFIXES = (".rs", ".py", ".ts", ".tsx", ".svelte", ".mjs")
+CODE_SUFFIXES = (".rs", ".py", ".pyi", ".ts", ".tsx", ".svelte", ".mjs")
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".svelte", ".mjs")
 TEST_SCRIPT_SUFFIXES = (".ts", ".tsx", ".mjs")
 FILE_SUFFIXES = frozenset(
@@ -362,22 +356,39 @@ def script_titles(tokens: list[tuple[str, str]]) -> set[str]:
     return titles
 
 
-def inline_module_defs(code: str) -> dict[str, set[str]]:
-    result: dict[str, set[str]] = {}
-    for match in INLINE_MODULE.finditer(code):
-        name = match.group(1)
-        start = match.end()
-        depth = 1
-        index = start
-        while index < len(code) and depth:
-            if code[index] == "{":
-                depth += 1
-            elif code[index] == "}":
-                depth -= 1
-            index += 1
-        block = code[start : index - 1]
-        result.setdefault(name, set()).update(DEFINITION.findall(block))
-    return result
+def _brace_block_end(code: str, open_index: int) -> int:
+    depth = 1
+    index = open_index + 1
+    while index < len(code) and depth:
+        if code[index] == "{":
+            depth += 1
+        elif code[index] == "}":
+            depth -= 1
+        index += 1
+    return index - 1
+
+
+def rust_scopes(code: str) -> tuple[set[str], dict[tuple[str, ...], set[str]]]:
+    """Return file-level definitions and inline module definitions by path."""
+    modules: dict[tuple[str, ...], set[str]] = {}
+    root_defs: set[str] = set()
+
+    def scan(segment: str, prefix: tuple[str, ...], target: set[str]) -> None:
+        position = 0
+        for match in INLINE_MODULE.finditer(segment):
+            if match.start() < position:
+                continue
+            target.update(DEFINITION.findall(segment[position : match.start()]))
+            close = _brace_block_end(segment, match.end() - 1)
+            child_prefix = prefix + (match.group(1),)
+            child_defs: set[str] = set()
+            scan(segment[match.end() : close], child_prefix, child_defs)
+            modules[child_prefix] = child_defs
+            position = close + 1
+        target.update(DEFINITION.findall(segment[position:]))
+
+    scan(code, (), root_defs)
+    return root_defs, modules
 
 
 class Sources:
@@ -410,15 +421,19 @@ class Sources:
                         self.file_titles[rel_posix] = titles
                         self.titles.update(titles)
             else:
-                code = strip_non_code(text, suffix)
-                defs = set(DEFINITION.findall(code))
+                code = strip_non_code(text, ".py" if suffix == ".pyi" else suffix)
                 if suffix == ".rs":
+                    root_defs, scopes = rust_scopes(code)
                     module = rust_module_path(rel)
-                    self.modules.setdefault(module, set()).update(defs)
-                    for inline_name, inline_defs in inline_module_defs(code).items():
-                        self.modules.setdefault(module + (inline_name,), set()).update(
-                            inline_defs
+                    self.modules.setdefault(module, set()).update(root_defs)
+                    defs = set(root_defs)
+                    for relative, scope_defs in scopes.items():
+                        self.modules.setdefault(module + relative, set()).update(
+                            scope_defs
                         )
+                        defs.update(scope_defs)
+                else:
+                    defs = set(DEFINITION.findall(code))
             if defs:
                 self.file_defs[rel_posix] = defs
                 self.callables.update(defs)
@@ -438,9 +453,13 @@ class Sources:
 
 
 def looks_like_path(token: str) -> bool:
-    if "/" in token:
-        return True
-    return any(token.endswith(suffix) for suffix in FILE_SUFFIXES) or ".test." in token
+    if any(ch.isspace() for ch in token):
+        return False
+    return (
+        "/" in token
+        or ".test." in token
+        or any(token.endswith(suffix) for suffix in FILE_SUFFIXES)
+    )
 
 
 def path_problem(token: str, root: Path) -> str | None:
