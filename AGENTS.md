@@ -602,7 +602,9 @@ intervals and queue) plus property tests are a genuinely strong behavior lock.
   `behavior:`, `docs:`, `perf:`, `chore:` (`chore(deps):` for a dependency
   bump) or `test:`.
 - A body written by an AI agent ends with "🤖 Written by an AI agent".
-- Never merge a pull request without Andrew's explicit authorization.
+- Merge a pull request without asking Andrew once every CI check is green
+  and every PR review has no unresolved findings. Never merge while findings
+  are open or checks are failing.
 
 # Local overrides for this machine
 
