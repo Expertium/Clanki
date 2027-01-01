@@ -14,9 +14,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     $: shownDate = date || "1970-01-01";
 
     function onDateInput(event) {
-        const value = event.currentTarget.value;
-        shownDate = value || "1970-01-01";
-        date = shownDate;
+        const input = event.currentTarget;
+        if (!input.value) {
+            // An empty date means the epoch (spec sched.fsrs7-bad-ignore-before-date).
+            // Refill the field without writing the epoch back, so clearing an
+            // untouched date does not mark the preset as changed.
+            input.value = "1970-01-01";
+            if (date && date !== "1970-01-01") {
+                date = "";
+            }
+            return;
+        }
+        date = input.value;
     }
 </script>
 

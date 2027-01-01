@@ -64,6 +64,13 @@ test("switching to advanced mode updates the backend", async ({ page, rpc }) => 
     await expect(page.locator(".deck-options-page")).not.toHaveClass(/\bsimple\b/);
     await expect.poll(() => rpc.callsTo("setAdvancedUi").length).toBe(1);
     expect(Bool.fromBinary(rpc.callsTo("setAdvancedUi")[0]).val).toBe(true);
+    const dateInput = page
+        .locator(".item")
+        .filter({ hasText: "Ignore cards reviewed before" })
+        .locator("input[type=\"date\"]");
+    await expect(dateInput).toHaveValue("1970-01-01");
+    await dateInput.fill("");
+    await expect(dateInput).toHaveValue("1970-01-01");
     let dialogShown = false;
     page.on("dialog", async (dialog) => {
         dialogShown = true;
