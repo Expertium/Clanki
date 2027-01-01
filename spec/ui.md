@@ -1507,8 +1507,8 @@ blocks.
 `total_knowledge_covers_the_whole_history`,
 `a_reset_zeroes_r_until_the_next_rating`,
 `rwkv_collections_get_the_upper_bound_only`
-(`rslib/src/stats/total_knowledge.rs`); FSRS-7's curve is the scalar copy
-pinned by `scalar_curve_is_bit_identical_to_the_tensor_path`
+(`rslib/src/stats/total_knowledge.rs`); FSRS-7's curve is the crate's own,
+pinned by `the_curve_is_the_crates_own`
 (`rslib/src/scheduler/fsrs/curve.rs`);
 `curve_day_sums_from_warm_up_are_the_stored_curves` (`rslib/src/rwkv/mod.rs`);
 `qt/tests/test_total_knowledge.py`;

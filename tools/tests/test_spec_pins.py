@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# Copyright: Ankitects Pty Ltd and contributors
+# License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+"""Tests for tools/spec_pins.py (run: python3 tools/tests/test_spec_pins.py)."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import spec_pins  # type: ignore[import-not-found]
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def entry(spec_id: str, pin: str, why: str = "because it matters.") -> str:
+    return f"## {spec_id}\n\nWhen x, the system does y.\n**Why:** {why}\n**Pinned by:** {pin}\n"
+
+
+class SpecPinsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_repo_spec_is_complete_and_pinned(self) -> None:
+        problems, entries = spec_pins.check_specs(REPO_ROOT)
+        self.assertGreater(entries, 100)
+        self.assertEqual(problems, [])
+
+    def test_missing_why_and_pinned_by_are_reported(self) -> None:
+        write(self.root, "rslib/a.rs", "#[test]\nfn test_one() {}\n")
+        write(
+            self.root,
+            "spec/a.md",
+            "## d.one\n\nWhen x, y.\n**Pinned by:** `test_one`\n\n"
+            "## d.two\n\nWhen x, z.\n**Why:** because.\n",
+        )
+        problems, entries = spec_pins.check_specs(self.root)
+        self.assertEqual(entries, 2)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("(d.one): missing **Why:**", problems[0])
+        self.assertIn("(d.two): missing **Pinned by:**", problems[1])
+
+    def test_missing_statement_and_empty_parts_are_reported(self) -> None:
+        write(self.root, "rslib/a.rs", "fn test_one() {}\n")
+        write(
+            self.root,
+            "spec/a.md",
+            "## d.one\n\n**Why:** because.\n**Pinned by:** `test_one`\n\n"
+            "## d.two\n\nWhen x, y.\n**Why:**\n**Pinned by:**\n",
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        joined = "\n".join(problems)
+        self.assertIn("(d.one): missing statement", joined)
+        self.assertIn("(d.two): empty **Why:**", joined)
+        self.assertIn("(d.two): empty **Pinned by:**", joined)
+
+    def test_duplicate_ids_are_reported(self) -> None:
+        write(self.root, "rslib/a.rs", "fn test_one() {}\n")
+        write(self.root, "spec/a.md", entry("d.same", "`test_one`"))
+        write(self.root, "spec/b.md", entry("d.same", "`test_one`"))
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("duplicate spec ID 'd.same'", problems[0])
+
+    def test_deleted_test_pin_is_reported(self) -> None:
+        write(self.root, "rslib/a.rs", "#[test]\nfn renamed_test() {}\n")
+        write(self.root, "spec/a.md", entry("d.one", "`deleted_test`"))
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("pinned 'deleted_test': test not found", problems[0])
+
+    def test_missing_path_and_module_pins_are_reported(self) -> None:
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", "`rslib/gone.rs`, `test_gone.py`, `gone_mod::test::*`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 3)
+        self.assertIn("pinned 'rslib/gone.rs': path does not exist", problems[0])
+        self.assertIn("pinned 'test_gone.py': file not found", problems[1])
+        self.assertIn("pinned 'gone_mod::test::*': module not found", problems[2])
+
+    def test_existing_path_wildcard_and_ts_title_pins_resolve(self) -> None:
+        write(self.root, "rslib/a.rs", "#[test]\nfn advance_restore_schedule() {}\n")
+        write(
+            self.root,
+            "ts/lib/a.test.ts",
+            'it("optimize_all_presets_clears_the_parameters_it_cannot_use", () => {});\n',
+        )
+        write(self.root, "qt/a.py", "def test_qt_thing():\n    pass\n")
+        write(
+            self.root,
+            "spec/a.md",
+            entry(
+                "d.one",
+                "`rslib/a.rs`, `advance_*`, "
+                "`optimize_all_presets_clears_the_parameters_it_cannot_use`, "
+                "`qt/a.py`, `is_learning_start`",
+            ),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(problems, [])
+
+    def test_unpinned_entry_and_quoted_prose(self) -> None:
+        write(self.root, "rslib/a.rs", "fn test_one() {}\n")
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.markup", "markup only; no unit test.")
+            + "\n"
+            + entry("d.prose", '`"a visible title with spaces"`', why="because.")
+            + "\n"
+            + entry("d.empty", "no test named here", why="because."),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("(d.empty): **Pinned by:** has no backticked pin", problems[0])
+
+    def test_cli_exit_code_and_output(self) -> None:
+        write(self.root, "rslib/a.rs", "fn test_one() {}\n")
+        write(self.root, "spec/a.md", entry("d.one", "`test_one`"))
+        self.assertEqual(spec_pins.main(["--root", str(self.root)]), 0)
+        write(self.root, "spec/b.md", entry("d.two", "`missing_test`"))
+        self.assertEqual(spec_pins.main(["--root", str(self.root)]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

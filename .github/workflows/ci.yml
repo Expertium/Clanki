@@ -158,6 +158,11 @@ jobs:
             docs-site/**/*.svg
             docs-site/**/*.mp4
 
+      - name: Check spec pins
+        run: |
+          python3 tools/spec_pins.py
+          python3 tools/tests/test_spec_pins.py
+
       - name: Run minilints
         if: steps.non-doc-changes.outputs.any_changed == 'true'
         run: cargo run -p minilints -- check /tmp/minilints.stamp

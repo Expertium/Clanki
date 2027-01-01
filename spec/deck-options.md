@@ -144,7 +144,8 @@ with same-day reviews, recency and scheduling penalties, with no choice;
 one optimize action is simpler than two, and a user who reached FSRS-7 in
 Simple mode must still be able to optimize.
 
-**Pinned by:** `fsrs7_optimize_always_includes_same_day_reviews`,
+**Pinned by:** `fsrs7_training_includes_same_day_only_targets`
+(`rslib/src/scheduler/fsrs/params.rs`),
 `fsrs7_scheduling_penalties_are_always_enabled`
 (`rslib/src/deckconfig/update.rs`); `ts/tests/e2e/deck-options.test.ts`
 ("Optimize All Presets" visible in Simple mode, no "Optimize Current
