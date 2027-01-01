@@ -205,7 +205,7 @@ runs:
         case "${{ steps.rustcov_cache.outputs.cache-matched-key }}" in
           rustcov2-Windows-v7-"$RUSTCOV_HASH"-*) exit 0 ;;
         esac
-        clean_args=$(cargo metadata --no-deps --format-version 1 | grep -o '"name":"[^"]*"' | cut -d'"' -f4 | sort -u | sed 's/^/-p /' | tr '\n' ' ')
+        clean_args=$(cargo metadata --no-deps --format-version 1 | python -c 'import json, sys; print(" ".join("-p " + p["name"] for p in sorted(json.load(sys.stdin)["packages"], key=lambda p: p["name"])))')
         cargo clean --profile ci-cov --target-dir out/rust/llvm-cov-target $clean_args
 
     - name: Restore Rust coverage support files
