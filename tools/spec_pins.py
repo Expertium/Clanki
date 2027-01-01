@@ -7,7 +7,8 @@ Every entry in spec/*.md must have a unique stable ID, a statement, a
 **Why:** line and a **Pinned by:** part. Each backticked pin in **Pinned by:**
 must resolve to an existing path, a defined function, class or test title, so
 a deleted or renamed test cannot leave the spec silently stale. Quoted prose
-titles (tokens containing whitespace) are not resolved.
+titles (tokens containing whitespace) and explicitly listed non-test names
+are not resolved; any other shape that cannot be checked fails.
 
 Usage: python3 tools/spec_pins.py [--root PATH]
 """
@@ -22,11 +23,14 @@ import sys
 from pathlib import Path
 
 ENTRY_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$")
-DEFINITION = re.compile(r"\b(?:fn|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)")
+DEFINITION = re.compile(
+    r"\b(?:fn|def|class|struct|enum|trait|type|const|static|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
 BACKTICK = re.compile(r"`([^`]+)`")
-LOWERCASE_IDENT = re.compile(r"^[a-z][a-z0-9_]*$")
-STRING_LITERAL = re.compile(r'"[^"\n]*"|\'[^\'\n]*\'|`[^`\n]*`')
-WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+TITLE_CALL = re.compile(
+    r"\b(?:test|it|describe)(?:\.\w+)?\s*\(\s*(?:\"([^\"\n]*)\"|'([^'\n]*)'|`([^`\n]*)`)"
+)
 
 CODE_SUFFIXES = (".rs", ".py", ".ts", ".tsx", ".svelte", ".mjs")
 FILE_SUFFIXES = (
@@ -56,10 +60,10 @@ SKIP_DIRS = {
 }
 SKIP_SPEC_FILES = {"README.md"}
 
-# Lowercase identifiers in a Pinned by block that name something other than a
-# test or callable (a table column, config key, ...). Explain each entry.
+# Pins that name something other than a test or callable. Explain each entry.
 NON_TEST_PINS = {
-    "is_learning_start",  # revlog column named in spec/scheduling.md
+    "is_learning_start",  # revlog SQL column named in spec/scheduling.md
+    "is:new",  # search syntax quoted in spec/ui.md
 }
 
 
@@ -77,28 +81,31 @@ class Sources:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.callables: set[str] = set()
-        self.test_words: set[str] = set()
+        self.titles: set[str] = set()
         self.basenames: set[str] = set()
+        self.defs_by_stem: dict[str, set[str]] = {}
         for path in iter_repo_files(root):
             self.basenames.add(path.name)
             rel = path.relative_to(root).as_posix()
             if not path.name.endswith(CODE_SUFFIXES):
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
-            self.callables.update(DEFINITION.findall(text))
+            defs = set(DEFINITION.findall(text))
+            self.callables.update(defs)
+            if path.suffix == ".rs":
+                self.defs_by_stem.setdefault(path.stem, set()).update(defs)
             if path.name.endswith((".ts", ".tsx")) and (
                 "test" in rel.lower() or "/e2e/" in rel
             ):
-                for quoted in STRING_LITERAL.findall(text):
-                    self.test_words.update(WORD.findall(quoted))
+                for groups in TITLE_CALL.findall(text):
+                    self.titles.add(next(group for group in groups if group))
 
 
 def pin_problem(token: str, sources: Sources) -> str | None:
-    """Return why a pin does not resolve, or None if it does (or is prose)."""
     token = token.strip()
     if not token or any(ch.isspace() for ch in token):
         return None
-    if token.startswith("#") or token.startswith("http"):
+    if token in NON_TEST_PINS or token.startswith("#") or token.startswith("http"):
         return None
     if "/" in token:
         return None if (sources.root / token).exists() else "path does not exist"
@@ -106,24 +113,25 @@ def pin_problem(token: str, sources: Sources) -> str | None:
         return None if Path(token).name in sources.basenames else "file not found"
     if "::" in token:
         parts = token.split("::")
-        module = parts[0]
-        found = (
-            f"{module}.rs" in sources.basenames
-            or module in sources.callables
-            or parts[-1] in sources.callables
-        )
-        return None if found else "module not found"
+        leaf = parts[-1]
+        module_parts = parts[:-1]
+        while module_parts and module_parts[-1] in ("test", "tests"):
+            module_parts.pop()
+        module = module_parts[-1] if module_parts else ""
+        defs = sources.defs_by_stem.get(module)
+        if not module or not defs:
+            return "module not found"
+        if "*" in leaf:
+            found = any(fnmatch.fnmatchcase(name, leaf) for name in defs)
+            return None if found else "no test matches wildcard"
+        return None if leaf in defs else "test not found"
     if "*" in token:
         found = any(fnmatch.fnmatchcase(name, token) for name in sources.callables)
         return None if found else "no test matches wildcard"
-    if LOWERCASE_IDENT.match(token):
-        found = (
-            token in NON_TEST_PINS
-            or token in sources.callables
-            or token in sources.test_words
-        )
+    if IDENTIFIER.match(token):
+        found = token in sources.callables or token in sources.titles
         return None if found else "test not found"
-    return None
+    return "unrecognized pin form"
 
 
 def check_specs(root: Path) -> tuple[list[str], int]:
@@ -153,7 +161,8 @@ def check_specs(root: Path) -> tuple[list[str], int]:
                 )
             elif heading in seen_ids:
                 problems.append(
-                    f"{place}: duplicate spec ID {heading!r} (first at {seen_ids[heading]})"
+                    f"{place}: duplicate spec ID {heading!r} "
+                    f"(first at {seen_ids[heading]})"
                 )
             else:
                 seen_ids[heading] = place
@@ -164,11 +173,10 @@ def check_specs(root: Path) -> tuple[list[str], int]:
                 problems.append(f"{where}: missing statement before **Why:**")
             if why_at == -1:
                 problems.append(f"{where}: missing **Why:**")
-            elif pin_at == -1 or pin_at < why_at:
-                if not body[why_at + len("**Why:**") :].strip():
+            else:
+                why_end = pin_at if pin_at > why_at else len(body)
+                if not body[why_at + len("**Why:**") : why_end].strip():
                     problems.append(f"{where}: empty **Why:**")
-            elif not body[why_at + len("**Why:**") : pin_at].strip():
-                problems.append(f"{where}: empty **Why:**")
             if pin_at == -1:
                 problems.append(f"{where}: missing **Pinned by:**")
                 continue

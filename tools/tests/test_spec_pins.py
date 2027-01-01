@@ -95,6 +95,23 @@ class SpecPinsTests(unittest.TestCase):
         self.assertIn("pinned 'test_gone.py': file not found", problems[1])
         self.assertIn("pinned 'gone_mod::test::*': module not found", problems[2])
 
+    def test_module_pin_checks_leaf_in_that_module(self) -> None:
+        write(self.root, "rslib/a.rs", "#[test]\nfn present_test() {}\n")
+        write(
+            self.root,
+            "spec/a.md",
+            entry(
+                "d.one",
+                "`a::present_test`, `a::test::*`, "
+                "`a::deleted_test`, `missing_mod::present_test`",
+            ),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 2)
+        joined = "\n".join(problems)
+        self.assertIn("pinned 'a::deleted_test': test not found", joined)
+        self.assertIn("pinned 'missing_mod::present_test': module not found", joined)
+
     def test_existing_path_wildcard_and_ts_title_pins_resolve(self) -> None:
         write(self.root, "rslib/a.rs", "#[test]\nfn advance_restore_schedule() {}\n")
         write(
@@ -115,6 +132,42 @@ class SpecPinsTests(unittest.TestCase):
         )
         problems, _ = spec_pins.check_specs(self.root)
         self.assertEqual(problems, [])
+
+    def test_ts_words_do_not_resolve_pins(self) -> None:
+        write(
+            self.root,
+            "ts/lib/a.test.ts",
+            'test("shows deck options", () => {\n'
+            '  expect(value).toBe("retention");\n'
+            "});\n",
+        )
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", "`deck`, `retention`, `options`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        joined = "\n".join(problems)
+        self.assertEqual(len(problems), 3)
+        for word in ("deck", "retention", "options"):
+            self.assertIn(f"pinned '{word}': test not found", joined)
+
+    def test_class_pins_are_checked_and_unknown_forms_fail(self) -> None:
+        write(
+            self.root,
+            "rslib/a.rs",
+            "struct LiveClass;\nfn test_one() {}\n",
+        )
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", "`LiveClass`, `SomeGoneClass`, `some-token`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        joined = "\n".join(problems)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("pinned 'SomeGoneClass': test not found", joined)
+        self.assertIn("pinned 'some-token': unrecognized pin form", joined)
 
     def test_unpinned_entry_and_quoted_prose(self) -> None:
         write(self.root, "rslib/a.rs", "fn test_one() {}\n")
