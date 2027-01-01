@@ -96,7 +96,11 @@ class SpecPinsTests(unittest.TestCase):
         self.assertIn("pinned 'gone_mod::test::*': module not found", problems[2])
 
     def test_module_pin_checks_leaf_in_that_module(self) -> None:
-        write(self.root, "rslib/a.rs", "#[test]\nfn present_test() {}\n")
+        write(
+            self.root,
+            "rslib/a.rs",
+            "#[cfg(test)]\nmod test {\n    #[test]\n    fn present_test() {}\n}\n",
+        )
         write(
             self.root,
             "spec/a.md",
@@ -111,6 +115,55 @@ class SpecPinsTests(unittest.TestCase):
         joined = "\n".join(problems)
         self.assertIn("pinned 'a::deleted_test': test not found", joined)
         self.assertIn("pinned 'missing_mod::present_test': module not found", joined)
+
+    def test_tests_file_module_resolves_without_falling_back(self) -> None:
+        write(
+            self.root,
+            "rslib/src/sync/collection/mod.rs",
+            "mod tests;\nfn production_helper() {}\n",
+        )
+        write(
+            self.root,
+            "rslib/src/sync/collection/tests.rs",
+            "#[test]\nfn fsrs_stale() {}\n",
+        )
+        write(
+            self.root,
+            "spec/a.md",
+            entry(
+                "d.one",
+                "`sync::collection::tests::fsrs_stale`, "
+                "`sync::collection::tests::deleted_test`, "
+                "`sync::collection::tests::*`, "
+                "`sync::collection::tests::production_helper`",
+            ),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 2)
+        joined = "\n".join(problems)
+        self.assertIn(
+            "pinned 'sync::collection::tests::deleted_test': test not found", joined
+        )
+        self.assertIn(
+            "pinned 'sync::collection::tests::production_helper': test not found",
+            joined,
+        )
+
+    def test_tests_wildcard_does_not_match_an_empty_tests_module(self) -> None:
+        write(
+            self.root,
+            "rslib/src/sync/collection/mod.rs",
+            "mod tests;\nfn production() {}\n",
+        )
+        write(self.root, "rslib/src/sync/collection/tests.rs", "use std::fmt;\n")
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", "`sync::collection::tests::*`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("no test matches wildcard", problems[0])
 
     def test_existing_path_wildcard_and_ts_title_pins_resolve(self) -> None:
         write(self.root, "rslib/a.rs", "#[test]\nfn advance_restore_schedule() {}\n")
@@ -127,7 +180,7 @@ class SpecPinsTests(unittest.TestCase):
                 "d.one",
                 "`rslib/a.rs`, `advance_*`, "
                 "`optimize_all_presets_clears_the_parameters_it_cannot_use`, "
-                "`qt/a.py`, `is_learning_start`",
+                "`qt/a.py`, `is_learning_start`, `https://example.invalid/path`",
             ),
         )
         problems, _ = spec_pins.check_specs(self.root)
@@ -152,6 +205,38 @@ class SpecPinsTests(unittest.TestCase):
         for word in ("deck", "retention", "options"):
             self.assertIn(f"pinned '{word}': test not found", joined)
 
+    def test_prose_title_pins_match_ts_titles(self) -> None:
+        write(
+            self.root,
+            "ts/lib/a.test.ts",
+            'it("the steps warning shows for any step and only for a non-empty field", () => {});\n',
+        )
+        write(
+            self.root,
+            "spec/a.md",
+            entry(
+                "d.one",
+                "`the steps warning shows for any step and only for a non-empty field`",
+            ),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(problems, [])
+
+    def test_renamed_prose_title_pin_is_reported(self) -> None:
+        write(
+            self.root,
+            "ts/lib/a.test.ts",
+            'it("the steps warning shows for any step", () => {});\n',
+        )
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", "`the steps warning shows for every step`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("test title not found", problems[0])
+
     def test_class_pins_are_checked_and_unknown_forms_fail(self) -> None:
         write(
             self.root,
@@ -169,14 +254,62 @@ class SpecPinsTests(unittest.TestCase):
         self.assertIn("pinned 'SomeGoneClass': test not found", joined)
         self.assertIn("pinned 'some-token': unrecognized pin form", joined)
 
-    def test_unpinned_entry_and_quoted_prose(self) -> None:
+    def test_http_prefixed_identifier_is_still_checked(self) -> None:
+        write(self.root, "rslib/a.rs", "fn other_test() {}\n")
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", "`http_retries_are_counted`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("pinned 'http_retries_are_counted': test not found", problems[0])
+
+    def test_definitions_in_comments_and_strings_are_ignored(self) -> None:
+        write(
+            self.root,
+            "rslib/a.rs",
+            "// fn comment_only() {}\n"
+            "/* struct BlockOnly; */\n"
+            'const TEXT: &str = "struct StringOnly; fn quoted_only() {}";\n',
+        )
+        write(
+            self.root,
+            "spec/a.md",
+            entry(
+                "d.one",
+                "`comment_only`, `BlockOnly`, `StringOnly`, `quoted_only`",
+            ),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 4)
+        joined = "\n".join(problems)
+        for token in ("comment_only", "BlockOnly", "StringOnly", "quoted_only"):
+            self.assertIn(f"pinned '{token}': test not found", joined)
+
+    def test_python_string_fixtures_do_not_resolve_pins(self) -> None:
+        write(
+            self.root,
+            "tools/fixture.py",
+            'SAMPLE = """\nfn fake_in_string() {}\n"""\n# def fake_in_comment(): pass\n',
+        )
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", "`fake_in_string`, `fake_in_comment`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 2)
+        joined = "\n".join(problems)
+        self.assertIn("pinned 'fake_in_string': test not found", joined)
+        self.assertIn("pinned 'fake_in_comment': test not found", joined)
+
+    def test_unpinned_entry_and_markup_only(self) -> None:
         write(self.root, "rslib/a.rs", "fn test_one() {}\n")
         write(
             self.root,
             "spec/a.md",
             entry("d.markup", "markup only; no unit test.")
-            + "\n"
-            + entry("d.prose", '`"a visible title with spaces"`', why="because.")
             + "\n"
             + entry("d.empty", "no test named here", why="because."),
         )
