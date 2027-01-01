@@ -9,7 +9,24 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     export let date;
     export let max = undefined;
-    $: date = date ? date : "1970-01-01";
+    // Show the epoch for an empty date without writing it back on mount: that
+    // would mark an untouched preset as changed (spec sched.fsrs7-bad-ignore-before-date).
+    $: shownDate = date || "1970-01-01";
+
+    function onDateInput(event) {
+        const input = event.currentTarget;
+        if (!input.value) {
+            // An empty date means the epoch (spec sched.fsrs7-bad-ignore-before-date).
+            // Refill the field without writing the epoch back, so clearing an
+            // untouched date does not mark the preset as changed.
+            input.value = "1970-01-01";
+            if (date && date !== "1970-01-01") {
+                date = "";
+            }
+            return;
+        }
+        date = input.value;
+    }
 </script>
 
 <div>
@@ -19,7 +36,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 <slot />
             </Col>
             <Col --col-size={6} breakpoint="xs">
-                <input bind:value={date} type="date" {max} />
+                <input value={shownDate} on:input={onDateInput} type="date" {max} />
             </Col>
         </Row>
     </ConfigInput>
