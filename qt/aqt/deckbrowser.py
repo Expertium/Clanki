@@ -882,9 +882,11 @@ class DeckBrowser:
     # Top buttons
     ######################################################################
 
+    # Mode-only buttons sit at the ends so that the shared buttons keep the
+    # same positions when Simple and Advanced switch.
     drawLinks = [
-        ["", "shared", tr.decks_get_shared()],
         ["", "get_addons", _get_addons_label()],
+        ["", "shared", tr.decks_get_shared()],
         ["", "create", tr.decks_create_deck()],
         ["Ctrl+Shift+I", "import", tr.decks_import_file()],
     ]
