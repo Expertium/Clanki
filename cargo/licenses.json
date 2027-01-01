@@ -200,6 +200,22 @@
     "repository": "https://github.com/RustCrypto/formats"
   },
   {
+    "authors": "Alexis Beingessner <a.beingessner@gmail.com>",
+    "description": "A set of bits",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "bit-set",
+    "repository": "https://github.com/contain-rs/bit-set"
+  },
+  {
+    "authors": "Alexis Beingessner <a.beingessner@gmail.com>",
+    "description": "A vector of bits",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "bit-vec",
+    "repository": "https://github.com/contain-rs/bit-vec"
+  },
+  {
     "authors": "The Rust Project Developers",
     "description": "A macro to generate structures which behave like bitflags.",
     "license": "Apache-2.0 OR MIT",
@@ -1856,6 +1872,14 @@
     "repository": "https://github.com/dtolnay/proc-macro2"
   },
   {
+    "authors": "Jason Lingle",
+    "description": "Hypothesis-like property-based testing and shrinking.",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "proptest",
+    "repository": "https://github.com/proptest-rs/proptest"
+  },
+  {
     "authors": "Dan Burkert <dan@danburkert.com>|Lucio Franco <luciofranco14@gmail.com>|Casper Meijn <casper@meijn.net>|Tokio Contributors <team@tokio.rs>",
     "description": "A Protocol Buffers implementation for the Rust Language.",
     "license": "Apache-2.0",
@@ -1910,6 +1934,14 @@
     "license_file": null,
     "name": "pulldown-cmark-escape",
     "repository": "https://github.com/raphlinus/pulldown-cmark"
+  },
+  {
+    "authors": "Paul Colomiets <paul@colomiets.name>|Colin Kiegel <kiegel@gmx.de>",
+    "description": "A macro which makes error types pleasant to write.",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "quick-error",
+    "repository": "http://github.com/tailhook/quick-error"
   },
   {
     "authors": null,
@@ -2037,6 +2069,14 @@
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
     "name": "rand_pcg",
+    "repository": "https://github.com/rust-random/rngs"
+  },
+  {
+    "authors": "The Rand Project Developers|The Rust Project Developers",
+    "description": "Xorshift random number generator",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "rand_xorshift",
     "repository": "https://github.com/rust-random/rngs"
   },
   {
@@ -2214,6 +2254,14 @@
     "license_file": null,
     "name": "rustversion",
     "repository": "https://github.com/dtolnay/rustversion"
+  },
+  {
+    "authors": "Jason Lingle",
+    "description": "Cross-platform library for running Rust tests in sub-processes using a fork-like interface.",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "rusty-fork",
+    "repository": "https://github.com/altsysrq/rusty-fork"
   },
   {
     "authors": "David Tolnay <dtolnay@gmail.com>",
@@ -2920,6 +2968,14 @@
     "repository": "https://github.com/paholg/typenum"
   },
   {
+    "authors": null,
+    "description": "Utilities for working with uninitialized arrays",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "unarray",
+    "repository": "https://github.com/cameron1024/unarray"
+  },
+  {
     "authors": "The UNIC Project Developers",
     "description": "UNIC — Unicode Character Tools — Character Property taxonomy, contracts and build macros",
     "license": "Apache-2.0 OR MIT",
@@ -3094,6 +3150,14 @@
     "license_file": null,
     "name": "version_check",
     "repository": "https://github.com/SergioBenitez/version_check"
+  },
+  {
+    "authors": "Alex Crichton <alex@alexcrichton.com>",
+    "description": "A crate to wait on a child process with a timeout specified across Unix and Windows platforms.",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "wait-timeout",
+    "repository": "https://github.com/alexcrichton/wait-timeout"
   },
   {
     "authors": "Andrew Gallant <jamslam@gmail.com>",
@@ -3392,6 +3456,14 @@
     "repository": "https://github.com/microsoft/windows-rs"
   },
   {
+    "authors": null,
+    "description": "Import libs for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows-targets",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
     "authors": "Microsoft",
     "description": "Windows threading",
     "license": "Apache-2.0 OR MIT",
@@ -3408,7 +3480,23 @@
     "repository": "https://github.com/microsoft/windows-rs"
   },
   {
+    "authors": null,
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_aarch64_gnullvm",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
     "authors": "Microsoft",
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_aarch64_msvc",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
     "description": "Import lib for Windows",
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
@@ -3424,7 +3512,23 @@
     "repository": "https://github.com/microsoft/windows-rs"
   },
   {
+    "authors": null,
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_i686_gnu",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
     "authors": "Microsoft",
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_i686_gnullvm",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
     "description": "Import lib for Windows",
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
@@ -3440,7 +3544,23 @@
     "repository": "https://github.com/microsoft/windows-rs"
   },
   {
+    "authors": null,
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_i686_msvc",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
     "authors": "Microsoft",
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_x86_64_gnu",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
     "description": "Import lib for Windows",
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
@@ -3456,7 +3576,23 @@
     "repository": "https://github.com/microsoft/windows-rs"
   },
   {
+    "authors": null,
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_x86_64_gnullvm",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
     "authors": "Microsoft",
+    "description": "Import lib for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows_x86_64_msvc",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
     "description": "Import lib for Windows",
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
