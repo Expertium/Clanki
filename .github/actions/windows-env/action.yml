@@ -187,11 +187,26 @@ runs:
         path: |
           out/rust/llvm-cov-target
           out/.source-tree-manifest.json
-        key: rustcov2-Windows-v6-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: rustcov2-Windows-v7-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          rustcov2-Windows-v6-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-
-          rustcov2-Windows-v6-
-          rustcov2-Windows-
+          rustcov2-Windows-v7-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-
+          rustcov2-Windows-v7-
+
+    - name: Drop workspace objects from a mismatched Rust coverage cache
+      if: inputs['rust-cov'] == 'true' && steps.rustcov_cache.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        RUSTCOV_HASH: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+      run: |
+        # The broad restore-key can reuse a cache built with a different Cargo.lock.
+        # Its workspace crates keep old crate hashes, and cargo-llvm-cov report scans
+        # every matching object file, so old binaries appear as uncovered lines.
+        # Dependencies stay cached; only workspace package artifacts are removed.
+        case "${{ steps.rustcov_cache.outputs.cache-matched-key }}" in
+          rustcov2-Windows-v7-"$RUSTCOV_HASH"-*) exit 0 ;;
+        esac
+        clean_args=$(cargo metadata --no-deps --format-version 1 | grep -o '"name":"[^"]*"' | cut -d'"' -f4 | sort -u | sed 's/^/-p /' | tr '\n' ' ')
+        cargo clean --profile ci-cov --target-dir out/rust/llvm-cov-target $clean_args
 
     - name: Restore Rust coverage support files
       if: inputs['rust-cov'] == 'true'
