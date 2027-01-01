@@ -1194,7 +1194,7 @@ jobs:
           path: |
             out/rust/llvm-cov-target
             out/.source-tree-manifest.json
-          key: rustcov2-Windows-v6-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: rustcov2-Windows-v7-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   check-windows-coverage:
     name: check (windows, coverage reports)

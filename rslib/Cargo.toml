@@ -39,6 +39,7 @@ syn.workspace = true
 
 [dev-dependencies]
 async-stream.workspace = true
+proptest.workspace = true
 reqwest = { workspace = true, features = ["native-tls"] }
 wiremock.workspace = true
 

@@ -48,6 +48,7 @@ anki_proto_gen = { path = "rslib/proto_gen" }
 ninja_gen = { "path" = "build/ninja_gen" }
 
 # pinned
+proptest = "=1.8.0" # MSRV 1.74, older than the workspace MSRV 1.80
 unicase = "=2.6.0" # any changes could invalidate sqlite indexes
 
 # normal

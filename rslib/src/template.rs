@@ -181,6 +181,8 @@ enum ParsedNode {
     },
 }
 
+const MAX_NESTING_DEPTH: usize = 100;
+
 #[derive(Debug)]
 pub struct ParsedTemplate(Vec<ParsedNode>);
 
@@ -188,14 +190,18 @@ impl ParsedTemplate {
     /// Create a template from the provided text.
     pub fn from_text(template: &str) -> TemplateResult<ParsedTemplate> {
         let mut iter = tokens(template);
-        Ok(Self(parse_inner(&mut iter, None)?))
+        Ok(Self(parse_inner(&mut iter, None, 0)?))
     }
 }
 
 fn parse_inner<'a, I: Iterator<Item = TemplateResult<Token<'a>>>>(
     iter: &mut I,
     open_tag: Option<&'a str>,
+    depth: usize,
 ) -> TemplateResult<Vec<ParsedNode>> {
+    if depth > MAX_NESTING_DEPTH {
+        return Err(TemplateError::ConditionalsTooDeep);
+    }
     let mut nodes = vec![];
 
     while let Some(token) = iter.next() {
@@ -212,11 +218,11 @@ fn parse_inner<'a, I: Iterator<Item = TemplateResult<Token<'a>>>>(
             }
             OpenConditional(t) => ParsedNode::Conditional {
                 key: t.into(),
-                children: parse_inner(iter, Some(t))?,
+                children: parse_inner(iter, Some(t), depth + 1)?,
             },
             OpenNegated(t) => ParsedNode::NegatedConditional {
                 key: t.into(),
-                children: parse_inner(iter, Some(t))?,
+                children: parse_inner(iter, Some(t), depth + 1)?,
             },
             CloseConditional(t) => {
                 if open_tag == Some(t) {
@@ -288,6 +294,9 @@ fn localized_template_error(tr: &I18n, err: TemplateError) -> String {
         TemplateError::NoSuchConditional(condition) => tr
             .card_template_rendering_no_such_field(format!("{{{{{condition}}}}}"), &condition[1..])
             .into(),
+        TemplateError::ConditionalsTooDeep => {
+            tr.card_template_rendering_conditionals_too_deep().into()
+        }
     }
 }
 
@@ -895,6 +904,7 @@ mod test {
     use super::FieldMap;
     use super::ParsedNode::*;
     use super::ParsedTemplate as PT;
+    use super::MAX_NESTING_DEPTH;
     use crate::error::TemplateError;
     use crate::template::field_is_empty;
     use crate::template::nonempty_fields;
@@ -913,6 +923,17 @@ mod test {
         assert!(field_is_empty("<div />"));
         assert!(field_is_empty(" <div> <br> </div>\n"));
         assert!(!field_is_empty(" <div>x</div>\n"));
+    }
+
+    #[test]
+    fn rejects_deeply_nested_conditionals() {
+        let nested =
+            |depth: usize| format!("{}x{}", "{{#a}}".repeat(depth), "{{/a}}".repeat(depth));
+        PT::from_text(&nested(MAX_NESTING_DEPTH)).unwrap();
+        assert_eq!(
+            PT::from_text(&nested(MAX_NESTING_DEPTH + 1)).unwrap_err(),
+            TemplateError::ConditionalsTooDeep
+        );
     }
 
     #[test]

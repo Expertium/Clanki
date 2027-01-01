@@ -177,11 +177,17 @@ pub enum RatingKind {
     ManualReschedule,
 }
 
+const MAX_GROUP_DEPTH: usize = 100;
+
 /// Parse the input string into a list of nodes.
 pub fn parse(input: &str) -> Result<Vec<Node>> {
     let input = input.trim();
     if input.is_empty() {
         return Ok(vec![Node::Search(SearchNode::WholeCollection)]);
+    }
+
+    if group_depth_exceeds(input, MAX_GROUP_DEPTH) {
+        return Err(parse_failure(input, FailKind::GroupTooDeep).into());
     }
 
     match group_inner(input) {
@@ -190,6 +196,41 @@ pub fn parse(input: &str) -> Result<Vec<Node>> {
         Ok((remaining, _)) => Err(parse_failure(remaining, FailKind::UnopenedGroup).into()),
         Err(err) => Err(err.into()),
     }
+}
+
+/// Unescaped parentheses outside quotes nest the parser, so callers must
+/// reject inputs that would recurse too deeply for the stack.
+fn group_depth_exceeds(input: &str, limit: usize) -> bool {
+    let mut depth = 0usize;
+    let mut in_quote = false;
+    let mut chars = input.chars();
+    while let Some(c) = chars.next() {
+        if in_quote {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => in_quote = false,
+                _ => (),
+            }
+        } else {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => in_quote = true,
+                '(' => {
+                    depth += 1;
+                    if depth > limit {
+                        return true;
+                    }
+                }
+                ')' => depth = depth.saturating_sub(1),
+                _ => (),
+            }
+        }
+    }
+    false
 }
 
 /// Zero or more nodes inside brackets, eg 'one OR two -three'.
@@ -357,9 +398,9 @@ fn quoted_term_str(s: &str) -> IResult<'_, &str> {
     } else {
         Err(parse_failure(
             s,
-            match opened.chars().next().unwrap() {
-                '"' => FailKind::EmptyQuote,
-                // no unescaped " and a trailing \
+            match opened.chars().next() {
+                Some('"') => FailKind::EmptyQuote,
+                // empty, no unescaped " and a trailing \
                 _ => FailKind::UnclosedQuote,
             },
         ))
@@ -447,7 +488,10 @@ fn parse_numeric_field_range<'a>(
     else {
         return Ok(None);
     };
-    if !matches!(left_bracket, b'[' | b']') || !matches!(right_bracket, b'[' | b']') {
+    if val.len() < 2
+        || !matches!(left_bracket, b'[' | b']')
+        || !matches!(right_bracket, b'[' | b']')
+    {
         return Ok(None);
     }
 
@@ -951,6 +995,22 @@ mod test {
             })]
         );
         assert_eq!(
+            parse("Frequency:]")?,
+            vec![Search(SingleField {
+                field: "Frequency".into(),
+                text: "]".into(),
+                mode: FieldSearchMode::Normal,
+            })]
+        );
+        assert_eq!(
+            parse("\u{d00}:]")?,
+            vec![Search(SingleField {
+                field: "\u{d00}".into(),
+                text: "]".into(),
+                mode: FieldSearchMode::Normal,
+            })]
+        );
+        assert_eq!(
             parse("Frequency:]500,600]")?,
             vec![Search(NumericFieldRange {
                 field: "Frequency".into(),
@@ -1209,6 +1269,33 @@ mod test {
     }
 
     #[test]
+    fn rejects_deeply_nested_groups() {
+        let accepted = format!(
+            "{}x{}",
+            "(".repeat(MAX_GROUP_DEPTH),
+            ")".repeat(MAX_GROUP_DEPTH)
+        );
+        assert!(parse(&accepted).is_ok());
+
+        let rejected = format!(
+            "{}x{}",
+            "(".repeat(MAX_GROUP_DEPTH + 1),
+            ")".repeat(MAX_GROUP_DEPTH + 1)
+        );
+        match parse(&rejected) {
+            Err(crate::error::AnkiError::SearchError { source }) => {
+                assert_eq!(source, SearchErrorKind::GroupTooDeep)
+            }
+            other => panic!("expected search error, got {other:?}"),
+        }
+
+        let quoted = format!("\"{}\"", "(".repeat(MAX_GROUP_DEPTH + 1));
+        assert!(parse(&quoted).is_ok());
+        let escaped = "\\(".repeat(MAX_GROUP_DEPTH + 1);
+        assert!(parse(&escaped).is_ok());
+    }
+
+    #[test]
     fn errors() {
         use FailKind::*;
 
@@ -1247,6 +1334,7 @@ mod test {
 
         assert_err_kind(r#""""#, EmptyQuote);
         assert_err_kind(r#"foo:"""#, EmptyQuote);
+        assert_err_kind(r#"""#, UnclosedQuote);
 
         assert_err_kind(r#" " "#, UnclosedQuote);
         assert_err_kind(r#"" foo"#, UnclosedQuote);
