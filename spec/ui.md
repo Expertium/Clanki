@@ -1717,7 +1717,9 @@ be stopped at all.
 
 Given a close of the profile (quitting Clanki, switching profile, restoring a
 backup), the collection's close-time work runs on a background thread, after
-any collection task already running: the two-weekly optimize when it is due,
+any collection task already running: the two-weekly optimize when it is due
+(ANALYZE always; VACUUM only when free pages are at least 10% of the file and
+at least 8 MiB, so an unfragmented collection is not rewritten),
 the integrity check, the backup (with its 5-minute throttle) and the close
 itself, including the wait for the backup to finish. The main window stays
 responsive, disabled, and a second close request in that time is ignored.
@@ -1741,6 +1743,7 @@ to 9.5-18 ms.
 **Pinned by:** `test_the_collection_closes_on_a_background_thread`,
 `test_a_slow_close_says_it_is_backing_up`,
 `test_a_due_optimize_runs_with_the_close`,
+`test_a_due_optimize_skips_vacuum_when_few_pages_are_free`,
 `test_a_corrupt_collection_is_not_backed_up_and_says_so`
 (`qt/tests/test_main.py`).
 

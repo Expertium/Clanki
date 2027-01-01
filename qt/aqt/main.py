@@ -839,7 +839,7 @@ class AnkiQt(QMainWindow):
             corrupt = False
             try:
                 if optimize:
-                    col.optimize()
+                    self._optimize_collection(col)
                 if not dev_mode:
                     # the collection only: an attached cache is rebuildable,
                     # and checking it took most of the close (B-027)
@@ -899,6 +899,24 @@ class AnkiQt(QMainWindow):
         # have two weeks passed?
         last_optimize = self.pm.profile.get("lastOptimize")
         return last_optimize is None or int_time() - last_optimize >= 86400 * 14
+
+    def _optimize_collection(self, col: Any) -> None:
+        """Analyze on close, and vacuum only when free pages are worth the
+        full-file rewrite (spec ui.close-off-main-thread)."""
+        page_count = col.db.scalar("pragma page_count")
+        freelist_count = col.db.scalar("pragma freelist_count")
+        page_size = col.db.scalar("pragma page_size")
+        if (
+            isinstance(page_count, int)
+            and isinstance(freelist_count, int)
+            and isinstance(page_size, int)
+            and page_count > 0
+            and freelist_count * 10 >= page_count
+            and freelist_count * page_size >= 8 * 1024 * 1024
+        ):
+            col.optimize()
+        else:
+            col.db.execute("analyze")
 
     def maybeOptimize(self) -> None:
         if not self._optimize_due():
