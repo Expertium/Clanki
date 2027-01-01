@@ -184,6 +184,40 @@ class SpecPinsTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("(d.empty): **Pinned by:** has no backticked pin", problems[0])
 
+    def test_path_pins_reject_absolute_and_traversal_paths(self) -> None:
+        write(self.root, "rslib/a.rs", "fn test_one() {}\n")
+        absolute = (self.root / "rslib/a.rs").as_posix()
+        write(
+            self.root,
+            "spec/a.md",
+            entry("d.one", f"`{absolute}`, `../outside.py`"),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 2)
+        joined = "\n".join(problems)
+        self.assertIn("path escapes the repository", joined)
+        self.assertIn("pinned '../outside.py': path escapes the repository", joined)
+
+    def test_ambiguous_files_and_modules_are_rejected(self) -> None:
+        write(self.root, "rslib/x/foo.rs", "#[test]\nfn present_test() {}\n")
+        write(self.root, "rslib/y/foo.rs", "#[test]\nfn other_test() {}\n")
+        write(self.root, "qt/tests/same_name_test.py", "def test_a():\n    pass\n")
+        write(self.root, "rslib/tests/same_name_test.py", "def test_b():\n    pass\n")
+        write(
+            self.root,
+            "spec/a.md",
+            entry(
+                "d.one",
+                "`foo::present_test`, `same_name_test.py`, "
+                "`x::foo::present_test`, `y::foo::other_test`",
+            ),
+        )
+        problems, _ = spec_pins.check_specs(self.root)
+        self.assertEqual(len(problems), 2)
+        joined = "\n".join(problems)
+        self.assertIn("pinned 'foo::present_test': ambiguous module", joined)
+        self.assertIn("pinned 'same_name_test.py': ambiguous file name", joined)
+
     def test_cli_exit_code_and_output(self) -> None:
         write(self.root, "rslib/a.rs", "fn test_one() {}\n")
         write(self.root, "spec/a.md", entry("d.one", "`test_one`"))

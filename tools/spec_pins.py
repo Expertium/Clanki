@@ -24,12 +24,14 @@ from pathlib import Path
 
 ENTRY_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$")
 DEFINITION = re.compile(
-    r"\b(?:fn|def|class|struct|enum|trait|type|const|static|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"\b(?:fn|def|class|struct|enum|trait|type|const|static|mod)\s+"
+    r"([A-Za-z_][A-Za-z0-9_]*)"
 )
 BACKTICK = re.compile(r"`([^`]+)`")
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 TITLE_CALL = re.compile(
-    r"\b(?:test|it|describe)(?:\.\w+)?\s*\(\s*(?:\"([^\"\n]*)\"|'([^'\n]*)'|`([^`\n]*)`)"
+    r"\b(?:test|it|describe)(?:\.\w+)?\s*\(\s*"
+    r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|`([^`\n]*)`)"
 )
 
 CODE_SUFFIXES = (".rs", ".py", ".ts", ".tsx", ".svelte", ".mjs")
@@ -75,6 +77,17 @@ def iter_repo_files(root: Path):
             yield base / name
 
 
+def rust_module_path(path: Path) -> tuple[str, ...]:
+    parts = list(path.with_suffix("").parts)
+    if parts and parts[0] in ("rslib", "tools", "build"):
+        parts = parts[1:]
+    if "src" in parts:
+        parts = parts[parts.index("src") + 1 :]
+    if parts and parts[-1] in ("mod", "lib", "main"):
+        parts = parts[:-1]
+    return tuple(parts)
+
+
 class Sources:
     """Names that a pin may resolve to, collected from the repo once."""
 
@@ -82,23 +95,76 @@ class Sources:
         self.root = root
         self.callables: set[str] = set()
         self.titles: set[str] = set()
-        self.basenames: set[str] = set()
-        self.defs_by_stem: dict[str, set[str]] = {}
+        self.files_by_name: dict[str, list[Path]] = {}
+        self.rust_modules: dict[tuple[str, ...], set[str]] = {}
         for path in iter_repo_files(root):
-            self.basenames.add(path.name)
-            rel = path.relative_to(root).as_posix()
+            self.files_by_name.setdefault(path.name, []).append(path)
+            rel = path.relative_to(root)
             if not path.name.endswith(CODE_SUFFIXES):
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             defs = set(DEFINITION.findall(text))
             self.callables.update(defs)
             if path.suffix == ".rs":
-                self.defs_by_stem.setdefault(path.stem, set()).update(defs)
+                module = rust_module_path(rel)
+                self.rust_modules.setdefault(module, set()).update(defs)
             if path.name.endswith((".ts", ".tsx")) and (
-                "test" in rel.lower() or "/e2e/" in rel
+                "test" in rel.as_posix().lower() or "/e2e/" in rel.as_posix()
             ):
                 for groups in TITLE_CALL.findall(text):
                     self.titles.add(next(group for group in groups if group))
+
+    def module_defs(self, module_parts: list[str]) -> set[str] | str:
+        suffix = tuple(module_parts)
+        matches = [
+            defs
+            for module, defs in self.rust_modules.items()
+            if len(module) >= len(suffix) and module[-len(suffix) :] == suffix
+        ]
+        if not matches:
+            return "module not found"
+        if len(matches) > 1:
+            return "ambiguous module"
+        return matches[0]
+
+
+def path_problem(token: str, root: Path) -> str | None:
+    rel = Path(token)
+    if rel.is_absolute() or ".." in rel.parts:
+        return "path escapes the repository"
+    resolved_root = root.resolve()
+    candidate = (resolved_root / rel).resolve()
+    try:
+        candidate.relative_to(resolved_root)
+    except ValueError:
+        return "path escapes the repository"
+    return None if candidate.exists() else "path does not exist"
+
+
+def file_problem(token: str, sources: Sources) -> str | None:
+    matches = sources.files_by_name.get(Path(token).name, [])
+    if not matches:
+        return "file not found"
+    if len(matches) > 1:
+        return "ambiguous file name"
+    return None
+
+
+def module_problem(token: str, sources: Sources) -> str | None:
+    parts = token.split("::")
+    leaf = parts[-1]
+    module_parts = parts[:-1]
+    while module_parts and module_parts[-1] in ("test", "tests"):
+        module_parts.pop()
+    if not module_parts:
+        return "module not found"
+    defs = sources.module_defs(module_parts)
+    if isinstance(defs, str):
+        return defs
+    if "*" in leaf:
+        found = any(fnmatch.fnmatchcase(name, leaf) for name in defs)
+        return None if found else "no test matches wildcard"
+    return None if leaf in defs else "test not found"
 
 
 def pin_problem(token: str, sources: Sources) -> str | None:
@@ -108,23 +174,11 @@ def pin_problem(token: str, sources: Sources) -> str | None:
     if token in NON_TEST_PINS or token.startswith("#") or token.startswith("http"):
         return None
     if "/" in token:
-        return None if (sources.root / token).exists() else "path does not exist"
+        return path_problem(token, sources.root)
     if token.endswith(FILE_SUFFIXES) or ".test." in token:
-        return None if Path(token).name in sources.basenames else "file not found"
+        return file_problem(token, sources)
     if "::" in token:
-        parts = token.split("::")
-        leaf = parts[-1]
-        module_parts = parts[:-1]
-        while module_parts and module_parts[-1] in ("test", "tests"):
-            module_parts.pop()
-        module = module_parts[-1] if module_parts else ""
-        defs = sources.defs_by_stem.get(module)
-        if not module or not defs:
-            return "module not found"
-        if "*" in leaf:
-            found = any(fnmatch.fnmatchcase(name, leaf) for name in defs)
-            return None if found else "no test matches wildcard"
-        return None if leaf in defs else "test not found"
+        return module_problem(token, sources)
     if "*" in token:
         found = any(fnmatch.fnmatchcase(name, token) for name in sources.callables)
         return None if found else "no test matches wildcard"
