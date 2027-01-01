@@ -2,10 +2,12 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::iter;
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 use anki_i18n::I18n;
@@ -78,34 +80,41 @@ impl TemplateMode {
             return None;
         }
 
-        // Loop, starting from the first character
-        for (i, _) in input.char_indices() {
+        let first = self.start_tag().as_bytes()[0];
+        let bytes = input.as_bytes();
+        let mut pos = 0;
+        loop {
+            let found_at = if first == COMMENT_START.as_bytes()[0] {
+                memchr::memchr(first, &bytes[pos..])
+            } else {
+                memchr::memchr2(first, COMMENT_START.as_bytes()[0], &bytes[pos..])
+            };
+            let Some(offset) = found_at else {
+                return Some(("", Token::Text(input)));
+            };
+            let i = pos + offset;
+            // Both token kinds start with one of the bytes searched above,
+            // so skipping other bytes cannot miss a token.
             let remaining = &input[i..];
-
             let found = self
                 .handlebar_token(remaining)
                 .or_else(|_| comment_token(remaining));
             if let Ok((after_token, token)) = found {
-                // Found at the start of string, so that's the next token
                 return Some(if i == 0 {
                     (after_token, token)
                 } else {
-                    // There was some text prior to this, so return it instead
                     (remaining, Token::Text(&input[..i]))
                 });
             }
+            pos = i + 1;
         }
-
-        // If no matches, return the entire input as text, with nothing
-        // remaining
-        Some(("", Token::Text(input)))
     }
 }
 
 // Lexing
 //----------------------------------------
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Token<'a> {
     Text(&'a str),
     Comment(&'a str),
@@ -163,7 +172,7 @@ fn classify_handle(s: &str) -> Token<'_> {
 // Parsing
 //----------------------------------------
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ParsedNode {
     Text(String),
     Comment(String),
@@ -183,14 +192,36 @@ enum ParsedNode {
 
 const MAX_NESTING_DEPTH: usize = 100;
 
-#[derive(Debug)]
-pub struct ParsedTemplate(Vec<ParsedNode>);
+/// Parsed templates are immutable and shared through an `Arc`, so mutations
+/// use copy-on-write. Renders are frequent and repeat the same template text,
+/// so a bounded thread-local cache avoids reparsing it on every card.
+#[derive(Debug, Clone)]
+pub struct ParsedTemplate(Arc<Vec<ParsedNode>>);
+
+const MAX_PARSED_TEMPLATE_CACHE_ENTRIES: usize = 1024;
+
+thread_local! {
+    static PARSED_TEMPLATE_CACHE: RefCell<HashMap<String, ParsedTemplate>> =
+        RefCell::new(HashMap::new());
+}
 
 impl ParsedTemplate {
     /// Create a template from the provided text.
     pub fn from_text(template: &str) -> TemplateResult<ParsedTemplate> {
+        let cached = PARSED_TEMPLATE_CACHE.with(|cache| cache.borrow().get(template).cloned());
+        if let Some(parsed) = cached {
+            return Ok(parsed);
+        }
         let mut iter = tokens(template);
-        Ok(Self(parse_inner(&mut iter, None, 0)?))
+        let parsed = Self(Arc::new(parse_inner(&mut iter, None, 0)?));
+        PARSED_TEMPLATE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= MAX_PARSED_TEMPLATE_CACHE_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(template.to_string(), parsed.clone());
+        });
+        Ok(parsed)
     }
 }
 
@@ -717,7 +748,8 @@ impl ParsedTemplate {
     /// Given a map of old to new field names, update references to the new
     /// names. Returns true if any changes made.
     pub(crate) fn rename_and_remove_fields(&mut self, fields: &HashMap<String, Option<String>>) {
-        self.0 = rename_and_remove_fields(std::mem::take(&mut self.0), fields);
+        let nodes = Arc::make_mut(&mut self.0);
+        *nodes = rename_and_remove_fields(std::mem::take(nodes), fields);
     }
 
     pub(crate) fn contains_cloze_replacement(&self) -> bool {
@@ -736,7 +768,7 @@ impl ParsedTemplate {
             true => vec!["cloze".into()],
             false => Vec::new(),
         };
-        self.0.push(ParsedNode::Replacement { key, filters });
+        Arc::make_mut(&mut self.0).push(ParsedNode::Replacement { key, filters });
     }
 }
 
@@ -940,13 +972,13 @@ mod test {
     fn parsing() {
         let orig = "";
         let tmpl = PT::from_text(orig).unwrap();
-        assert_eq!(tmpl.0, vec![]);
+        assert_eq!(*tmpl.0, vec![]);
         assert_eq!(orig, &tmpl.template_to_string());
 
         let orig = "foo {{bar}} {{#baz}} quux {{/baz}}";
         let tmpl = PT::from_text(orig).unwrap();
         assert_eq!(
-            tmpl.0,
+            *tmpl.0,
             vec![
                 Text("foo ".into()),
                 Replacement {
@@ -969,7 +1001,7 @@ mod test {
         let orig = "foo <!--{{bar }} --> {{#baz}} --> <!-- <!-- {{#def}} --> \u{123}-->\u{456}<!-- 2 --><!----> <!-- quux {{/baz}} <!-- {{nc:abc}}";
         let tmpl = PT::from_text(orig).unwrap();
         assert_eq!(
-            tmpl.0,
+            *tmpl.0,
             vec![
                 Text("foo ".into()),
                 Comment("{{bar }} ".into()),
@@ -996,7 +1028,7 @@ mod test {
 
         let tmpl = PT::from_text("{{^baz}}{{/baz}}").unwrap();
         assert_eq!(
-            tmpl.0,
+            *tmpl.0,
             vec![NegatedConditional {
                 key: "baz".into(),
                 children: vec![]
@@ -1013,7 +1045,7 @@ mod test {
 
         // whitespace
         assert_eq!(
-            PT::from_text("{{ tag }}").unwrap().0,
+            *PT::from_text("{{ tag }}").unwrap().0,
             vec![Replacement {
                 key: "tag".into(),
                 filters: vec![]
@@ -1022,7 +1054,7 @@ mod test {
 
         // stray closing characters (like in javascript) are ignored
         assert_eq!(
-            PT::from_text("text }} more").unwrap().0,
+            *PT::from_text("text }} more").unwrap().0,
             vec![Text("text }} more".into())]
         );
 
@@ -1146,7 +1178,7 @@ mod test {
 <% #Back %>
 <%/Back%>";
         assert_eq!(
-            PT::from_text(input).unwrap().0,
+            *PT::from_text(input).unwrap().0,
             vec![
                 Text("\n".into()),
                 Replacement {
@@ -1167,7 +1199,7 @@ mod test {
 {{/foo}}
 ";
         assert_eq!(
-            PT::from_text(input).unwrap().0,
+            *PT::from_text(input).unwrap().0,
             vec![
                 Text("\n{{#foo}}\n".into()),
                 Replacement {
@@ -1433,5 +1465,36 @@ mod test {
             partial_render: true,
         });
         assert!(empty_cloze.unwrap().is_empty);
+    }
+
+    #[test]
+    fn tokenizer_finds_tokens_after_text_comments_and_alt_directive() {
+        use super::tokens;
+        use super::Token;
+
+        fn token_vec(input: &str) -> Vec<Token<'_>> {
+            tokens(input).map(|result| result.unwrap()).collect()
+        }
+
+        assert_eq!(
+            token_vec("é {{Front}} <b>x</b> <!-- c --> {{Back}}"),
+            vec![
+                Token::Text("é "),
+                Token::Replacement("Front"),
+                Token::Text(" <b>x</b> "),
+                Token::Comment(" c "),
+                Token::Text(" "),
+                Token::Replacement("Back"),
+            ]
+        );
+        assert_eq!(token_vec("{{unclosed"), vec![Token::Text("{{unclosed")]);
+        assert_eq!(
+            token_vec("<!-- open {{Front}}"),
+            vec![Token::Text("<!-- open "), Token::Replacement("Front")]
+        );
+        assert_eq!(
+            token_vec("{{=<% %>=}}<%Front%>"),
+            vec![Token::Replacement("Front")]
+        );
     }
 }
