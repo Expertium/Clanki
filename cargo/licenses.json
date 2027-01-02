@@ -329,7 +329,7 @@
   },
   {
     "authors": "Frank Denis <github@pureftpd.org>",
-    "description": "Time and duration crate optimized for speed",
+    "description": "Coarse monotonic clock, cached timestamps, and duration measurements for fast timekeeping",
     "license": "BSD-2-Clause",
     "license_file": null,
     "name": "coarsetime",
@@ -365,7 +365,7 @@
     "license": "Apache-2.0 OR CC0-1.0 OR MIT-0",
     "license_file": null,
     "name": "constant_time_eq",
-    "repository": "https://github.com/cesarb/constant_time_eq"
+    "repository": "https://codeberg.org/cesarb/constant_time_eq"
   },
   {
     "authors": "rutrum <dave@rutrum.net>",
@@ -1776,14 +1776,6 @@
     "repository": "https://github.com/rust-lang/pkg-config-rs"
   },
   {
-    "authors": "jzr",
-    "description": "A small Rust library that allows users to reinterpret data of certain types safely.",
-    "license": "Apache-2.0 OR MIT",
-    "license_file": null,
-    "name": "plain",
-    "repository": "https://github.com/randomites/plain"
-  },
-  {
     "authors": null,
     "description": "Portable atomic types including support for 128-bit atomics, atomic float, etc.",
     "license": "Apache-2.0 OR MIT",
@@ -2102,14 +2094,6 @@
     "license_file": null,
     "name": "rayon-core",
     "repository": "https://github.com/rayon-rs/rayon"
-  },
-  {
-    "authors": "Jeremy Soller <jackpot51@gmail.com>",
-    "description": "A Rust library to access raw Redox system calls",
-    "license": "MIT",
-    "license_file": null,
-    "name": "redox_syscall",
-    "repository": "https://gitlab.redox-os.org/redox-os/syscall"
   },
   {
     "authors": "Jeremy Soller <jackpot51@gmail.com>",
@@ -3066,7 +3050,7 @@
   {
     "authors": "kwantam <kwantam@gmail.com>|Manish Goregaokar <manishsmail@gmail.com>",
     "description": "This crate provides functions for normalization of Unicode strings, including Canonical and Compatible Decomposition and Recomposition, as described in Unicode Standard Annex #15.",
-    "license": "Apache-2.0 OR MIT",
+    "license": "(Apache-2.0 OR MIT) AND Unicode-3.0",
     "license_file": null,
     "name": "unicode-normalization",
     "repository": "https://github.com/unicode-rs/unicode-normalization"
