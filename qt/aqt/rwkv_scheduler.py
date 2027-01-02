@@ -22730,8 +22730,10 @@ def _rwkv_replay_response_columns(
         else:
             raise ValueError(f"unexpected wire type {wire_type}")
     response = scheduler_pb2.RwkvHistoricalReviewInputsResponse()
-    response.ParseFromString(view[: offset if head_end is None else head_end])
-    response.MergeFromString(view[offset:])
+    response.ParseFromString(
+        cast(bytes, view[: offset if head_end is None else head_end])
+    )
+    response.MergeFromString(cast(bytes, view[offset:]))
     return response, columns
 
 

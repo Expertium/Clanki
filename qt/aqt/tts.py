@@ -465,6 +465,7 @@ if is_win:
 
     class WindowsTTSPlayer(TTSProcessPlayer):
         default_rank = -1
+        speaker: Any
         try:
             import win32com.client
 
