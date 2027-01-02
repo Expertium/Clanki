@@ -205,8 +205,15 @@ runs:
         case "${{ steps.rustcov_cache.outputs.cache-matched-key }}" in
           rustcov2-Windows-v7-"$RUSTCOV_HASH"-*) exit 0 ;;
         esac
+        target_dir=out/rust/llvm-cov-target
+        # A restored cache can lack CACHEDIR.TAG on Windows. Cargo refuses to clean
+        # an untagged target directory, so restore the tag before pruning.
+        if [ ! -f "$target_dir/CACHEDIR.TAG" ]; then
+          mkdir -p "$target_dir"
+          printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$target_dir/CACHEDIR.TAG"
+        fi
         clean_args=$(cargo metadata --no-deps --format-version 1 | python -c 'import json, sys; print(" ".join("-p " + p["name"] for p in sorted(json.load(sys.stdin)["packages"], key=lambda p: p["name"])))')
-        cargo clean --profile ci-cov --target-dir out/rust/llvm-cov-target $clean_args
+        cargo clean --profile ci-cov --target-dir "$target_dir" $clean_args
 
     - name: Restore Rust coverage support files
       if: inputs['rust-cov'] == 'true'
