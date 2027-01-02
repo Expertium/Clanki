@@ -39,7 +39,7 @@ jobs:
 
       - name: Upload PR context for SonarCloud
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: sonar-pr-context
           path: out/sonar/
@@ -190,7 +190,7 @@ jobs:
 
       - name: Install cargo-deny
         if: github.event_name != 'pull_request' || steps.rust-deps.outputs.any_changed == 'true'
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e #v2.91.9
         with:
           tool: cargo-deny@0.20.2
 
@@ -242,7 +242,7 @@ jobs:
         uses: ./.github/actions/setup-anki
 
       - name: Install cargo-nextest and cargo-deny
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e #v2.91.9
         with:
           tool: |
             cargo-nextest@0.9.99
@@ -275,7 +275,7 @@ jobs:
 
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: playwright-report-linux
           path: |
@@ -359,7 +359,7 @@ jobs:
         uses: ./.github/actions/setup-anki
 
       - name: Install cargo-llvm-cov and cargo-nextest
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e #v2.91.9
         with:
           tool: |
             cargo-llvm-cov@0.8.4
@@ -431,7 +431,7 @@ jobs:
         uses: ./.github/actions/setup-anki
 
       - name: Install cargo-llvm-cov and cargo-nextest
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e #v2.91.9
         with:
           tool: |
             cargo-llvm-cov@0.8.4
@@ -503,7 +503,7 @@ jobs:
         uses: ./.github/actions/setup-anki
 
       - name: Install cargo-llvm-cov and cargo-nextest
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e #v2.91.9
         with:
           tool: |
             cargo-llvm-cov@0.8.4
@@ -607,7 +607,7 @@ jobs:
         run: tools\coverage\coverage-py.bat pylib
 
       - name: Upload pylib coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: coverage-python-pylib
           path: |
@@ -625,7 +625,7 @@ jobs:
         run: tools\coverage\coverage-ts.bat
 
       - name: Upload TypeScript coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: coverage-typescript
           path: |
@@ -791,7 +791,7 @@ jobs:
           key: briefcase-cache-Windows-${{ hashFiles('qt/tools/build_installer.py', 'qt/installer/windows-template/**') }}
 
       - name: Upload Qt coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: coverage-python-qt
           path: |
@@ -991,7 +991,7 @@ jobs:
 
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: playwright-report-windows-e2e-${{ matrix.group.name }}
           path: out/e2e-report-*/
@@ -1045,7 +1045,7 @@ jobs:
 
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: playwright-report-windows-e2e-state
           path: out/e2e-state-report/
@@ -1118,7 +1118,7 @@ jobs:
           fi
 
       - name: Install coverage tools
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e #v2.91.9
         with:
           tool: |
             cargo-llvm-cov@0.8.4
@@ -1132,7 +1132,7 @@ jobs:
         run: tools\coverage\coverage-rust.bat
 
       - name: Upload Rust coverage shard
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: coverage-rust-${{ matrix.shard.id }}
           path: out/coverage/rust/lcov.info
@@ -1231,7 +1231,7 @@ jobs:
           test -d out/coverage && mv out/coverage out/coverage-baseline || true
 
       - name: Download coverage artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c #v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 #v8.0.2
         with:
           path: out/coverage-downloads
 
@@ -1275,7 +1275,7 @@ jobs:
 
       - name: Upload coverage for SonarCloud
         if: github.event_name == 'push' || github.event_name == 'pull_request'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: coverage-reports
           path: |
@@ -1328,7 +1328,7 @@ jobs:
         uses: ./.github/actions/setup-anki
 
       - name: Install cargo-llvm-cov and cargo-nextest
-        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 #v2.87.20
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e #v2.91.9
         with:
           tool: |
             cargo-llvm-cov@0.8.4

@@ -964,11 +964,20 @@ def test_the_close_wait_keeps_polling_while_its_own_window_is_open(
 class _ClosingCollection:
     """Records what the close does with the collection, and on which thread."""
 
-    def __init__(self, quick_check: str = "ok") -> None:
+    def __init__(
+        self,
+        quick_check: str = "ok",
+        page_count: int = 1000,
+        freelist_count: int = 0,
+        page_size: int = 4096,
+    ) -> None:
         self.calls: list[str] = []
         self.threads: set[str] = set()
         self._quick_check = quick_check
-        self.db = SimpleNamespace(scalar=self._scalar)
+        self._page_count = page_count
+        self._freelist_count = freelist_count
+        self._page_size = page_size
+        self.db = SimpleNamespace(scalar=self._scalar, execute=self._execute)
         self._backend = SimpleNamespace(
             await_backup_completion=lambda: self._call("await backup")
         )
@@ -977,9 +986,17 @@ class _ClosingCollection:
         self.calls.append(name)
         self.threads.add(threading.current_thread().name)
 
-    def _scalar(self, sql: str) -> str:
+    def _scalar(self, sql: str) -> object:
         self._call(sql)
-        return self._quick_check
+        values: dict[str, object] = {
+            "pragma page_count": self._page_count,
+            "pragma freelist_count": self._freelist_count,
+            "pragma page_size": self._page_size,
+        }
+        return values.get(sql, self._quick_check)
+
+    def _execute(self, sql: str) -> None:
+        self._call(f"execute {sql}")
 
     def optimize(self) -> None:
         self._call("optimize")
@@ -1075,13 +1092,62 @@ def test_a_slow_close_says_it_is_backing_up(monkeypatch) -> None:
 
 def test_a_due_optimize_runs_with_the_close(monkeypatch) -> None:
     monkeypatch.setattr(aqt.main, "dev_mode", False)
+    col = _ClosingCollection(page_count=10000, freelist_count=3000)
+    mw, progress, taskman, done = _closing_mw(col, optimize_due=True)
+
+    mw._unloadCollection(lambda: done.append("unloaded"))
+    taskman.run()
+
+    assert "optimize" in col.calls
+    assert col.calls.index("optimize") < col.calls.index("pragma main.quick_check")
+    assert mw.pm.profile["lastOptimize"] > 0
+    assert done == ["pm saved", "unloaded"]
+
+
+def test_a_due_optimize_skips_vacuum_when_few_pages_are_free(monkeypatch) -> None:
+    monkeypatch.setattr(aqt.main, "dev_mode", False)
     col = _ClosingCollection()
     mw, progress, taskman, done = _closing_mw(col, optimize_due=True)
 
     mw._unloadCollection(lambda: done.append("unloaded"))
     taskman.run()
 
-    assert col.calls[0] == "optimize"
+    assert "optimize" not in col.calls
+    assert "execute analyze" in col.calls
+    assert mw.pm.profile["lastOptimize"] > 0
+    assert done == ["pm saved", "unloaded"]
+
+
+def test_a_due_optimize_skips_vacuum_when_free_pages_are_below_8_mib(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(aqt.main, "dev_mode", False)
+    # 50% of the file is free, but only 2 MiB
+    col = _ClosingCollection(page_count=1000, freelist_count=500)
+    mw, progress, taskman, done = _closing_mw(col, optimize_due=True)
+
+    mw._unloadCollection(lambda: done.append("unloaded"))
+    taskman.run()
+
+    assert "optimize" not in col.calls
+    assert "execute analyze" in col.calls
+    assert mw.pm.profile["lastOptimize"] > 0
+    assert done == ["pm saved", "unloaded"]
+
+
+def test_a_due_optimize_skips_vacuum_when_free_pages_are_below_10_percent(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(aqt.main, "dev_mode", False)
+    # 16 MiB of free pages, but only 4% of the file
+    col = _ClosingCollection(page_count=100000, freelist_count=4096)
+    mw, progress, taskman, done = _closing_mw(col, optimize_due=True)
+
+    mw._unloadCollection(lambda: done.append("unloaded"))
+    taskman.run()
+
+    assert "optimize" not in col.calls
+    assert "execute analyze" in col.calls
     assert mw.pm.profile["lastOptimize"] > 0
     assert done == ["pm saved", "unloaded"]
 
@@ -1107,7 +1173,7 @@ def test_the_close_stops_the_rwkv_passes_before_the_collection_closes(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(aqt.main, "dev_mode", False)
-    col = _ClosingCollection()
+    col = _ClosingCollection(page_count=10000, freelist_count=3000)
     mw, progress, taskman, done = _closing_mw(col, optimize_due=True)
     stopped: list[object] = []
 
@@ -1123,7 +1189,9 @@ def test_the_close_stops_the_rwkv_passes_before_the_collection_closes(
 
     assert stopped == [col]
     # first, off the main thread, before the optimize, the check and the close
-    assert col.calls[:2] == ["stop RWKV passes", "optimize"]
+    assert col.calls[0] == "stop RWKV passes"
+    assert col.calls.index("stop RWKV passes") < col.calls.index("optimize")
+    assert col.calls.index("optimize") < col.calls.index("pragma main.quick_check")
     assert "close" in col.calls
     assert done == ["pm saved", "unloaded"]
 
