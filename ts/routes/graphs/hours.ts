@@ -22,6 +22,7 @@ import {
     scaleSequential,
     select,
 } from "d3";
+import "d3-transition";
 
 import type { GraphBounds } from "./graph-helpers";
 import { GraphRange, setDataAvailable } from "./graph-helpers";

@@ -18,6 +18,7 @@ import {
     select,
     type Selection,
 } from "d3";
+import "d3-transition";
 
 import * as tr from "@generated/ftl";
 import { timeSpan } from "@tslib/time";

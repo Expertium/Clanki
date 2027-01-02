@@ -13,6 +13,12 @@ const config = {
     // preprocess() slows things down by about 10%, but allows us to use :global { ... }
     preprocess: [vitePreprocess(), preprocess()],
 
+    compilerOptions: {
+        // Svelte 5.63 reports deprecation warnings for the legacy syntax the
+        // codebase still uses; keep them out of the warning gate until then.
+        warningFilter: (warning) => !warning.code.endsWith("_deprecated"),
+    },
+
     kit: {
         adapter: adapter(
             { pages: "../out/sveltekit", fallback: "index.html", precompress: false },
