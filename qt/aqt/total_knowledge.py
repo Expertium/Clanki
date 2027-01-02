@@ -26,7 +26,7 @@ from array import array
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 from anki.stats_pb2 import (
     TotalKnowledgeRwkvProgress,
@@ -466,8 +466,10 @@ def _replay_response(
         else:
             raise ValueError(f"unexpected wire type {wire_type}")
     response = TotalKnowledgeRwkvReplayResponse()
-    response.ParseFromString(view[: offset if head_end is None else head_end])
-    response.MergeFromString(view[offset:])
+    response.ParseFromString(
+        cast(bytes, view[: offset if head_end is None else head_end])
+    )
+    response.MergeFromString(cast(bytes, view[offset:]))
     return response, columns
 
 

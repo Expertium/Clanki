@@ -29,7 +29,7 @@ def with_fixes_for_qt6(code: str) -> str:
     )
     outlines = []
     for line in code.splitlines():
-        if ".connect(" in line:
+        if ".connect(" in line and "# type: ignore" not in line:
             line += "  # type: ignore"
         if line == "from . import icons_rc":
             continue
