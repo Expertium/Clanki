@@ -7,6 +7,7 @@
 
 import { localizedNumber } from "@tslib/i18n";
 import type { Bin, ScaleLinear, ScaleSequential } from "d3";
+import "d3-transition";
 import { area, axisBottom, axisLeft, axisRight, cumsum, curveBasis, max, pointer, scaleLinear, select } from "d3";
 
 import type { GraphBounds } from "./graph-helpers";

@@ -10,6 +10,7 @@ import type { GraphsResponse } from "@generated/anki/stats_pb";
 import * as tr from "@generated/ftl";
 import { localizedNumber } from "@tslib/i18n";
 import type { Bin, ScaleLinear } from "d3";
+import "d3-transition";
 import { axisBottom, axisLeft, bin, max, pointer, scaleLinear, select, sum } from "d3";
 
 import type { GraphBounds, SearchDispatch, TableDatum } from "./graph-helpers";

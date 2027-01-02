@@ -9,7 +9,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { singleCallback } from "@tslib/typing";
     import { on } from "@tslib/events";
 
-    const { buttons } = $props<{ buttons: string[] }>();
+    const { buttons }: { buttons: string[] } = $props();
 
     $effect(() => {
         // Each time the buttons are changed...

@@ -7,6 +7,7 @@ import * as tr from "@generated/ftl";
 import { firstLanguage } from "@generated/ftl";
 import { localizedDate, weekdayLabel } from "@tslib/i18n";
 import type { CountableTimeInterval } from "d3";
+import "d3-transition";
 import { timeHour } from "d3";
 import {
     interpolateBlues,
